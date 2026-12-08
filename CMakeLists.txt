@@ -11,6 +11,8 @@ include(CTest)
 
 # Options
 option(ELIXIR_PROFILE "Enable/disable profiling" OFF)
+option(ELIXIR_BUILD_APPLICATIONS "Build the bundled demo and editor" ON)
+option(ELIXIR_BUILD_TESTS "Build engine unit tests" ${BUILD_TESTING})
 
 # Define the valid build types
 set(CMAKE_CONFIGURATION_TYPES "Debug;Release;Dist" CACHE STRING "" FORCE)
@@ -65,7 +67,7 @@ FetchContent_Declare(
     GIT_TAG v1.17.0
 )
 
-if (BUILD_TESTING)
+if (ELIXIR_BUILD_TESTS)
     # Enable testing flag
     set(ELIXIR_TESTING ON)
 
@@ -74,10 +76,13 @@ if (BUILD_TESTING)
     FetchContent_MakeAvailable(googletest)
 endif()
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/Utils.cmake")
 include(Shaders/Shaders.cmake)
 include(Elixir/Elixir.cmake)
-include(Dissolve/Dissolve.cmake)
-include(Editor/Editor.cmake)
+if(ELIXIR_BUILD_APPLICATIONS)
+    include(Dissolve/Dissolve.cmake)
+    include(Editor/Editor.cmake)
+endif()
 
 # Ensure shaders are compiled before the engine builds
 add_dependencies(Elixir CompileShaders)

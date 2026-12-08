@@ -4,7 +4,7 @@
 # Staging: ${CMAKE_BINARY_DIR}/Shaders/**/*.spirv  (mirrors source tree, stripping "Source/" prefix)
 # Output:  Copied into each dependent target's output directory as Shaders/
 
-set(SHADER_SOURCE_DIR "${CMAKE_SOURCE_DIR}/Shaders")
+set(SHADER_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 set(SHADER_STAGING_DIR "${CMAKE_BINARY_DIR}/Shaders")
 
 # --- Locate compilers ---

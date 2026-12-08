@@ -3,6 +3,20 @@
 
 namespace Elixir
 {
+    void CommandBuffer::DispatchIndirect(const Ref<Buffer>& commands, const uint32_t offset)
+    {
+        (void)commands;
+        (void)offset;
+        EE_CORE_ERROR("This command buffer does not support indirect dispatch.");
+    }
+
+    void CommandBuffer::DrawIndirect(const Ref<Buffer>& commands, const uint32_t offset)
+    {
+        (void)commands;
+        (void)offset;
+        EE_CORE_ERROR("This command buffer does not support indirect drawing.");
+    }
+
     void CommandBuffer::SetPushConstant(
         const Ref<PushConstantBuffer>& buffer,
         const Ref<Shader>& shader,
