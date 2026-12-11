@@ -22,7 +22,8 @@ void SetPositionBezierLoop(
         max(context.SpawnRate, 0.001);
     float cycles = (context.Time - timeOffset + timing.y) / timing.x;
     if (!isfinite(cycles)) return;
-    float phase = frac(cycles);
+    // Keep a phase rounded to one inside the final exclusive-end segment.
+    float phase = min(frac(cycles), 0.99999994f);
     if (phase < timing.z || phase >= timing.w) return;
     float distance = (phase - timing.z) / (timing.w - timing.z);
 

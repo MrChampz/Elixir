@@ -124,7 +124,9 @@ namespace Elixir::Aether::Modules
         if (!IsValid() || !std::isfinite(timeSeconds)) return std::nullopt;
         const float cycles = (timeSeconds + m_StartOffset) / m_Duration;
         if (!std::isfinite(cycles)) return std::nullopt;
-        const float phase = cycles - std::floor(cycles);
+        // Subtraction can round a phase just below one up to one, which would skip the
+        // final exclusive-end segment. Keep it representable by that segment instead.
+        const float phase = std::min(cycles - std::floor(cycles), 0.99999994f);
         for (const auto& segment : m_Segments)
         {
             if (phase < segment.Start || phase >= segment.End) continue;

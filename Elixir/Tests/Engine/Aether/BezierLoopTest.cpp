@@ -69,7 +69,7 @@ TEST(BezierLoopTest, WrapsNegativeTimesAndOffsetsAndKeepsStationaryTangentsFinit
 {
     const SetPositionBezierLoop plain(Rectangle(), 4);
     const SetPositionBezierLoop offset(Rectangle(), 4, -0.5f);
-    for (const float time : {-8.0f, -4.0f, -0.5f, 0.0f, 0.5f, 4.0f, 8.0f})
+    for (const float time : {-8.0f, -4.0f, -0.5f, -0.00000001f, 0.0f, 0.5f, 4.0f, 8.0f})
     {
         const auto first = plain.Sample(time);
         const auto wrapped = plain.Sample(time + 4);
