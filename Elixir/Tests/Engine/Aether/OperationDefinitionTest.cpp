@@ -36,12 +36,14 @@ TEST_P(OperationDefinitionTest, ValidatesEveryInputAndKeepsEmissionAtomic)
     EXPECT_EQ(operation, GetParam());
     const auto* definition = &operation->GetDefinition();
     const auto type = GetParam()->GetDefinition().Type;
+    const auto defaultTarget = type == EOperationType::SetPositionBezierLoop
+        ? EParticleAttribute::Position : EParticleAttribute::Temp0;
     const auto target = type == EOperationType::SetGroupIdFromSpawnOrder
-        ? EParticleAttribute::GroupId : EParticleAttribute::Temp0;
+        ? EParticleAttribute::GroupId : defaultTarget;
     std::vector<SGPUOperand> operands;
     for (const auto type : definition->Inputs) operands.push_back(MakeOperand(context, type));
 
-    // All current definitions have one to nine inputs; Emit uses an initializer list.
+    // Emit uses an initializer list; Bezier paths include eight distance-table blocks.
     const auto emit = [&] {
         switch (operands.size())
         {
@@ -54,6 +56,17 @@ TEST_P(OperationDefinitionTest, ValidatesEveryInputAndKeepsEmissionAtomic)
             case 7: context.Emit(GetParam()->GetDefinition().Type, target, {operands[0], operands[1], operands[2], operands[3], operands[4], operands[5], operands[6]}); break;
             case 8: context.Emit(GetParam()->GetDefinition().Type, target, {operands[0], operands[1], operands[2], operands[3], operands[4], operands[5], operands[6], operands[7]}); break;
             case 9: context.Emit(GetParam()->GetDefinition().Type, target, {operands[0], operands[1], operands[2], operands[3], operands[4], operands[5], operands[6], operands[7], operands[8]}); break;
+            case 13:
+                context.Emit(
+                    GetParam()->GetDefinition().Type,
+                    target,
+                    {
+                        operands[0], operands[1], operands[2], operands[3], operands[4],
+                        operands[5], operands[6], operands[7], operands[8], operands[9],
+                        operands[10], operands[11], operands[12]
+                    }
+                );
+                break;
             default: FAIL() << "Unexpected current operation arity";
         }
     };
@@ -91,6 +104,8 @@ TEST_P(OperationDefinitionTest, DefinesValidDestinationsForItsRuntimeImplementat
             expected = true;
         else if (type == EOperationType::SetGroupIdFromSpawnOrder)
             expected = target == EParticleAttribute::GroupId;
+        else if (type == EOperationType::SetPositionBezierLoop)
+            expected = target == EParticleAttribute::Position;
         else if (type == EOperationType::SampleCurlNoise)
             expected = target == EParticleAttribute::Position ||
                 target == EParticleAttribute::Velocity ||

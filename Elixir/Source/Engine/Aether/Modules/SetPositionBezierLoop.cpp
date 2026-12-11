@@ -1,0 +1,223 @@
+#include "epch.h"
+#include "SetPositionBezierLoop.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace Elixir::Aether::Modules
+{
+    namespace
+    {
+        /**
+         * @brief Evaluates a cubic segment without overflowing intermediate float products.
+         * @param curve Control points of the segment.
+         * @param t Parameter in the closed interval [0, 1].
+         */
+        glm::dvec3 Evaluate(const SBezierCurve& curve, double t)
+        {
+            const double u = 1.0 - t;
+            return u * u * u * glm::dvec3(curve.Start) +
+                3.0 * u * u * t * glm::dvec3(curve.ControlA) +
+                3.0 * u * t * t * glm::dvec3(curve.ControlB) +
+                t * t * t * glm::dvec3(curve.End);
+        }
+
+        /**
+         * @brief Computes a unit direction with a chord fallback at stationary points.
+         * @param curve Control points of the segment.
+         * @param t Parameter in the closed interval [0, 1].
+         */
+        glm::vec3 Direction(const SBezierCurve& curve, float t)
+        {
+            const float u = 1.0f - t;
+            glm::vec3 derivative = 3.0f * u * u * (curve.ControlA - curve.Start) +
+                6.0f * u * t * (curve.ControlB - curve.ControlA) +
+                3.0f * t * t * (curve.End - curve.ControlB);
+            if (glm::dot(derivative, derivative) < 0.000001f)
+                derivative = curve.End - curve.Start;
+            if (glm::dot(derivative, derivative) < 0.000001f)
+                return {1, 0, 0};
+            return glm::normalize(derivative);
+        }
+    }
+
+    SetPositionBezierLoop::SetPositionBezierLoop(
+        std::vector<SBezierCurve> curves,
+        float duration,
+        float startOffset
+    ) : m_Duration(duration), m_StartOffset(startOffset)
+    {
+        if (curves.empty() || !std::isfinite(duration) || duration <= 0 ||
+            !std::isfinite(startOffset))
+        {
+            m_Error =
+                "Bezier loops need curves, a positive finite duration, and a finite offset.";
+            return;
+        }
+
+        std::vector<double> lengths;
+        double totalLength = 0;
+        for (size_t index = 0; index < curves.size(); ++index)
+        {
+            const auto& curve = curves[index];
+            for (const auto point : {curve.Start, curve.ControlA, curve.ControlB, curve.End})
+            {
+                for (uint32_t axis = 0; axis < 3; ++axis)
+                {
+                    // Keep derivative squares within the GPU float range.
+                    const double limit =
+                        std::sqrt(double(std::numeric_limits<float>::max())) / 64;
+                    if (!std::isfinite(point[axis]) || std::abs(double(point[axis])) > limit)
+                    {
+                        m_Error = "Bezier control points exceed the GPU coordinate range.";
+                        return;
+                    }
+                }
+            }
+            if (curve.End != curves[(index + 1) % curves.size()].Start)
+            {
+                m_Error = "Bezier segments must connect exactly and form a closed loop.";
+                return;
+            }
+
+            SSegment segment;
+            segment.Curve = curve;
+            std::array<double, 32> distances{};
+            glm::dvec3 previous(curve.Start);
+            double length = 0;
+            for (uint32_t step = 0; step < distances.size(); ++step)
+            {
+                const auto point = Evaluate(curve, double(step + 1) / distances.size());
+                length += glm::length(point - previous);
+                distances[step] = length;
+                previous = point;
+            }
+            if (length <= 0.000001)
+            {
+                m_Error = "Every Bezier segment must have positive measurable length.";
+                return;
+            }
+            for (size_t step = 0; step < distances.size(); ++step)
+                segment.Distances[step] = float(distances[step] / length);
+            m_Segments.push_back(segment);
+            lengths.push_back(length);
+            totalLength += length;
+        }
+
+        double walked = 0;
+        for (size_t index = 0; index < m_Segments.size(); ++index)
+        {
+            auto& segment = m_Segments[index];
+            segment.Start = float(walked / totalLength);
+            walked += lengths[index];
+            segment.End = index + 1 == m_Segments.size() ? 1.0f : float(walked / totalLength);
+            if (segment.End <= segment.Start)
+            {
+                m_Error = "Bezier segment lengths need distinct GPU phases.";
+                return;
+            }
+        }
+    }
+
+    std::optional<SBezierPathSample> SetPositionBezierLoop::Sample(float timeSeconds) const
+    {
+        if (!IsValid() || !std::isfinite(timeSeconds)) return std::nullopt;
+        const float cycles = (timeSeconds + m_StartOffset) / m_Duration;
+        if (!std::isfinite(cycles)) return std::nullopt;
+        const float phase = cycles - std::floor(cycles);
+        for (const auto& segment : m_Segments)
+        {
+            if (phase < segment.Start || phase >= segment.End) continue;
+            const float distance = (phase - segment.Start) / (segment.End - segment.Start);
+            const auto found = std::lower_bound(
+                segment.Distances.begin(),
+                segment.Distances.end(),
+                distance
+            );
+            const size_t index = std::min(
+                size_t(found - segment.Distances.begin()),
+                size_t(31)
+            );
+            const float lower = index == 0 ? 0 : segment.Distances[index - 1];
+            const float span = segment.Distances[index] - lower;
+            const float fraction = span > 0 ? (distance - lower) / span : 0;
+            const float t = (float(index) + fraction) / 32.0f;
+            return SBezierPathSample{glm::vec3(Evaluate(segment.Curve, t)),
+                Direction(segment.Curve, t)};
+        }
+        return std::nullopt;
+    }
+
+    void SetPositionBezierLoop::Compile(ModuleCompileContext& context) const
+    {
+        if (!IsValid())
+        {
+            context.Fail(m_Error);
+            return;
+        }
+        for (const auto& segment : m_Segments)
+        {
+            const auto& d = segment.Distances;
+            context.Emit(
+                EOperationType::SetPositionBezierLoop,
+                EParticleAttribute::Position,
+                {
+                    context.Vector(segment.Curve.Start),
+                    context.Vector(segment.Curve.ControlA),
+                    context.Vector(segment.Curve.ControlB),
+                    context.Vector(segment.Curve.End),
+                    context.Value({m_Duration, m_StartOffset, segment.Start, segment.End}),
+                    context.Value({d[0], d[1], d[2], d[3]}),
+                    context.Value({d[4], d[5], d[6], d[7]}),
+                    context.Value({d[8], d[9], d[10], d[11]}),
+                    context.Value({d[12], d[13], d[14], d[15]}),
+                    context.Value({d[16], d[17], d[18], d[19]}),
+                    context.Value({d[20], d[21], d[22], d[23]}),
+                    context.Value({d[24], d[25], d[26], d[27]}),
+                    context.Value({d[28], d[29], d[30], d[31]})
+                }
+            );
+        }
+    }
+
+    Scope<Module> SetPositionBezierLoop::Create(
+        Effect::ModuleParseContext& context,
+        simdjson::ondemand::object& object
+    )
+    {
+        const float duration = context.RequireFloat(object, "duration");
+        const float offset = context.HasField(object, "startOffset")
+            ? context.RequireFloat(object, "startOffset") : 0;
+        if (context.Failed()) return nullptr;
+        simdjson::ondemand::array array;
+        if (object["curves"].get_array().get(array))
+        {
+            context.Fail("Bezier curves must be an array.");
+            return nullptr;
+        }
+        std::vector<SBezierCurve> curves;
+        for (auto value : array)
+        {
+            simdjson::ondemand::object curve;
+            if (value.get_object().get(curve))
+            {
+                context.Fail("Each Bezier curve must be an object.");
+                return nullptr;
+            }
+            SBezierCurve points;
+            points.Start = context.RequireFloatVec<3>(curve, "start");
+            points.ControlA = context.RequireFloatVec<3>(curve, "controlA");
+            points.ControlB = context.RequireFloatVec<3>(curve, "controlB");
+            points.End = context.RequireFloatVec<3>(curve, "end");
+            if (context.Failed()) return nullptr;
+            curves.push_back(points);
+        }
+        auto module = CreateScope<SetPositionBezierLoop>(std::move(curves), duration, offset);
+        if (!module->IsValid())
+        {
+            context.Fail("{}", module->GetError());
+            return nullptr;
+        }
+        return module;
+    }
+}

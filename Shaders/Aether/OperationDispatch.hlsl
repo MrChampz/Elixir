@@ -8,6 +8,7 @@
 #include "Operations/SampleBox.hlsl"
 #include "Operations/SetPositionOnCircle.hlsl"
 #include "Operations/SetPositionCircularPath.hlsl"
+#include "Operations/SetPositionBezierLoop.hlsl"
 #include "Operations/SetPositionVortexRibbonPath.hlsl"
 #include "Operations/SetGroupIdFromSpawnOrder.hlsl"
 #include "Operations/AddWithDelta.hlsl"
@@ -47,6 +48,8 @@ void ExecuteOperation(
         SetPositionOnCircle(executor, resolver, context);
     else if (operation.Type == Operation_SetPositionCircularPath)
         SetPositionCircularPath(executor, resolver, context);
+    else if (operation.Type == Operation_SetPositionBezierLoop)
+        SetPositionBezierLoop(executor, resolver, context);
     else if (operation.Type == Operation_SetPositionVortexRibbonPath)
         SetPositionVortexRibbonPath(executor, resolver, context);
     else if (operation.Type == Operation_SetGroupIdFromSpawnOrder)

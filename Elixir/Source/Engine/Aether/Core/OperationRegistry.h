@@ -12,6 +12,7 @@
 #include <Engine/Aether/Core/Operations/AddFromAttribute.h>
 #include <Engine/Aether/Core/Operations/SetPositionOnCircle.h>
 #include <Engine/Aether/Core/Operations/SetPositionCircularPath.h>
+#include <Engine/Aether/Core/Operations/SetPositionBezierLoop.h>
 #include <Engine/Aether/Core/Operations/SetPositionVortexRibbonPath.h>
 #include <Engine/Aether/Core/Operations/SetGroupIdFromSpawnOrder.h>
 #include <Engine/Aether/Core/Operations/SampleCurve.h>
@@ -42,6 +43,7 @@ namespace Elixir::Aether::Core
         static const AddFromAttribute addFromAttribute;
         static const SetPositionOnCircle setPositionOnCircle;
         static const SetPositionCircularPath setPositionCircularPath;
+        static const SetPositionBezierLoop setPositionBezierLoop;
         static const SetPositionVortexRibbonPath setPositionVortexRibbonPath;
         static const SetGroupIdFromSpawnOrder setGroupIdFromSpawnOrder;
         static const SampleCurve sampleCurve;
@@ -66,6 +68,7 @@ namespace Elixir::Aether::Core
             &addFromAttribute,
             &setPositionOnCircle,
             &setPositionCircularPath,
+            &setPositionBezierLoop,
             &setPositionVortexRibbonPath,
             &setGroupIdFromSpawnOrder,
             &sampleCurve,
