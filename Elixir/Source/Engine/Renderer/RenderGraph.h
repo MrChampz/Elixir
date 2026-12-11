@@ -2,6 +2,7 @@
 
 #include <Engine/Core/Core.h>
 #include <Engine/Core/Handle.h>
+#include <concepts>
 #include <functional>
 #include <span>
 #include <string>
@@ -278,11 +279,26 @@ namespace Elixir::Renderer
         bool ValidatePassResources(uint32_t passIndex);
         /**
          * @brief Checks resource ownership, index, and type.
-         * @param index Resource index.
-         * @param generation Graph generation carried by the handle.
-         * @param type Required resource type.
+         * @tparam T Tag that identifies an image or buffer handle.
+         * @param handle Typed resource handle to validate before accessing its record.
          */
-        bool ValidateResource(uint32_t index, uint32_t generation, EResourceType type);
+        template <typename T>
+        requires (std::same_as<T, SRGTextureTag> || std::same_as<T, SRGBufferTag>)
+        bool ValidateHandle(SHandle<T> handle)
+        {
+            constexpr auto type = std::same_as<T, SRGTextureTag>
+                ? EResourceType::Texture : EResourceType::Buffer;
+            if (handle.Generation != m_Generation || handle.Index >= m_Resources.size() ||
+                m_Resources[handle.Index].Type != type)
+                return Fail("Resource handle is invalid, foreign, or has the wrong type.");
+            return true;
+        }
+
+        /**
+         * @brief Checks whether an imported GPU resource remains available.
+         * @param resource Valid graph record whose underlying resource must still exist.
+         */
+        bool ValidateResource(const SResource& resource);
 
         uint32_t m_Generation = 0;
         EState m_State = EState::Building;

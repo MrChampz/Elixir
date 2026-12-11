@@ -63,13 +63,9 @@ namespace Elixir::Renderer
         return Fail("Graph declarations cannot change after compilation or failure.");
     }
 
-    bool RenderGraph::ValidateResource(uint32_t index, uint32_t generation, EResourceType type)
+    bool RenderGraph::ValidateResource(const SResource& resource)
     {
-        if (generation != m_Generation || index >= m_Resources.size() ||
-            m_Resources[index].Type != type)
-            return Fail("Resource handle is invalid, foreign, or has the wrong type.");
-        const auto& resource = m_Resources[index];
-        const bool valid = type == EResourceType::Texture
+        const bool valid = resource.Type == EResourceType::Texture
             ? resource.Texture->IsValid() : resource.NativeBuffer->IsValid();
         if (!valid) return Fail("Imported resource has been destroyed.");
         return true;
@@ -77,8 +73,8 @@ namespace Elixir::Renderer
 
     bool RenderGraph::ValidateImports()
     {
-        for (uint32_t index = 0; index < m_Resources.size(); ++index)
-            if (!ValidateResource(index, m_Generation, m_Resources[index].Type)) return false;
+        for (const auto& resource : m_Resources)
+            if (!ValidateResource(resource)) return false;
         return true;
     }
 
@@ -87,19 +83,15 @@ namespace Elixir::Renderer
         const auto& parameters = m_Passes[passIndex].Parameters;
         for (const auto& access : parameters.Textures)
         {
-            if (!ValidateResource(
-                access.Texture.Index,
-                access.Texture.Generation,
-                EResourceType::Texture
-            )) return false;
+            if (!ValidateHandle(access.Texture) ||
+                !ValidateResource(m_Resources[access.Texture.Index]))
+                return false;
         }
         for (const auto& access : parameters.Buffers)
         {
-            if (!ValidateResource(
-                access.Buffer.Index,
-                access.Buffer.Generation,
-                EResourceType::Buffer
-            )) return false;
+            if (!ValidateHandle(access.Buffer) ||
+                !ValidateResource(m_Resources[access.Buffer.Index]))
+                return false;
         }
         return true;
     }
@@ -176,8 +168,8 @@ namespace Elixir::Renderer
 
     bool RenderGraph::MarkExternalOutput(RGTextureHandle handle)
     {
-        if (!RequireBuilding() ||
-            !ValidateResource(handle.Index, handle.Generation, EResourceType::Texture))
+        if (!RequireBuilding() || !ValidateHandle(handle) ||
+            !ValidateResource(m_Resources[handle.Index]))
             return false;
         m_Resources[handle.Index].ExternalOutput = true;
         return true;
@@ -185,8 +177,8 @@ namespace Elixir::Renderer
 
     bool RenderGraph::MarkExternalOutput(RGBufferHandle handle)
     {
-        if (!RequireBuilding() ||
-            !ValidateResource(handle.Index, handle.Generation, EResourceType::Buffer))
+        if (!RequireBuilding() || !ValidateHandle(handle) ||
+            !ValidateResource(m_Resources[handle.Index]))
             return false;
         m_Resources[handle.Index].ExternalOutput = true;
         return true;
@@ -206,13 +198,10 @@ namespace Elixir::Renderer
             return {};
         }
         std::vector<uint32_t> declared;
-        const auto validate = [this, &declared](
-            auto handle,
-            EResourceType type,
-            ERGAccess access
-        )
+        const auto validate = [this, &declared](auto handle, ERGAccess access)
         {
-            if (!ValidateResource(handle.Index, handle.Generation, type)) return false;
+            if (!ValidateHandle(handle) || !ValidateResource(m_Resources[handle.Index]))
+                return false;
             if (access != ERGAccess::Read && access != ERGAccess::Write &&
                 access != ERGAccess::ReadWrite)
                 return Fail("Pass resource access mode is invalid.");
@@ -222,9 +211,9 @@ namespace Elixir::Renderer
             return true;
         };
         for (const auto& access : parameters.Textures)
-            if (!validate(access.Texture, EResourceType::Texture, access.Access)) return {};
+            if (!validate(access.Texture, access.Access)) return {};
         for (const auto& access : parameters.Buffers)
-            if (!validate(access.Buffer, EResourceType::Buffer, access.Access)) return {};
+            if (!validate(access.Buffer, access.Access)) return {};
         if (m_Passes.size() >= UINT32_MAX)
         {
             Fail("Too many graph passes.");
@@ -340,10 +329,9 @@ namespace Elixir::Renderer
             }
             m_PassInfos[index].Executed = true;
         }
-        for (uint32_t index = 0; index < m_Resources.size(); ++index)
+        for (const auto& resource : m_Resources)
         {
-            if (m_Resources[index].ExternalOutput &&
-                !ValidateResource(index, m_Generation, m_Resources[index].Type))
+            if (resource.ExternalOutput && !ValidateResource(resource))
                 return false;
         }
         m_State = EState::Executed;
@@ -361,11 +349,9 @@ namespace Elixir::Renderer
             m_Graph.Fail("Graph resources can only be resolved inside the active callback.");
             return nullptr;
         }
-        if (!m_Graph.ValidateResource(
-            handle.Index,
-            handle.Generation,
-            RenderGraph::EResourceType::Texture
-        )) return nullptr;
+        if (!m_Graph.ValidateHandle(handle) ||
+            !m_Graph.ValidateResource(m_Graph.m_Resources[handle.Index]))
+            return nullptr;
         for (const auto& access : m_Graph.m_Passes[m_PassIndex].Parameters.Textures)
             if (access.Texture.Index == handle.Index)
                 return m_Graph.m_Resources[handle.Index].Texture;
@@ -381,11 +367,9 @@ namespace Elixir::Renderer
             m_Graph.Fail("Graph resources can only be resolved inside the active callback.");
             return nullptr;
         }
-        if (!m_Graph.ValidateResource(
-            handle.Index,
-            handle.Generation,
-            RenderGraph::EResourceType::Buffer
-        )) return nullptr;
+        if (!m_Graph.ValidateHandle(handle) ||
+            !m_Graph.ValidateResource(m_Graph.m_Resources[handle.Index]))
+            return nullptr;
         for (const auto& access : m_Graph.m_Passes[m_PassIndex].Parameters.Buffers)
             if (access.Buffer.Index == handle.Index)
                 return m_Graph.m_Resources[handle.Index].NativeBuffer;
