@@ -77,11 +77,12 @@ namespace
         std::string name
     )
     {
-        return [&calls, name](const RenderGraphPassContext&)
+        const auto callback = [&calls, name](const RenderGraphPassContext&)
         {
             calls.push_back(name);
             return true;
         };
+        return callback;
     }
 }
 
@@ -121,6 +122,7 @@ TEST(RenderGraphTest, ExecutesOnlyPassesContributingToTheFinalOutput)
     EXPECT_TRUE(calls.empty());
     EXPECT_TRUE(graph.GetPasses()[0].Culled);
     EXPECT_FALSE(graph.GetPasses()[1].Culled);
+    ASSERT_EQ(graph.GetPasses()[2].Dependencies.size(), 1u);
     EXPECT_EQ(graph.GetPasses()[2].Dependencies.front().Index, 1u);
     EXPECT_TRUE(graph.Execute());
     EXPECT_THAT(calls, ElementsAre("Bloom", "ToneMap"));
@@ -153,6 +155,7 @@ TEST(RenderGraphTest, CullsAnOverwrittenVersionWithoutKeepingItsInputsAlive)
     EXPECT_THAT(calls, ElementsAre("Replace"));
     EXPECT_TRUE(graph.GetPasses()[0].Culled);
     EXPECT_TRUE(graph.GetPasses()[1].Culled);
+    ASSERT_EQ(graph.GetPasses()[2].Dependencies.size(), 1u);
     EXPECT_EQ(graph.GetPasses()[2].Dependencies.front().Index, 1u);
 }
 
@@ -399,4 +402,184 @@ TEST(RenderGraphTest, RejectsResourcesDestroyedAfterCompilation)
     ON_CALL(*image, IsValid()).WillByDefault(Return(false));
     EXPECT_FALSE(graph.Execute());
     EXPECT_TRUE(calls.empty());
+}
+
+TEST(RenderGraphTest, CachedCompilationRevalidatesImagesAndBuffers)
+{
+    for (const bool useBuffer : {false, true})
+    {
+        RenderGraph graph;
+        const auto image = ImageResource();
+        const auto buffer = CreateRef<NiceMock<GraphBuffer>>();
+        const auto texture = graph.ImportTexture("Image", image);
+        const auto storage = graph.ImportBuffer("Buffer", buffer);
+        graph.AddPass(
+            "Read",
+            {
+                .Textures = {{texture, ERGAccess::Read}},
+                .Buffers = {{storage, ERGAccess::Read}}
+            },
+            [](const RenderGraphPassContext&) { return true; },
+            ERGPassFlags::NeverCull
+        );
+        ASSERT_TRUE(graph.Compile());
+        ASSERT_TRUE(graph.Compile());
+        ASSERT_EQ(graph.GetPasses().size(), 1u);
+        if (useBuffer) ON_CALL(*buffer, IsValid()).WillByDefault(Return(false));
+        else ON_CALL(*image, IsValid()).WillByDefault(Return(false));
+        EXPECT_FALSE(graph.Compile());
+        EXPECT_FALSE(graph.IsCompiled());
+        EXPECT_FALSE(graph.GetError().empty());
+        EXPECT_FALSE(graph.Execute());
+        EXPECT_FALSE(graph.GetPasses()[0].Executed);
+    }
+}
+
+TEST(RenderGraphTest, StopsCapturedResourceUsersWhenAnEarlierCallbackInvalidatesTheirImports)
+{
+    for (const bool useBuffer : {false, true})
+    {
+        RenderGraph graph;
+        const auto image = ImageResource();
+        const auto buffer = CreateRef<NiceMock<GraphBuffer>>();
+        const auto texture = graph.ImportTexture("Image", image);
+        const auto storage = graph.ImportBuffer("Buffer", buffer);
+        bool valid = true;
+        bool called = false;
+        if (useBuffer)
+            ON_CALL(*buffer, IsValid()).WillByDefault([&valid]() { return valid; });
+        else ON_CALL(*image, IsValid()).WillByDefault([&valid]() { return valid; });
+        graph.AddPass(
+            "Invalidate",
+            {},
+            [&valid](const RenderGraphPassContext&)
+            {
+                valid = false;
+                return true;
+            },
+            ERGPassFlags::NeverCull
+        );
+        SRGPassParameters parameters;
+        if (useBuffer) parameters.Buffers = {{storage, ERGAccess::Read}};
+        else parameters.Textures = {{texture, ERGAccess::Read}};
+        graph.AddPass(
+            "CapturedReference",
+            parameters,
+            [image, buffer, useBuffer, &called](const RenderGraphPassContext&)
+            {
+                called = true;
+                EXPECT_TRUE(useBuffer ? buffer->IsValid() : image->IsValid());
+                return true;
+            },
+            ERGPassFlags::NeverCull
+        );
+        EXPECT_FALSE(graph.Execute());
+        EXPECT_FALSE(called);
+        EXPECT_TRUE(graph.GetPasses()[0].Executed);
+        EXPECT_FALSE(graph.GetPasses()[1].Executed);
+    }
+}
+
+TEST(RenderGraphTest, ChecksFinalOutputsWithAndWithoutWriters)
+{
+    for (const bool useBuffer : {false, true})
+    {
+        for (const bool hasWriter : {false, true})
+        {
+            for (const bool remainsValid : {false, true})
+            {
+                RenderGraph graph;
+                const auto image = ImageResource();
+                const auto buffer = CreateRef<NiceMock<GraphBuffer>>();
+                const auto texture = graph.ImportTexture("Image", image);
+                const auto storage = graph.ImportBuffer("Buffer", buffer);
+                bool valid = true;
+                SRGPassParameters parameters;
+                if (useBuffer)
+                {
+                    ON_CALL(*buffer, IsValid()).WillByDefault([&valid]() { return valid; });
+                    ASSERT_TRUE(graph.MarkExternalOutput(storage));
+                    if (hasWriter) parameters.Buffers = {{storage, ERGAccess::Write}};
+                }
+                else
+                {
+                    ON_CALL(*image, IsValid()).WillByDefault([&valid]() { return valid; });
+                    ASSERT_TRUE(graph.MarkExternalOutput(texture));
+                    if (hasWriter) parameters.Textures = {{texture, ERGAccess::Write}};
+                }
+                graph.AddPass(
+                    "LastCallback",
+                    parameters,
+                    [&valid, remainsValid](const RenderGraphPassContext&)
+                    {
+                        valid = remainsValid;
+                        return true;
+                    },
+                    ERGPassFlags::NeverCull
+                );
+                EXPECT_EQ(graph.Execute(), remainsValid);
+                EXPECT_TRUE(graph.GetPasses()[0].Executed);
+                EXPECT_EQ(graph.GetError().empty(), remainsValid);
+            }
+        }
+    }
+}
+
+TEST(RenderGraphTest, CompilesAndExecutesTwentyThousandIndependentRoots)
+{
+    RenderGraph graph;
+    uint32_t executed = 0;
+    constexpr uint32_t count = 20'000;
+    for (uint32_t index = 0; index < count; ++index)
+    {
+        graph.AddPass(
+            "SideEffect",
+            {},
+            [&executed](const RenderGraphPassContext&)
+            {
+                ++executed;
+                return true;
+            },
+            ERGPassFlags::NeverCull
+        );
+    }
+    ASSERT_TRUE(graph.Compile());
+    ASSERT_EQ(graph.GetPasses().size(), count);
+    ASSERT_TRUE(graph.Execute());
+    EXPECT_EQ(executed, count);
+}
+
+TEST(RenderGraphTest, DeduplicatesWideDependenciesWithoutChangingFirstInsertionOrder)
+{
+    RenderGraph graph;
+    const auto texture = graph.ImportTexture("Image", ImageResource());
+    const auto buffer = graph.ImportBuffer("Buffer", CreateRef<NiceMock<GraphBuffer>>());
+    const auto callback = [](const RenderGraphPassContext&) { return true; };
+    const SRGPassParameters write{
+        .Textures = {{texture, ERGAccess::Write}},
+        .Buffers = {{buffer, ERGAccess::Write}}
+    };
+    const SRGPassParameters read{
+        .Textures = {{texture, ERGAccess::Read}},
+        .Buffers = {{buffer, ERGAccess::Read}}
+    };
+    graph.AddPass("Producer", write, callback);
+    constexpr uint32_t readers = 2'048;
+    for (uint32_t index = 0; index < readers; ++index)
+        graph.AddPass("Reader", read, callback, ERGPassFlags::NeverCull);
+    graph.AddPass("Replace", write, callback);
+    graph.MarkExternalOutput(texture);
+    graph.MarkExternalOutput(buffer);
+    ASSERT_TRUE(graph.Compile());
+    for (uint32_t index = 1; index <= readers; ++index)
+    {
+        const auto& dependencies = graph.GetPasses()[index].Dependencies;
+        ASSERT_EQ(dependencies.size(), 1u);
+        EXPECT_EQ(dependencies[0].Index, 0u);
+    }
+    const auto& dependencies = graph.GetPasses().back().Dependencies;
+    ASSERT_EQ(dependencies.size(), readers + 1);
+    for (uint32_t index = 0; index <= readers; ++index)
+        EXPECT_EQ(dependencies[index].Index, index);
+    EXPECT_TRUE(graph.Execute());
 }

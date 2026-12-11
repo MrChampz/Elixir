@@ -46,6 +46,8 @@ Mark outputs explicitly: importing a scratch image does not make every write obs
 frame. Any setup or compilation error prevents all callbacks. A callback failure stops
 subsequent callbacks but does not undo commands already recorded or submitted. The first
 error is logged with `EE_CORE_ERROR` and remains available through `GetError()`.
+Cached compilation revalidates imports. Execution checks each retained pass's declared
+resources immediately before its callback and verifies marked outputs before returning success.
 Mutation after compilation, recursive execution, foreign handles, duplicate accesses,
 invalid imports, and undeclared resource resolution are rejected without exceptions.
 

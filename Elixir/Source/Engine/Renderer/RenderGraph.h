@@ -272,6 +272,11 @@ namespace Elixir::Renderer
         /** @brief Rejects imports destroyed before compilation or execution. */
         bool ValidateImports();
         /**
+         * @brief Rejects declared resources invalidated by an earlier pass.
+         * @param passIndex Pass whose callback is about to execute.
+         */
+        bool ValidatePassResources(uint32_t passIndex);
+        /**
          * @brief Checks resource ownership, index, and type.
          * @param index Resource index.
          * @param generation Graph generation carried by the handle.

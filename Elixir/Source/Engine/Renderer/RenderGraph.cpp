@@ -15,14 +15,21 @@ namespace Elixir::Renderer
         /**
          * @brief Adds one dependency unless it is already recorded.
          * @param dependencies Indices of predecessor passes.
+         * @param membership Per-predecessor stamps shared across all passes.
+         * @param passIndex Current pass index used as the membership stamp.
          * @param predecessor Pass index, or UINT32_MAX when no producer exists.
          */
-        void AppendUnique(std::vector<uint32_t>& dependencies, uint32_t predecessor)
+        void AppendUnique(
+            std::vector<uint32_t>& dependencies,
+            std::vector<uint32_t>& membership,
+            uint32_t passIndex,
+            uint32_t predecessor
+        )
         {
             if (predecessor == UINT32_MAX) return;
-            if (std::find(dependencies.begin(), dependencies.end(), predecessor) ==
-                dependencies.end())
-                dependencies.push_back(predecessor);
+            if (membership[predecessor] == passIndex) return;
+            membership[predecessor] = passIndex;
+            dependencies.push_back(predecessor);
         }
     }
 
@@ -56,11 +63,7 @@ namespace Elixir::Renderer
         return Fail("Graph declarations cannot change after compilation or failure.");
     }
 
-    bool RenderGraph::ValidateResource(
-        uint32_t index,
-        uint32_t generation,
-        EResourceType type
-    )
+    bool RenderGraph::ValidateResource(uint32_t index, uint32_t generation, EResourceType type)
     {
         if (generation != m_Generation || index >= m_Resources.size() ||
             m_Resources[index].Type != type)
@@ -76,6 +79,28 @@ namespace Elixir::Renderer
     {
         for (uint32_t index = 0; index < m_Resources.size(); ++index)
             if (!ValidateResource(index, m_Generation, m_Resources[index].Type)) return false;
+        return true;
+    }
+
+    bool RenderGraph::ValidatePassResources(uint32_t passIndex)
+    {
+        const auto& parameters = m_Passes[passIndex].Parameters;
+        for (const auto& access : parameters.Textures)
+        {
+            if (!ValidateResource(
+                access.Texture.Index,
+                access.Texture.Generation,
+                EResourceType::Texture
+            )) return false;
+        }
+        for (const auto& access : parameters.Buffers)
+        {
+            if (!ValidateResource(
+                access.Buffer.Index,
+                access.Buffer.Generation,
+                EResourceType::Buffer
+            )) return false;
+        }
         return true;
     }
 
@@ -213,7 +238,7 @@ namespace Elixir::Renderer
 
     bool RenderGraph::Compile()
     {
-        if (m_State == EState::Compiled) return true;
+        if (m_State == EState::Compiled) return ValidateImports();
         if (!RequireBuilding()) return false;
         if (!ValidateImports()) return false;
         struct SResourceState
@@ -222,15 +247,14 @@ namespace Elixir::Renderer
             std::vector<uint32_t> Readers;
         };
         std::vector<SResourceState> states(m_Resources.size());
+        std::vector<uint32_t> dataMembership(m_Passes.size(), UINT32_MAX);
+        std::vector<uint32_t> hazardMembership(m_Passes.size(), UINT32_MAX);
         for (uint32_t index = 0; index < m_Passes.size(); ++index)
         {
             auto& pass = m_Passes[index];
             auto& info = m_PassInfos[index];
             std::vector<uint32_t> hazards;
-            const auto visit = [this, &states, &pass, &info, &hazards, index](
-                uint32_t resourceIndex,
-                ERGAccess access
-            )
+            const auto visit = [&, this, index](uint32_t resourceIndex, ERGAccess access)
             {
                 auto& state = states[resourceIndex];
                 const auto& resource = m_Resources[resourceIndex];
@@ -246,13 +270,14 @@ namespace Elixir::Renderer
                         );
                         return Fail(message);
                     }
-                    AppendUnique(pass.DataDependencies, state.Writer);
-                    AppendUnique(hazards, state.Writer);
+                    AppendUnique(pass.DataDependencies, dataMembership, index, state.Writer);
+                    AppendUnique(hazards, hazardMembership, index, state.Writer);
                 }
                 if (access != ERGAccess::Read)
                 {
-                    AppendUnique(hazards, state.Writer);
-                    for (const auto reader : state.Readers) AppendUnique(hazards, reader);
+                    AppendUnique(hazards, hazardMembership, index, state.Writer);
+                    for (const auto reader : state.Readers)
+                        AppendUnique(hazards, hazardMembership, index, reader);
                     state.Readers.clear();
                     state.Writer = index;
                 }
@@ -275,10 +300,10 @@ namespace Elixir::Renderer
             if (states[index].Writer == UINT32_MAX &&
                 m_Resources[index].Contents == ERGInitialContents::Undefined)
                 return Fail("External output has neither initial contents nor a producer.");
-            AppendUnique(pending, states[index].Writer);
+            if (states[index].Writer != UINT32_MAX) pending.push_back(states[index].Writer);
         }
         for (uint32_t index = 0; index < m_Passes.size(); ++index)
-            if (m_Passes[index].Flags == ERGPassFlags::NeverCull) AppendUnique(pending, index);
+            if (m_Passes[index].Flags == ERGPassFlags::NeverCull) pending.push_back(index);
         while (!pending.empty())
         {
             const uint32_t index = pending.back();
@@ -302,6 +327,7 @@ namespace Elixir::Renderer
         for (uint32_t index = 0; index < m_Passes.size(); ++index)
         {
             if (m_PassInfos[index].Culled) continue;
+            if (!ValidatePassResources(index)) return false;
             m_ActivePass = index;
             const RenderGraphPassContext context(*this, index);
             const bool recorded = m_Passes[index].Execute(context);
@@ -313,6 +339,12 @@ namespace Elixir::Renderer
                 return Fail(message);
             }
             m_PassInfos[index].Executed = true;
+        }
+        for (uint32_t index = 0; index < m_Resources.size(); ++index)
+        {
+            if (m_Resources[index].ExternalOutput &&
+                !ValidateResource(index, m_Generation, m_Resources[index].Type))
+                return false;
         }
         m_State = EState::Executed;
         return true;
