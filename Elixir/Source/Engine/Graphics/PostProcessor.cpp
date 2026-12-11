@@ -2,6 +2,7 @@
 #include "PostProcessor.h"
 
 #include <Engine/Graphics/CommandBuffer.h>
+#include <Engine/Renderer/RenderGraph.h>
 #include <Engine/Graphics/GraphicsContext.h>
 #include <Engine/Graphics/Pipeline/PipelineBuilder.h>
 #include <Engine/Graphics/SamplerBuilder.h>
@@ -122,18 +123,19 @@ namespace Elixir
         const Ref<Image>& renderTarget
     )
     {
-        EE_CORE_ASSERT(sceneTarget, "Post processing requires a scene target.")
-        EE_CORE_ASSERT(renderTarget, "Post processing requires a render target.")
-        EE_CORE_ASSERT(
-            HasEqualExtent(sceneTarget->GetExtent(), renderTarget->GetExtent()),
-            "Post-process targets must have equal extents."
-        )
-
+        if (!sceneTarget || !renderTarget || !m_BloomTarget ||
+            !sceneTarget->IsValid() || !renderTarget->IsValid() || !m_BloomTarget->IsValid())
+        {
+            EE_CORE_ERROR("Post processing requires valid scene, bloom, and render targets.")
+            return;
+        }
         const auto extent = sceneTarget->GetExtent();
-        EE_CORE_ASSERT(
-            m_BloomTarget && HasEqualExtent(m_BloomTarget->GetExtent(), extent),
-            "Post-process targets must be resized before Apply."
-        )
+        if (!HasEqualExtent(extent, renderTarget->GetExtent()) ||
+            !HasEqualExtent(extent, m_BloomTarget->GetExtent()))
+        {
+            EE_CORE_ERROR("Post-process targets must have equal extents before Apply.")
+            return;
+        }
 
         const SPostProcessFrameData frameData{
             .InverseSceneSize = {
@@ -151,16 +153,72 @@ namespace Elixir
         m_BloomShader->BindConstantBuffer("cbPostProcess", frameBuffer);
         m_ToneMapShader->BindConstantBuffer("cbPostProcess", frameBuffer);
 
+        using namespace Renderer;
+        RenderGraph graph;
+        const auto scene = graph.ImportTexture("SceneHDR", sceneTarget);
+        const auto bloom = graph.ImportTexture(
+            "Bloom",
+            m_BloomTarget,
+            ERGInitialContents::Undefined
+        );
+        const auto output = graph.ImportTexture(
+            "DisplayOutput",
+            renderTarget,
+            ERGInitialContents::Undefined
+        );
+        const auto frame = graph.ImportBuffer("PostProcessFrame", frameBuffer);
+        graph.AddPass(
+            "Bloom",
+            {
+                .Textures = {{scene, ERGAccess::Read}, {bloom, ERGAccess::Write}},
+                .Buffers = {{frame, ERGAccess::Read}}
+            },
+            [this, scene, bloom](const RenderGraphPassContext& pass)
+            {
+                return RecordBloom(pass.GetTexture(scene), pass.GetTexture(bloom));
+            }
+        );
+        graph.AddPass(
+            "ToneMap",
+            {
+                .Textures = {
+                    {scene, ERGAccess::Read},
+                    {bloom, ERGAccess::Read},
+                    {output, ERGAccess::Write}
+                },
+                .Buffers = {{frame, ERGAccess::Read}}
+            },
+            [this, scene, bloom, output](const RenderGraphPassContext& pass)
+            {
+                return RecordToneMap(
+                    pass.GetTexture(scene),
+                    pass.GetTexture(bloom),
+                    pass.GetTexture(output)
+                );
+            }
+        );
+        graph.MarkExternalOutput(output);
+        graph.Execute();
+    }
+
+    bool PostProcessor::RecordBloom(
+        const Ref<Image>& sceneTarget,
+        const Ref<Image>& bloomTarget
+    )
+    {
+        if (!sceneTarget || !bloomTarget) return false;
+        const auto extent = sceneTarget->GetExtent();
         const SRenderingInfo bloomRenderingInfo{
-            .ColorAttachment = m_BloomTarget,
+            .ColorAttachment = bloomTarget,
             .RenderArea = extent,
         };
 
         const auto bloomCommandBuffer = m_Context->GetSecondaryCommandBuffer();
+        if (!bloomCommandBuffer) return false;
         bloomCommandBuffer->Begin(bloomRenderingInfo);
 
         sceneTarget->Barrier(bloomCommandBuffer.get());
-        m_BloomTarget->Barrier(bloomCommandBuffer.get());
+        bloomTarget->Barrier(bloomCommandBuffer.get());
         m_BloomShader->BindImage("sceneTarget", sceneTarget);
         bloomCommandBuffer->BeginRendering(bloomRenderingInfo);
         bloomCommandBuffer->SetViewports({{
@@ -176,18 +234,30 @@ namespace Elixir
         bloomCommandBuffer->End();
         m_Context->EnqueueSecondaryCommandBuffer(bloomCommandBuffer);
 
+        return true;
+    }
+
+    bool PostProcessor::RecordToneMap(
+        const Ref<Image>& sceneTarget,
+        const Ref<Image>& bloomTarget,
+        const Ref<Image>& renderTarget
+    )
+    {
+        if (!sceneTarget || !bloomTarget || !renderTarget) return false;
+        const auto extent = sceneTarget->GetExtent();
         const SRenderingInfo toneMapRenderingInfo{
             .ColorAttachment = renderTarget,
             .RenderArea = extent,
         };
 
         const auto toneMapCommandBuffer = m_Context->GetSecondaryCommandBuffer();
+        if (!toneMapCommandBuffer) return false;
         toneMapCommandBuffer->Begin(toneMapRenderingInfo);
 
-        m_BloomTarget->Barrier(toneMapCommandBuffer.get());
+        bloomTarget->Barrier(toneMapCommandBuffer.get());
         renderTarget->Barrier(toneMapCommandBuffer.get());
         m_ToneMapShader->BindImage("sceneTarget", sceneTarget);
-        m_ToneMapShader->BindImage("bloomTarget", m_BloomTarget);
+        m_ToneMapShader->BindImage("bloomTarget", bloomTarget);
         toneMapCommandBuffer->BeginRendering(toneMapRenderingInfo);
         toneMapCommandBuffer->SetViewports({{
             .Width = static_cast<float>(extent.Width),
@@ -201,6 +271,7 @@ namespace Elixir
 
         toneMapCommandBuffer->End();
         m_Context->EnqueueSecondaryCommandBuffer(toneMapCommandBuffer);
+        return true;
     }
 
 }
