@@ -75,6 +75,7 @@ if (BUILD_TESTING)
 endif()
 
 include(Shaders/Shaders.cmake)
+include(Assets/Assets.cmake)
 include(Elixir/Elixir.cmake)
 include(Dissolve/Dissolve.cmake)
 include(Editor/Editor.cmake)

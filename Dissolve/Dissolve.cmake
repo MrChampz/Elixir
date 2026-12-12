@@ -69,3 +69,4 @@ add_dependencies(${PROJECT_NAME}
 )
 
 link_target_to_engine(${PROJECT_NAME})
+copy_assets_for_target(${PROJECT_NAME})
