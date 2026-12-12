@@ -4,11 +4,19 @@
 #include "../Math.hlsl"
 
 static const uint Operation_SamplePath = 16u;
+static const uint SamplePath_Start = 0u;
+static const uint SamplePath_ControlA = 1u;
+static const uint SamplePath_ControlB = 2u;
+static const uint SamplePath_End = 3u;
+static const uint SamplePath_Interval = 4u;
+static const uint SamplePath_Phase = 5u;
+static const uint SamplePath_Sample = 6u;
+static const uint SamplePath_Distances = 7u;
 
 // Distance at t = (index + 1) / 32; the distance at t = 0 is implicit.
 float PathDistance(SOperandResolver resolver, uint index)
 {
-    return resolver.ReadValue(7u + index / 4u)[index % 4u];
+    return resolver.ReadValue(SamplePath_Distances + index / 4u)[index % 4u];
 }
 
 void SamplePath(
@@ -17,9 +25,9 @@ void SamplePath(
     inout SOperationExecutorContext context
 )
 {
-    float2 interval = resolver.ReadValue(4u).xy;
-    float phase = resolver.ReadScalar(5u);
-    uint sample = resolver.ReadUInt(6u);
+    float2 interval = resolver.ReadValue(SamplePath_Interval).xy;
+    float phase = resolver.ReadScalar(SamplePath_Phase);
+    uint sample = resolver.ReadUInt(SamplePath_Sample);
 
     if (!isfinite(phase) || interval.y <= interval.x || sample > 1u)
         return;
@@ -50,10 +58,10 @@ void SamplePath(
     float t = (float(index) + fraction) / 32.0;
     float u = 1.0 - t;
 
-    float3 p0 = resolver.ReadVector3(0u);
-    float3 p1 = resolver.ReadVector3(1u);
-    float3 p2 = resolver.ReadVector3(2u);
-    float3 p3 = resolver.ReadVector3(3u);
+    float3 p0 = resolver.ReadVector3(SamplePath_Start);
+    float3 p1 = resolver.ReadVector3(SamplePath_ControlA);
+    float3 p2 = resolver.ReadVector3(SamplePath_ControlB);
+    float3 p3 = resolver.ReadVector3(SamplePath_End);
 
     float4 value;
     if (sample == 0u)
