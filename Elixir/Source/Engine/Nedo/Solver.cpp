@@ -212,6 +212,16 @@ namespace Elixir::Nedo
             m_Context.WaitDeviceIdle();
     }
 
+    void Solver::PrepareBuffers(const Ref<CommandBuffer>& command)
+    {
+        for (const auto& [binding, buffer] : m_Buffers)
+            buffer->Barrier(
+                command,
+                EPipelineStage::ComputeShader,
+                EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite
+            );
+    }
+
     void Solver::Dispatch(
         const Ref<CommandBuffer>& command,
         const std::string& name,
@@ -220,12 +230,12 @@ namespace Elixir::Nedo
         size_t bytes
     )
     {
-        for (const auto& [binding, buffer] : m_Buffers)
-            buffer->Barrier(
-                command,
-                EPipelineStage::ComputeShader,
-                EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite
-            );
+        command->MemoryBarrier(
+            EPipelineStage::ComputeShader,
+            EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite,
+            EPipelineStage::ComputeShader,
+            EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite
+        );
         const auto& pipeline = m_Stages.find(name)->second;
         pipeline->Bind(command);
         const auto& shader = pipeline->GetShader();
@@ -270,6 +280,7 @@ namespace Elixir::Nedo
         SPhysicsParameters parameters{m_Counts};
         const auto command = m_Context.GetUploadCommandBuffer();
         command->Begin();
+        PrepareBuffers(command);
         Dispatch(command, "Reset", m_Counts.x, &parameters, sizeof(parameters));
         m_Buffers.find("positions")
             ->second
@@ -279,6 +290,24 @@ namespace Elixir::Nedo
     }
 
     bool Solver::Step(float seconds, const SSettings& settings)
+    {
+        if (!m_Context.IsRenderThread())
+        {
+            EE_CORE_ERROR("NeDO step must run on the rendering thread.");
+            return false;
+        }
+        const auto command = m_Context.GetUploadCommandBuffer();
+        command->Begin();
+        const bool recorded = RecordStep(command, seconds, settings);
+        command->Flush();
+        return recorded;
+    }
+
+    bool Solver::RecordStep(
+        const Ref<CommandBuffer>& command,
+        float seconds,
+        const SSettings& settings
+    )
     {
         const std::array scalars{
             settings.Gravity,
@@ -295,7 +324,8 @@ namespace Elixir::Nedo
             finite &= std::isfinite(value);
         const std::array vectors{settings.Sphere, settings.Wind};
         finite &= Finite(vectors);
-        if (!m_Context.IsRenderThread() || !finite || seconds < 1e-5f || seconds > 0.1f ||
+        if (!command || !m_Context.IsRenderThread() || !finite ||
+            seconds < 1e-5f || seconds > 0.1f ||
             settings.Substeps == 0 || settings.Substeps > 16 || settings.Iterations == 0 ||
             settings.Iterations > 64 || settings.StretchIterations == 0 ||
             settings.StretchIterations > 128 || settings.MaximumStretch < 1 ||
@@ -306,7 +336,6 @@ namespace Elixir::Nedo
             EE_CORE_ERROR("Invalid NeDO step settings or calling thread.");
             return false;
         }
-        m_Context.WaitDeviceIdle();
         SPhysicsParameters parameters{
             m_Counts,
             {seconds / settings.Substeps,
@@ -318,8 +347,7 @@ namespace Elixir::Nedo
             settings.Wind,
             {settings.MaximumStretch, 0, 0, 0}
         };
-        const auto command = m_Context.GetUploadCommandBuffer();
-        command->Begin();
+        PrepareBuffers(command);
         for (uint32_t step = 0; step < settings.Substeps; ++step)
         {
             Dispatch(command, "Prepare", m_Counts.x, &parameters, sizeof(parameters));
@@ -349,7 +377,6 @@ namespace Elixir::Nedo
         m_Buffers.find("positions")
             ->second
             ->Barrier(command, EPipelineStage::VertexShader, EPipelineAccess::ShaderRead);
-        command->Flush();
         return true;
     }
 
@@ -416,6 +443,7 @@ namespace Elixir::Nedo
         m_Buffers.find("log_scale")->second->UpdateData(history.data(), sizeof(history));
         const auto command = m_Context.GetUploadCommandBuffer();
         command->Begin();
+        PrepareBuffers(command);
         RecordInference(command);
         command->Flush();
         glm::vec4 next[2]{};

@@ -4,6 +4,7 @@
 #include <Engine/GUI/Renderer/RenderBatch.h>
 #include <Engine/Graphics/Pipeline/PipelineBuilder.h>
 #include <Engine/Input/InputManager.h>
+#include <cstdlib>
 
 namespace
 {
@@ -52,6 +53,7 @@ NedoPanel::NedoPanel(
 )
     : m_Context(context), m_Loader(loader), m_Weights(std::move(weights))
 {
+    m_Benchmark = std::getenv("ELIXIR_NEDO_BENCHMARK") != nullptr;
     m_Mesh = Nedo::ClothMesh::Grid(65, 2, 2.2f);
     m_Settings.Substeps = 2;
     m_Settings.Iterations = 2;
@@ -198,18 +200,28 @@ void NedoPanel::Render(Timestep frameTime, const Ref<Image>& color, const Ref<Im
         m_ResetRequested = false;
         m_Accumulator = 0;
     }
+    const auto command = m_Context.GetSecondaryCommandBuffer();
+    const SRenderingInfo rendering{
+        .ColorAttachment = color,
+        .DepthStencilAttachment = depth,
+        .RenderArea = color->GetExtent()
+    };
+    command->Begin(rendering);
     m_Settings.Wind.w = m_Wind ? 0.02f : 0;
     if (!m_Paused)
     {
         m_Accumulator = std::min(m_Accumulator + frameTime.GetSeconds(), 0.05f);
         while (m_Accumulator >= 1.0f / 60)
         {
-            if (!m_Solver->Step(1.0f / 60, m_Settings))
+            if (!m_Solver->RecordStep(command, 1.0f / 60, m_Settings))
             {
                 m_Failed = true;
+                command->End();
                 return;
             }
             m_Accumulator -= 1.0f / 60;
+            if (m_Benchmark)
+                ++m_BenchmarkSteps;
         }
     }
     m_Camera.GetPerspectiveCamera().SetAspectRatio(
@@ -226,13 +238,6 @@ void NedoPanel::Render(Timestep frameTime, const Ref<Image>& color, const Ref<Im
         m_Settings.Sphere,
         {m_Settings.Floor, 0, 0, 0}
     };
-    const auto command = m_Context.GetSecondaryCommandBuffer();
-    const SRenderingInfo rendering{
-        .ColorAttachment = color,
-        .DepthStencilAttachment = depth,
-        .RenderArea = color->GetExtent()
-    };
-    command->Begin(rendering);
     m_Solver->GetPositions()
         ->Barrier(command, EPipelineStage::VertexShader, EPipelineAccess::ShaderRead);
     m_Solver->GetRestPositions()
@@ -261,4 +266,36 @@ void NedoPanel::Render(Timestep frameTime, const Ref<Image>& color, const Ref<Im
     command->EndRendering();
     command->End();
     m_Context.EnqueueSecondaryCommandBuffer(command);
+    if (m_Benchmark)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (m_PreviousFrame.time_since_epoch().count() == 0)
+        {
+            m_BenchmarkStart = now;
+            m_BenchmarkSteps = 0;
+        }
+        else
+            m_FrameMilliseconds.push_back(
+                std::chrono::duration<double, std::milli>(now - m_PreviousFrame).count()
+            );
+        m_PreviousFrame = now;
+        const double seconds = std::chrono::duration<double>(now - m_BenchmarkStart).count();
+        if (seconds >= 5 && !m_FrameMilliseconds.empty())
+        {
+            std::sort(m_FrameMilliseconds.begin(), m_FrameMilliseconds.end());
+            const auto count = m_FrameMilliseconds.size();
+            EE_CORE_INFO(
+                "NeDO frame benchmark: {:.1f} FPS, p50 {:.2f} ms, p95 {:.2f} ms, "
+                "{:.1f} simulation steps/s ({} vertices).",
+                count / seconds,
+                m_FrameMilliseconds[count / 2],
+                m_FrameMilliseconds[count * 95 / 100],
+                m_BenchmarkSteps / seconds,
+                m_Mesh->GetPositions().size()
+            );
+            m_FrameMilliseconds.clear();
+            m_BenchmarkStart = now;
+            m_BenchmarkSteps = 0;
+        }
+    }
 }

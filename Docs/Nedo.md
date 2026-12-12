@@ -38,21 +38,62 @@ is unchanged. Pin positions and vertex masses remain unchanged. Reset clears vel
 and neural history as well as restoring rest positions.
 
 FP32 gradient gathers replace scatter atomics. Neural restriction and global pooling
-retain the reference's fixed-point integer reductions. Explicit buffer barriers
-separate dependent stages. `Step`, `Infer`, and `Reset` run on the rendering thread;
-`GraphicsContext::RunRenderTaskAndWait` can marshal calls there. `Step` is
-synchronous and waits for submitted device work before overwriting shared positions.
-It does not wait on the recording frame's unsignaled fence. Record a step before any
-draws that consume its positions in that frame. The solver and its context must
-remain alive while any draw uses those buffers.
+retain the reference's fixed-point integer reductions. Buffers transition once at the
+start of each compute sequence. One global memory dependency separates each dependent
+stage, replacing a barrier for every buffer at every dispatch.
+
+The Editor uses `RecordStep` to record compute and drawing into the same frame command
+buffer. It performs no CPU readback, device-idle wait, or fence wait in the per-frame
+solver path. Queue ordering and compute/vertex dependencies protect shared positions
+across frames. Keep the solver and context alive until those commands complete.
+`RecordStep`, `Step`, `Infer`, and `Reset` run on the rendering thread;
+`GraphicsContext::RunRenderTaskAndWait` can marshal calls there. `Step` remains a
+synchronous convenience API for tests and offline use; it submits and waits for its
+own command buffer. `Infer` and `Reset` are synchronous diagnostic/control operations.
+Run reset before recording steps that will use its result.
 
 Rendering reads the solver's position buffer directly. CPU copies happen only through
 the explicit `ReadPositions` diagnostics and `Infer` output API. Mapped storage and
 staging factories accept explicit transfer usages so diagnostic copies are valid on
 Vulkan. The strain projection is an Elixir safeguard added after dense-mesh
 trajectory tests exposed unbounded stretch; it is not part of the published neural
-forward pass. The first implementation favors portable correctness over peak
-performance; it does not claim the upstream demo's frame rates.
+forward pass.
+
+## Performance measurements
+
+On Apple M5 with macOS/MoltenVK, the Debug Editor sustained 60 FPS and 60 fixed
+simulation steps per second with 4,225 simulated vertices and 8,192 triangles.
+Five-second samples over two minutes showed a median frame interval near 16.67 ms
+and a typical p95 near 17 ms. This is the frame cadence with presentation enabled,
+not an isolated GPU timestamp. The frame rate is limited by the display/presentation
+cadence; no uncapped-FPS claim is made.
+
+The 600-step dense regression fell from about 30 ms to about 11 ms per synchronous
+step, including periodic readback and assertions. Physical settings stayed at two
+substeps, two learned V-cycles per substep, and 16 strain sweeps per update. The
+maximum sampled edge stretch remained about 20.3%. FP32 inference, mesh resolution,
+wind, sphere/ground contact, and strain safeguards were retained.
+
+To reproduce frame measurements, launch from the Editor runtime directory:
+
+```sh
+ELIXIR_NEDO_BENCHMARK=1 ./Editor --nedo
+```
+
+On Windows PowerShell:
+
+```powershell
+$env:ELIXIR_NEDO_BENCHMARK = "1"
+.\Editor.exe --nedo
+```
+
+The optional log reports FPS, p50/p95 frame intervals, simulation steps per second,
+and simulated vertex count every five seconds. Benchmarking is off by default.
+The regression test records `MillisecondsPerStep` and `MaximumEdgeStretch` in Google
+Test XML. `NedoRecordedStepsMatchSynchronousTrajectory` compares every dense-mesh
+vertex after 60 submitted frames against the synchronous execution of the same steps.
+Windows performance and native compilation still require Windows validation; local
+measurements do not establish performance on other GPUs or scenes.
 
 ## API example
 
@@ -117,10 +158,11 @@ A dense-cloth regression advances the 4,225-vertex Editor mesh for ten simulated
 seconds, samples edge lengths every ten frames, and requires the maximum edge
 stretch to remain below 25% while the cloth moves and retains pins and contacts. Additional tests cover masses, adjacency,
 invalid meshes, fixed pins, finite motion,
-sphere/ground constraints, reset, steps inside a recording frame, and rejected settings
+sphere/ground constraints, reset, steps inside a recording frame, recorded/synchronous
+trajectory equivalence, and rejected settings
 and model paths. GPU tests are under `VulkanShaderTest` and inherit the project's existing `gpu` CTest label.
 
-Local validation passed the 931-test CPU suite and all four NeDO GPU tests,
+Local validation passed the 931-test CPU suite and all five NeDO GPU tests,
 with no Vulkan validation errors in the NeDO path. The Editor playground also
 initialized successfully on macOS.
 

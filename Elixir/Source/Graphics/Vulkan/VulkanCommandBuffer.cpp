@@ -101,6 +101,28 @@ namespace Elixir::Vulkan
         vkCmdDispatch(m_CommandBuffer, groupCountX, groupCountY, groupCountZ);
     }
 
+    void VulkanCommandBuffer::MemoryBarrier(
+        EPipelineStage sourceStage,
+        EPipelineAccess sourceAccess,
+        EPipelineStage destinationStage,
+        EPipelineAccess destinationAccess
+    )
+    {
+        const VkMemoryBarrier2 barrier{
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+            .srcStageMask = Converters::GetPipelineStageFlags(sourceStage),
+            .srcAccessMask = Converters::GetPipelineAccessFlags(sourceAccess),
+            .dstStageMask = Converters::GetPipelineStageFlags(destinationStage),
+            .dstAccessMask = Converters::GetPipelineAccessFlags(destinationAccess)
+        };
+        const VkDependencyInfo dependency{
+            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+            .memoryBarrierCount = 1,
+            .pMemoryBarriers = &barrier
+        };
+        vkCmdPipelineBarrier2(m_CommandBuffer, &dependency);
+    }
+
     void VulkanCommandBuffer::BeginRendering(const SRenderingInfo& info)
     {
         EE_PROFILE_ZONE_SCOPED()

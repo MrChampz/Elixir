@@ -71,6 +71,20 @@ namespace Elixir::Nedo
          * @return True when commands were recorded and completed.
          */
         bool Step(float seconds, const SSettings& settings = {});
+        /**
+         * @brief Records a cloth step without submitting or waiting for the device.
+         * @param command Recording command buffer on the context's graphics queue.
+         * @param seconds Frame duration between 0.00001 and 0.1 seconds.
+         * @param settings Physical coefficients and bounded iteration counts.
+         * @pre Call on the rendering thread, before draws that consume the positions.
+         * @pre Keep the solver alive until the submitted commands have completed.
+         * @return True when valid inputs were recorded; GPU completion is asynchronous.
+         */
+        bool RecordStep(
+            const Ref<CommandBuffer>& command,
+            float seconds,
+            const SSettings& settings = {}
+        );
         /** @brief Restores rest positions, zero velocities, and initial neural history. */
         bool Reset();
 
@@ -116,6 +130,11 @@ namespace Elixir::Nedo
          * @param context Context that owns every solver resource.
          */
         explicit Solver(const GraphicsContext& context) : m_Context(context) {}
+        /**
+         * @brief Transitions solver buffers once at the start of a compute sequence.
+         * @param command Recording command buffer.
+         */
+        void PrepareBuffers(const Ref<CommandBuffer>& command);
         /**
          * @brief Records one stage with explicit storage-buffer dependencies.
          * @param command Recording command buffer.

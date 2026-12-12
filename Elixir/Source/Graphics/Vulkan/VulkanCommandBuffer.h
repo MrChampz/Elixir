@@ -32,6 +32,20 @@ namespace Elixir::Vulkan
             uint32_t groupCountZ
         ) override;
 
+        /**
+         * @brief Records one Vulkan memory dependency without per-buffer barriers.
+         * @param sourceStage Pipeline stages before the dependency.
+         * @param sourceAccess Accesses before the dependency.
+         * @param destinationStage Pipeline stages after the dependency.
+         * @param destinationAccess Accesses after the dependency.
+         */
+        void MemoryBarrier(
+            EPipelineStage sourceStage,
+            EPipelineAccess sourceAccess,
+            EPipelineStage destinationStage,
+            EPipelineAccess destinationAccess
+        ) override;
+
         /** Drawing methods **/
 
         void BeginRendering(const SRenderingInfo& info) override;

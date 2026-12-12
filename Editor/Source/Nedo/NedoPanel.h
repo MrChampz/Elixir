@@ -3,6 +3,7 @@
 #include "../UI/EditorPanel.h"
 #include <Engine/Nedo/Solver.h>
 #include <Engine/Camera/ArcBallCameraController.h>
+#include <chrono>
 
 /** Hosts a GPU cloth simulation with a preview, camera, pause, reset, and wind controls. */
 class NedoPanel final : public EditorPanel
@@ -71,4 +72,9 @@ class NedoPanel final : public EditorPanel
     bool m_ResetRequested = false;
     bool m_Wind = true;
     bool m_Failed = false;
+    /** Optional frame measurements enabled by ELIXIR_NEDO_BENCHMARK. */
+    bool m_Benchmark = false;
+    uint32_t m_BenchmarkSteps = 0;
+    std::chrono::steady_clock::time_point m_BenchmarkStart{}, m_PreviousFrame{};
+    std::vector<double> m_FrameMilliseconds;
 };

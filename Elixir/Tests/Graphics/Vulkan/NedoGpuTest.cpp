@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <chrono>
 
 using namespace Elixir;
 using namespace Elixir::Nedo;
@@ -177,6 +178,7 @@ TEST(VulkanShaderTest, NedoClothKeepsPinsProjectsContactsAndResets)
             invalid.MaximumStretch = 2.01f;
             EXPECT_FALSE(solver->Step(1.0f / 60, invalid));
             EXPECT_FALSE(solver->Step(std::numeric_limits<float>::quiet_NaN(), settings));
+            EXPECT_FALSE(solver->RecordStep(nullptr, 1.0f / 60, settings));
             EXPECT_FALSE(Solver::Create(*context, loader, *mesh, "missing-nedo-weights.bin"));
         }
     ));
@@ -206,7 +208,11 @@ TEST(VulkanShaderTest, NedoCanAdvanceInsideARecordingFrame)
             recording = context->IsFrameRecording();
             SSettings settings;
             settings.Substeps = settings.Iterations = 1;
-            completed = solver->Reset() && solver->Step(1.0f / 60, settings);
+            const auto command = context->GetSecondaryCommandBuffer();
+            command->Begin();
+            completed = solver->Reset() && solver->RecordStep(command, 1.0f / 60, settings);
+            command->End();
+            context->EnqueueSecondaryCommandBuffer(command);
         }
     );
     ASSERT_TRUE(context->RunRenderTaskAndWait(
@@ -240,6 +246,7 @@ TEST(VulkanShaderTest, NedoDenseClothDoesNotStretchOverTime)
             if (!solver)
                 return;
             completed = true;
+            const auto start = std::chrono::steady_clock::now();
             for (uint32_t frame = 0; frame < 600; ++frame)
             {
                 completed &= solver->Step(1.0f / 60, settings);
@@ -282,10 +289,67 @@ TEST(VulkanShaderTest, NedoDenseClothDoesNotStretchOverTime)
                     }
                 maximumStretch = std::max(maximumStretch, stretch);
             }
+            const auto elapsed = std::chrono::steady_clock::now() - start;
+            const auto milliseconds = std::chrono::duration<double, std::milli>(elapsed);
+            RecordProperty("MillisecondsPerStep", milliseconds.count() / 600);
         }
     ));
     ASSERT_TRUE(completed);
     RecordProperty("MaximumEdgeStretch", maximumStretch);
     EXPECT_GT(movement, 0.1f);
     EXPECT_LT(maximumStretch, 1.25f);
+}
+
+TEST(VulkanShaderTest, NedoRecordedStepsMatchSynchronousTrajectory)
+{
+    const auto mesh = ClothMesh::Grid(65, 2, 2.2f);
+    ASSERT_TRUE(mesh);
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ShaderLoader loader(context);
+    Scope<Solver> solver;
+    SSettings settings;
+    settings.Substeps = settings.Iterations = 2;
+    std::vector<glm::vec4> expected(mesh->GetPositions().size());
+    std::vector<glm::vec4> actual(expected.size());
+    bool completed = false;
+    ASSERT_TRUE(context->RunRenderTaskAndWait(
+        [&]
+        {
+            solver = Solver::Create(*context, loader, *mesh, Weights());
+            if (!solver)
+                return;
+            completed = true;
+            for (uint32_t frame = 0; frame < 60; ++frame)
+                completed &= solver->Step(1.0f / 60, settings);
+            completed &= solver->ReadPositions(expected) && solver->Reset();
+        }
+    ));
+    ASSERT_TRUE(completed);
+    for (uint32_t frame = 0; frame < 60; ++frame)
+        context->RenderFrame(
+            [&]
+            {
+                const auto command = context->GetSecondaryCommandBuffer();
+                command->Begin();
+                completed &= solver->RecordStep(command, 1.0f / 60, settings);
+                command->End();
+                context->EnqueueSecondaryCommandBuffer(command);
+            }
+        );
+    ASSERT_TRUE(context->RunRenderTaskAndWait(
+        [&]
+        {
+            completed &= solver->ReadPositions(actual);
+        }
+    ));
+    ASSERT_TRUE(completed);
+    float maximumError = 0;
+    for (size_t i = 0; i < actual.size(); ++i)
+    {
+        const float error = glm::distance(glm::vec3(actual[i]), glm::vec3(expected[i]));
+        maximumError = std::max(maximumError, error);
+        EXPECT_EQ(actual[i].w, expected[i].w);
+    }
+    RecordProperty("MaximumPositionError", maximumError);
+    EXPECT_LT(maximumError, 0.00001f);
 }

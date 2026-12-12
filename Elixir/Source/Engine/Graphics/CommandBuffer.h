@@ -39,6 +39,24 @@ namespace Elixir
             uint32_t groupCountZ = 1
         ) = 0;
 
+        /**
+         * @brief Makes prior memory accesses visible to dependent commands.
+         *
+         * This records a global dependency. It does not change image layouts or
+         * per-resource state tracking.
+         *
+         * @param sourceStage Pipeline stages that produced or consumed the data.
+         * @param sourceAccess Accesses that must finish before the dependency.
+         * @param destinationStage Pipeline stages that depend on those accesses.
+         * @param destinationAccess Accesses made available after the dependency.
+         */
+        virtual void MemoryBarrier(
+            EPipelineStage sourceStage,
+            EPipelineAccess sourceAccess,
+            EPipelineStage destinationStage,
+            EPipelineAccess destinationAccess
+        ) = 0;
+
         /** Drawing methods **/
 
         virtual void BeginRendering(const SRenderingInfo& info) = 0;
