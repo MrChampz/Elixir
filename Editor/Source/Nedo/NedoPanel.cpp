@@ -52,7 +52,7 @@ NedoPanel::NedoPanel(
 )
     : m_Context(context), m_Loader(loader), m_Weights(std::move(weights))
 {
-    m_Mesh = Nedo::ClothMesh::Grid(17, 2, 2.2f);
+    m_Mesh = Nedo::ClothMesh::Grid(65, 2, 2.2f);
     m_Settings.Substeps = 2;
     m_Settings.Iterations = 2;
     m_Camera.SetTarget({0, 1.2f, 0});
@@ -105,7 +105,11 @@ Ref<GUI::Widget> NedoPanel::Build()
     root->AddChild(toolbar).SetPosition({12, 12}).SetSize({400, 40});
     RegisterOverlay(toolbar);
     m_Status = CreateRef<GUI::TextBlock>("");
-    m_Status->SetText("Tiny-NeDO v3 | 289 vertices | Drag to orbit, wheel to zoom");
+    const auto vertices = m_Mesh ? m_Mesh->GetPositions().size() : 0;
+    m_Status->SetText(
+        "Tiny-NeDO v3 | " + std::to_string(vertices) +
+        " vertices | Drag to orbit, wheel to zoom"
+    );
     m_Status->SetFontSize(13);
     m_Status->SetVisibility(GUI::EVisibility::HitTestInvisible);
     root->AddChild(m_Status).SetPosition({20, 60}).SetSize({600, 25});

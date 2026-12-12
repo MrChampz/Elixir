@@ -2,7 +2,8 @@
 
 The `codex/nedo-integration` branch adds Tiny-NeDO v3 cloth simulation to Elixir.
 Open **NeDO Cloth** in the Editor or launch `Editor --nedo`. The playground runs a
-289-vertex sheet with two fixed corners, gravity, wind, a sphere, and a ground plane.
+4,225-vertex sheet (65 × 65 vertices, 8,192 triangles) with two fixed corners, gravity,
+wind, a sphere, and a ground plane.
 Use **Pause / Play**, **Reset cloth**, and **Wind on / off**. Drag to orbit the camera
 and use the wheel to zoom. Inactive tabs do not advance the simulation.
 
@@ -44,7 +45,7 @@ it does not claim the upstream demo's frame rates.
 ## API example
 
 ```cpp
-const auto mesh = Elixir::Nedo::ClothMesh::Grid(17, 2.0f, 2.2f);
+const auto mesh = Elixir::Nedo::ClothMesh::Grid(65, 2.0f, 2.2f);
 Elixir::Scope<Elixir::Nedo::Solver> solver;
 if (mesh)
 {
