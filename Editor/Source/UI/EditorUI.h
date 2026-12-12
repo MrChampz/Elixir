@@ -36,6 +36,8 @@ public:
 
     /** @brief Adds a tab that switches visibility of panels registered for its index. */
     void AddTab(const std::string& label, bool active);
+    /** @brief Returns the index that will be assigned to the next tab. */
+    int GetTabCount() const { return static_cast<int>(m_Tabs.size()); }
     /** @brief Opens a document panel in a new active tab and returns its index. */
     int AddDocument(Scope<EditorPanel> panel, const std::string& title, std::function<void(int)> closeRequested);
     /** @brief Removes a document and returns to Scene when closing the active tab. */

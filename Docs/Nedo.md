@@ -1,0 +1,124 @@
+# Neural cloth simulation
+
+The `codex/nedo-integration` branch adds Tiny-NeDO v3 cloth simulation to Elixir.
+Open **NeDO Cloth** in the Editor or launch `Editor --nedo`. The playground runs a
+289-vertex sheet with two fixed corners, gravity, wind, a sphere, and a ground plane.
+Use **Pause / Play**, **Reset cloth**, and **Wind on / off**. Drag to orbit the camera
+and use the wheel to zoom. Inactive tabs do not advance the simulation.
+
+## Implementation
+
+`Engine/Nedo/ClothMesh.h` prepares arbitrary manifold triangle meshes. It computes
+surface masses, membrane rest metrics, rest dihedral angles, per-vertex gradient
+incidence lists, sorted fine adjacency, and two deterministic BFS clustering levels.
+Clusters contain at most 16 nodes and retain self-loops at each graph level.
+
+`Engine/Nedo/Solver.h` uses the existing graphics context, shader loader, buffers,
+compute pipelines, and command buffers. It runs the published width-32, three-level
+Tiny-NeDO v3 network using the bundled pretrained FP32 weights. No Python, PyTorch,
+CUDA, FP16 arithmetic, cooperative matrices, or new runtime packages are required.
+The model is inference-only; training is not part of the engine.
+
+Each substep predicts damped motion, evaluates membrane and rest-angle bending
+energies, gathers gradients, and performs learned V-cycles with persistent gradient,
+accepted-displacement, and log-scale history. The network uses both coarse levels,
+residual message passing, normalization, nonlinear decoding, and its learned scale
+controller. Accepted displacements are bounded and projected out of the analytic
+sphere and ground. Pin positions and vertex masses remain unchanged. Reset clears
+velocity and neural history as well as restoring rest positions.
+
+FP32 gradient gathers replace scatter atomics. Neural restriction and global pooling
+retain the reference's fixed-point integer reductions. Explicit buffer barriers
+separate dependent stages. `Step`, `Infer`, and `Reset` run on the rendering thread;
+`GraphicsContext::RunRenderTaskAndWait` can marshal calls there. `Step` is synchronous
+and waits for submitted device work before overwriting shared positions. It does not
+wait on the recording frame's unsignaled fence. Record a step before any draws that
+consume its positions in that frame. The solver and its context must remain alive while any draw uses those buffers.
+
+Rendering reads the solver's position buffer directly. CPU copies happen only through
+the explicit `ReadPositions` diagnostics and `Infer` output API. Mapped storage and
+staging factories accept explicit transfer usages so diagnostic copies are valid on
+Vulkan. The first implementation favors portable correctness over peak performance;
+it does not claim the upstream demo's frame rates.
+
+## API example
+
+```cpp
+const auto mesh = Elixir::Nedo::ClothMesh::Grid(17, 2.0f, 2.2f);
+Elixir::Scope<Elixir::Nedo::Solver> solver;
+if (mesh)
+{
+    context.RunRenderTaskAndWait([&]
+    {
+        solver = Elixir::Nedo::Solver::Create(
+            context,
+            loader,
+            *mesh,
+            "Assets/Nedo/tiny_nedo_v3_w32.f32.bin"
+        );
+        if (solver) solver->Step(1.0f / 60);
+    });
+}
+```
+
+The context and loader must be initialized. Mesh lengths use meters, time uses
+seconds, and masses use kilograms. `SSettings` documents the physical coefficients.
+Step duration must be between 0.00001 and 0.1 seconds; the Editor uses fixed 1/60-second
+steps, at most three catch-up steps per frame. Iteration and substep counts are
+bounded to prevent unbounded command recording. Invalid geometry, settings, model
+files, resource limits, and shader creation failures stop safely with engine errors.
+
+## Provenance and reference validation
+
+- [NeDO](https://github.com/zhojyu/nedo), commit
+  `50b39c715a5ccbe2599a58eaea6a425e58de780c`, provides the original algorithm.
+- [tinyNeDO](https://github.com/wrong-nebula/tinyNeDO), commit
+  `f75915d6b3a58e9aceff3924bcd55795c2e20c84`, supplies the compact v3 architecture,
+  pretrained checkpoint, Slang kernels, cloth energy formulas, and published goldens.
+- `Shaders/Nedo/Network.hlsl` adapts `shaders/slang/tiny_nedo_v2.slang` plus
+  `tiny_nedo_v3_super.slang` to baseline FP32 HLSL and ordinary integer atomics.
+- `Shaders/Nedo/Physics.hlsl` adapts the membrane and dihedral derivatives from
+  `native/vulkan/shaders/physics_cloth_grad.comp`, with per-element storage and gathers.
+- The checkpoint and tensor layout are in `Assets/Nedo`. The upstream Apache-2.0
+  license and NOTICE are retained in `Elixir/Vendor/tinyNeDO`.
+
+`NedoMatchesPublishedTinyV3ForwardPasses` compares all vertices of two complete
+V-cycles against the upstream `cloth_hang` FP32 goldens, including pin masks and
+learned next log scales. The network tolerance follows upstream's 0.5% relative
+maximum update error. This checks against an external implementation rather than
+another copy of the engine's own shader formulas.
+
+The fixture is a little-endian `NED3` header, vertex/index/set counts, rest xyz,
+triangle indices, pins, and two sets of gradient/history/log-scale inputs followed
+by published update/log-scale outputs. Regenerate it from the pinned upstream checkout:
+
+```sh
+node Tools/Nedo/ExportTinyReference.mjs /path/to/tinyNeDO \
+  Elixir/Tests/Assets/Nedo/ClothHang.reference.bin
+```
+
+The FP32 checkpoint SHA-256 is
+`72b518e2f42c788a4bb2090f354611052b607dc972e4bbea0f942b801737a9b1`.
+The exporter reads published outputs; it does not bless engine-produced results.
+Additional tests cover masses, adjacency, invalid meshes, fixed pins, finite motion,
+sphere/ground constraints, reset, steps inside a recording frame, and rejected settings
+and model paths. GPU tests are under `VulkanShaderTest` and inherit the project's existing `gpu` CTest label.
+
+Local validation passed the 931-test CPU suite and all three NeDO GPU tests twice,
+with no Vulkan validation errors in the NeDO path. The Editor playground also
+initialized successfully on macOS.
+
+## Current scope
+
+This integration implements cloth with isotropic membrane and bending energies,
+fixed rest-position pins, wind drag, and analytic static sphere/ground contact.
+It does not yet implement mesh loading from the asset browser, animated pin targets,
+self-collision/VT/EE Planar-DAT, volumetric tetrahedra, rods, tearing, plasticity,
+friction, rigid-body coupling, training, or FP16/cooperative-matrix acceleration.
+The neural forward pass matches Tiny-NeDO v3; complete simulation trajectories are
+not claimed to match its full contact and material system.
+
+Public out-of-line engine APIs use `ELIXIR_API`, including the mapped-storage and
+staging overloads. Kernels use baseline FP32 and integer atomics for macOS Vulkan
+(MoltenVK) and Windows Vulkan. Native Windows compilation and linking still require
+Windows CI; local validation uses macOS.

@@ -160,6 +160,17 @@ namespace Elixir
             const void* data = nullptr
         );
 
+        /**
+         * @brief Creates staging storage with explicit upload or readback usage.
+         * @param context Graphics context that owns the allocation.
+         * @param info Buffer capacity, transfer usage, and host-visible allocation flags.
+         * @return The staging buffer, or null for invalid input or an unsupported backend.
+         */
+        static Ref<StagingBuffer> Create(
+            const GraphicsContext* context,
+            const SBufferCreateInfo& info
+        );
+
         static SBufferCreateInfo CreateBufferInfo(size_t size, const void* data);
 
     protected:
@@ -392,6 +403,17 @@ namespace Elixir
             const GraphicsContext* context,
             size_t size,
             const void* data = nullptr
+        );
+
+        /**
+         * @brief Creates mapped storage with explicit transfer usage for GPU readback.
+         * @param context Graphics context that owns the allocation.
+         * @param info Capacity, storage and transfer usages, and host-visible memory flags.
+         * @return The storage buffer, or null for invalid input or an unsupported backend.
+         */
+        static Ref<DynamicStorageBuffer> Create(
+            const GraphicsContext* context,
+            const SBufferCreateInfo& info
         );
 
         static SBufferCreateInfo CreateBufferInfo(size_t size, const void* data);

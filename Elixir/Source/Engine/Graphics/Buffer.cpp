@@ -124,6 +124,22 @@ namespace Elixir
         }
     }
 
+    Ref<StagingBuffer> StagingBuffer::Create(
+        const GraphicsContext* context,
+        const SBufferCreateInfo& info
+    )
+    {
+        if (!context || info.Buffer.Size == 0)
+        {
+            EE_CORE_ERROR("Staging storage needs a context and nonzero capacity.");
+            return nullptr;
+        }
+        if (context->GetAPI() == EGraphicsAPI::Vulkan)
+            return CreateRef<Vulkan::VulkanStagingBuffer>(context, info);
+        EE_CORE_ERROR("Staging storage does not support the selected graphics backend.");
+        return nullptr;
+    }
+
     SBufferCreateInfo StagingBuffer::CreateBufferInfo(const size_t size, const void* data)
     {
         return {
@@ -550,6 +566,22 @@ namespace Elixir
                 EE_CORE_ASSERT(false, "Unknown GraphicsAPI!")
                 return nullptr;
         }
+    }
+
+    Ref<DynamicStorageBuffer> DynamicStorageBuffer::Create(
+        const GraphicsContext* context,
+        const SBufferCreateInfo& info
+    )
+    {
+        if (!context || info.Buffer.Size == 0)
+        {
+            EE_CORE_ERROR("Mapped storage needs a context and nonzero capacity.");
+            return nullptr;
+        }
+        if (context->GetAPI() == EGraphicsAPI::Vulkan)
+            return CreateRef<Vulkan::VulkanDynamicStorageBuffer>(context, info);
+        EE_CORE_ERROR("Mapped storage does not support the selected graphics backend.");
+        return nullptr;
     }
 
     SBufferCreateInfo DynamicStorageBuffer::CreateBufferInfo(const size_t size, const void* data)
