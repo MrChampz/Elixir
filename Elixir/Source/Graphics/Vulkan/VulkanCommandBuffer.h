@@ -33,6 +33,13 @@ namespace Elixir::Vulkan
         ) override;
 
         /**
+         * @brief Records a compute dispatch whose group counts are read from a buffer.
+         * @param buffer Buffer created with indirect usage.
+         * @param offset Byte offset of the three uint32 group counts.
+         */
+        void DispatchIndirect(const Ref<Buffer>& buffer, uint64_t offset) override;
+
+        /**
          * @brief Records one Vulkan memory dependency without per-buffer barriers.
          * @param sourceStage Pipeline stages before the dependency.
          * @param sourceAccess Accesses before the dependency.

@@ -1,6 +1,10 @@
-# Neural cloth simulation
+# Neural simulation and tinyNeDO examples
 
-The `codex/nedo-integration` branch adds Tiny-NeDO v3 cloth simulation to Elixir.
+The `codex/nedo-integration` branch adds native Tiny-NeDO v3 simulation to Elixir.
+The **NeDO Examples** tab provides all fifteen examples, including soft solids,
+rigid coupling, rods, tearing, learned folding, and smoke. See the catalog below.
+
+## Dense cloth playground
 Open **NeDO Cloth** in the Editor or launch `Editor --nedo`. The playground runs a
 9,409-vertex sheet (97 × 97 vertices, 18,432 triangles) with two fixed corners, gravity,
 wind, a sphere, and a ground plane. A render-only 193 × 193 grid adds a smooth
@@ -187,21 +191,98 @@ sphere/ground constraints, reset, steps inside a recording frame, recorded/synch
 trajectory equivalence, and rejected settings
 and model paths. GPU tests are under `VulkanShaderTest` and inherit the project's existing `gpu` CTest label.
 
-Local validation passed the 931-test CPU suite and all six NeDO GPU tests,
-with no Vulkan validation errors in the NeDO path. The Editor playground also
-initialized successfully on macOS.
+## Complete example catalog
 
-## Current scope
+The **NeDO Examples** tab runs all thirteen native presets and both browser smoke
+examples. The earlier **NeDO Cloth** tab retains its dense, smooth cloth playground.
+Open a specific example with `Editor --nedo-examples sphere3` (or another ID below).
+Resources load when selected; switching examples retires submitted GPU work before
+releasing the previous scene.
 
-This integration implements cloth with isotropic membrane and bending energies,
-fixed rest-position pins, wind drag, and analytic static sphere/ground contact.
-It does not yet implement mesh loading from the asset browser, animated pin targets,
-self-collision/VT/EE Planar-DAT, volumetric tetrahedra, rods, tearing, plasticity,
-friction, rigid-body coupling, training, or FP16/cooperative-matrix acceleration.
-The neural forward pass matches Tiny-NeDO v3; complete simulation trajectories are
-not claimed to match its full contact and material system.
+| ID | Behavior |
+| --- | --- |
+| `sphere3` | Three cloth layers, spinning sphere, friction, VT/EE self-contact |
+| `trampoline` | Pinned cloth supporting a tetrahedral soft body |
+| `jelly` | Volumetric elastic tetrahedra and analytic box contact |
+| `abd_box` | Cloth layers over a translating and rotating box |
+| `curtain` | Hanging cloth with a swinging sphere |
+| `pull` | Cloth on a table with Gaussian pinch-pull interaction |
+| `cape` | Pinned cape with capsule collisions and wind |
+| `hammock2way` | Cloth and rigid bodies exchanging contact forces |
+| `torusknot` | Cloth against a baked 3D torus-knot signed-distance field |
+| `tear` | Falling sphere, plastic deformation, torn faces and disabled hinges |
+| `rl_fold` | Published PPO actor controlling two grippers, then holding and restarting |
+| `hair_rods` | Stretch and bend rod energies, animated roots, wind, camera-facing ribbons |
+| `stress` | 128-by-128 physical cloth with a subdivided render surface |
+| `smoke2d` | 128-by-128 Eulerian smoke with a movable circular obstacle |
+| `smoke3d` | 32-cubed Eulerian smoke with a movable sphere and volumetric rendering |
 
-Public out-of-line engine APIs use `ELIXIR_API`, including the mapped-storage and
-staging overloads. Kernels use baseline FP32 and integer atomics for macOS Vulkan
-(MoltenVK) and Windows Vulkan. Native Windows compilation and linking still require
-Windows CI; local validation uses macOS.
+Use **Pause / Play**, **Reset**, and **Wind** for playback. **Change tool** cycles
+between orbit, pull/smoke injection, and collider dragging; the status shows the
+current tool. Shift-drag also activates pulling or smoke injection. Dragging an
+analytic sphere or box disables its scripted animation, and releasing it applies
+the throw velocity. Reset restores scripted motion, topology, material state,
+rigid state, root targets, and the folding episode. The smoke collider tool moves
+the obstacle; the injection tool adds density, heat, and a pointer velocity impulse.
+Middle drag pans the camera and the wheel changes distance.
+
+`ExampleSolver` ports the pinned upstream native physics kernels through Engine
+buffers, pipelines, barriers, and indirect dispatch. It retains membrane/bending,
+tetrahedral elasticity, deterministic fixed-point scatter, VT/EE broadphase and
+Planar-DAT, friction, rigid coupling, SDF contacts, plasticity, tearing, and rods.
+No per-frame position readback is needed for simulation or rendering. Picking does
+one synchronous position readback at the beginning of a pull gesture.
+
+The native preset geometry, materials, hierarchies, and render cages are exported
+as validated little-endian `TNEX` assets. The folding example uses the browser's
+trained `18 -> 64 -> 64 -> 6` tanh policy instead of the native demo's scripted path.
+Its gripper IDs are adapted to the cloth's negative-Z edge. Policy evaluation
+matches independently exported JavaScript outputs; no training framework is needed.
+
+`SmokeSolver` ports the browser's RK2 semi-Lagrangian advection, plume emitter,
+buoyancy, vorticity confinement, boundary masks, Poisson residual, learned pressure
+updates, and velocity projection. It reuses the same FP32 neural V-cycle with the
+published joint smoke checkpoint. Rendering uses a lit 2D density field or a
+44-step volume march with three light-shadow samples, matching the browser's
+sampling counts. The Editor applies its shared HDR tone mapper.
+
+Regenerate the examples, actor, actor goldens, smoke weights, and checksum manifest
+from the pinned tinyNeDO checkout:
+
+```sh
+node Tools/Nedo/ExportExampleScenes.mjs /path/to/tinyNeDO Assets/Nedo/Examples
+```
+
+`Assets/Nedo/Examples/manifest.json` records the source revision and SHA-256 hashes.
+The exporter is an offline development tool; neither Node nor the upstream checkout
+is required to run the Editor. The imported physics GLSL and adapted smoke shaders
+retain their upstream revision and Apache-2.0 attribution.
+
+Validation includes 120 frames for every native preset, finite motion, exact reset,
+animated hair roots and bounded segment stretch, supported rigid bodies, tearing
+under pull and face restoration, actor gripper motion and episode restart, smoke
+emission and reset, collider holding/throwing, and synchronous/recorded trajectory
+agreement. All 935 CPU tests and twelve NeDO Vulkan tests passed locally, including
+the six original cloth/network tests, with synchronization validation enabled and
+no NeDO Vulkan validation errors.
+
+A short, 180-frame-per-example Debug sweep on Apple M5 at a maximum 2048-pixel preview
+edge measured approximately 58–60 FPS and matching simulation steps per second for
+all fifteen examples. These measurements include presentation and Editor rendering;
+they are not a hardware-independent frame-rate guarantee. Enable
+`ELIXIR_NEDO_BENCHMARK=1` for logs and `ELIXIR_NEDO_EXAMPLE_SWEEP=1` to cycle through
+the catalog after each measurement window.
+
+## Remaining scope
+
+Runtime mesh import from the asset browser, training, FP16/cooperative-matrix
+acceleration, and full trajectory parity with upstream are outside this integration.
+The examples use upstream preset iteration counts; the earlier dense-cloth tab uses
+its existing bounded strain-projection settings. Broadphase pair buffers use the
+native initial-capacity policy, bounded by the device storage-buffer limit.
+
+Public out-of-line engine APIs use `ELIXIR_API`. The GLSL/HLSL kernels use baseline
+FP32, ordinary integer atomics, and indirect dispatch on macOS Vulkan (MoltenVK) and
+Windows Vulkan. No geometry-shader capability is required for tear visibility.
+Windows DLL export/import and shader-build implications were reviewed; a native
+Windows compile and link still require Windows CI.

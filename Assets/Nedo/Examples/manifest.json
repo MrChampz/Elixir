@@ -1,0 +1,96 @@
+{
+  "format": "TNEX",
+  "version": 1,
+  "upstream": "https://github.com/wrong-nebula/tinyNeDO",
+  "revision": "f75915d6b3a58e9aceff3924bcd55795c2e20c84",
+  "scenes": [
+    {
+      "id": "abd_box",
+      "file": "abd_box.nedoscene",
+      "bytes": 737596,
+      "sha256": "e9357185161341089d31568254c1671aec74beec57e93482a44e456524124c93"
+    },
+    {
+      "id": "cape",
+      "file": "cape.nedoscene",
+      "bytes": 651689,
+      "sha256": "97ce69d1fafb4ce4650d5dccd1798af6dfb0c59afa6f82cba66397ad6ba7fc80"
+    },
+    {
+      "id": "curtain",
+      "file": "curtain.nedoscene",
+      "bytes": 651540,
+      "sha256": "5ed0459bd5b8e2159101bcead3a5a984d90ecb02b0bb2cebc881b9077397c95b"
+    },
+    {
+      "id": "hair_rods",
+      "file": "hair_rods.nedoscene",
+      "bytes": 370426,
+      "sha256": "342b2b81d26f00ac1204e71f507e806fd5500b5442968138fed64728b9ed3c19"
+    },
+    {
+      "id": "hammock2way",
+      "file": "hammock2way.nedoscene",
+      "bytes": 432332,
+      "sha256": "a51aefc0fc91cf980c8b287b2550136ded04cf091da92ba242f3d608d8b018d8"
+    },
+    {
+      "id": "jelly",
+      "file": "jelly.nedoscene",
+      "bytes": 348245,
+      "sha256": "3bd4f9f89d457ac579d4258e1020c75c5c3ca779614a8dd0cd4df7454f217efe"
+    },
+    {
+      "id": "pull",
+      "file": "pull.nedoscene",
+      "bytes": 822449,
+      "sha256": "05eba7eb0824161b43a94cbd5ca0080749e0ba0763c54990db2adc3cceacd54e"
+    },
+    {
+      "id": "rl_fold",
+      "file": "rl_fold.nedoscene",
+      "bytes": 147202,
+      "sha256": "6016f4224eff6c4e90ef6f0355544592139d7dca0426ef4767a98a8dd63ba2f6"
+    },
+    {
+      "id": "sphere3",
+      "file": "sphere3.nedoscene",
+      "bytes": 1293947,
+      "sha256": "89d636604d99ae71f9873d315a626501bb98ddf86ff672807d3e4247fe8afb0d"
+    },
+    {
+      "id": "stress",
+      "file": "stress.nedoscene",
+      "bytes": 10091262,
+      "sha256": "94edb3eacd567d1c6e04da6a53d6053f6635f217da61eb38216da36b471bd298"
+    },
+    {
+      "id": "tear",
+      "file": "tear.nedoscene",
+      "bytes": 573207,
+      "sha256": "108480649cdf815e01a8fdc919b165f50b98d9f909e8a27afddc5e451369cd77"
+    },
+    {
+      "id": "torusknot",
+      "file": "torusknot.nedoscene",
+      "bytes": 3117341,
+      "sha256": "4b7841c394910c65cdfc30a86e637540d996e74b83d24f70a5fd84e6b574720a"
+    },
+    {
+      "id": "trampoline",
+      "file": "trampoline.nedoscene",
+      "bytes": 517741,
+      "sha256": "071e594d141c14bdf2349d60ad998d94535b1cf6c18f710760d6b5fa4d7973de"
+    }
+  ],
+  "smoke": {
+    "file": "../tiny_nedo_v3_smoke_joint_w32.f32.bin",
+    "bytes": 53536,
+    "sha256": "cada7dd5d7caece3af45ce283994cfd3aa3c4ba5998e974934e9f5c0aa430fb3"
+  },
+  "policy": {
+    "file": "fold_policy.f32.bin",
+    "bytes": 23112,
+    "sha256": "98e920f78e6bbaf510e43d83df2dea32e0a588c3bb39a51f825839324de00f08"
+  }
+}

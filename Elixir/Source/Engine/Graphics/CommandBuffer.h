@@ -40,6 +40,13 @@ namespace Elixir
         ) = 0;
 
         /**
+         * @brief Dispatches compute work using three GPU-generated group counts.
+         * @param buffer Buffer with indirect usage containing x, y, and z counts.
+         * @param offset Byte offset aligned to four bytes, with twelve readable bytes.
+         */
+        virtual void DispatchIndirect(const Ref<Buffer>& buffer, uint64_t offset = 0) = 0;
+
+        /**
          * @brief Makes prior memory accesses visible to dependent commands.
          *
          * This records a global dependency. It does not change image layouts or

@@ -14,6 +14,7 @@ class MeshPanel;
 class ViewportPanel;
 class StrandsPanel;
 class NedoPanel;
+class NedoExamplesPanel;
 
 /** @brief Hosts scene tools and tabbed VFX and mesh asset viewers. */
 class Editor final : public Elixir::Application
@@ -24,8 +25,14 @@ public:
      * @param asset Optional asset to open in a document tab.
      * @param openStrands Selects the strand playground at startup.
      * @param openNedo Selects the neural cloth playground at startup.
+     * @param example Selects a tinyNeDO example at startup, or empty to keep the scene tab.
      */
-    Editor(std::filesystem::path asset = {}, bool openStrands = false, bool openNedo = false);
+    Editor(
+        std::filesystem::path asset = {},
+        bool openStrands = false,
+        bool openNedo = false,
+        const std::string& example = {}
+    );
     /** @brief Releases editor panels while the engine services are still available. */
     ~Editor() override;
 
@@ -96,6 +103,8 @@ private:
     SStrandScene m_StrandScene;
     SPreview m_NedoScene;
     NedoPanel* m_NedoPanel = nullptr;
+    SPreview m_NedoExamplesScene;
+    NedoExamplesPanel* m_NedoExamplesPanel = nullptr;
     std::vector<SMeshDocument> m_MeshDocuments;
     std::vector<SDocument> m_Documents;
     std::vector<std::filesystem::path> m_OpenRequests;

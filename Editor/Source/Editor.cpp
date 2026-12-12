@@ -11,9 +11,15 @@
 #include <Engine/Mesh/MeshLoaderRegistry.h>
 #include "Environment.h"
 #include "Nedo/NedoPanel.h"
+#include "Nedo/NedoExamplesPanel.h"
 #include <iostream>
 
-Editor::Editor(std::filesystem::path asset, bool openStrands, bool openNedo)
+Editor::Editor(
+    std::filesystem::path asset,
+    bool openStrands,
+    bool openNedo,
+    const std::string& example
+)
 {
     EE_PROFILE_ZONE_SCOPED()
 
@@ -64,6 +70,21 @@ Editor::Editor(std::filesystem::path asset, bool openStrands, bool openNedo)
         m_EditorUI->AddPanel(std::move(panel), tab);
         m_NedoPanel->SetPreviewImage(m_NedoScene.DisplayTarget);
         if (openNedo) m_EditorUI->ActivateTab(tab);
+    }
+    if (ResizePreview(m_NedoExamplesScene, {960, 540, 1}))
+    {
+        auto panel = CreateScope<NedoExamplesPanel>(
+            *m_GraphicsContext,
+            *m_ShaderLoader,
+            std::filesystem::path(ELIXIR_EDITOR_PROJECT_ROOT) / "Assets/Nedo",
+            example
+        );
+        m_NedoExamplesPanel = panel.get();
+        const int tab = m_EditorUI->GetTabCount();
+        m_EditorUI->AddTab("NeDO Examples", false);
+        m_EditorUI->AddPanel(std::move(panel), tab);
+        m_NedoExamplesPanel->SetPreviewImage(m_NedoExamplesScene.DisplayTarget);
+        if (!example.empty()) m_EditorUI->ActivateTab(tab);
     }
     if (!asset.empty()) m_OpenRequests.push_back(std::move(asset));
 }
@@ -297,6 +318,13 @@ void Editor::OnGUI(const Timestep frameTime)
             previous != m_NedoScene.DisplayTarget)
             m_NedoPanel->SetPreviewImage(m_NedoScene.DisplayTarget);
     }
+    if (m_NedoExamplesPanel && m_NedoExamplesPanel->IsActive())
+    {
+        const auto previous = m_NedoExamplesScene.DisplayTarget;
+        if (ResizePreview(m_NedoExamplesScene, m_NedoExamplesPanel->GetPreviewExtent()) &&
+            previous != m_NedoExamplesScene.DisplayTarget)
+            m_NedoExamplesPanel->SetPreviewImage(m_NedoExamplesScene.DisplayTarget);
+    }
     for (auto& document : m_MeshDocuments)
     {
         if (!document.Panel->IsActive()) continue;
@@ -362,6 +390,27 @@ void Editor::Render(const Timestep frameTime)
         command->End();
         m_GraphicsContext->EnqueueSecondaryCommandBuffer(command);
     }
+    if (m_NedoExamplesPanel && m_NedoExamplesPanel->IsActive())
+    {
+        m_GraphicsContext->Clear(m_NedoExamplesScene.HDRTarget);
+        m_NedoExamplesPanel->Render(
+            frameTime,
+            m_NedoExamplesScene.HDRTarget,
+            m_NedoExamplesScene.DepthTarget
+        );
+        m_NedoExamplesScene.PostProcess->Apply(
+            m_NedoExamplesScene.HDRTarget,
+            m_NedoExamplesScene.DisplayTarget
+        );
+        const auto command = m_GraphicsContext->GetSecondaryCommandBuffer();
+        command->Begin(
+            {.ColorAttachment = m_NedoExamplesScene.DisplayTarget,
+             .RenderArea = m_NedoExamplesScene.DisplayTarget->GetExtent()}
+        );
+        m_NedoExamplesScene.DisplayTarget->Barrier(command.get());
+        command->End();
+        m_GraphicsContext->EnqueueSecondaryCommandBuffer(command);
+    }
     for (const auto& document : m_Documents)
     {
         document.Materials->BeginFrame();
@@ -416,6 +465,12 @@ void Editor::OnEvent(Event& event)
     if (m_NedoPanel)
         m_NedoPanel->ProcessEvent(event, contentBrowserDismissed ||
             m_GUIManager->GetPopupCount() > 0 || m_EditorUI->IsContentBrowserHovered());
+    if (m_NedoExamplesPanel)
+        m_NedoExamplesPanel->ProcessEvent(
+            event,
+            contentBrowserDismissed || m_GUIManager->GetPopupCount() > 0 ||
+                m_EditorUI->IsContentBrowserHovered()
+        );
     ProcessSceneCameraEvent(event, contentBrowserDismissed || m_GUIManager->GetPopupCount() > 0 ||
         m_EditorUI->IsContentBrowserHovered());
     for (const auto& document : m_Documents)
@@ -481,7 +536,8 @@ namespace
         const std::filesystem::path& binary,
         const std::filesystem::path& asset,
         bool openStrands = false,
-        bool openNedo = false
+        bool openNedo = false,
+        const std::string& example = {}
     )
     {
         std::error_code error;
@@ -496,7 +552,7 @@ namespace
         std::filesystem::current_path(runtime, error);
         if (error) { std::cerr << "Could not open Editor runtime directory: " << error.message(); return 1; }
         Log::Init();
-        Editor editor(asset, openStrands, openNedo);
+        Editor editor(asset, openStrands, openNedo, example);
         editor.Run();
         return 0;
     }
@@ -506,6 +562,11 @@ namespace
 int wmain(int argc, wchar_t* argv[])
 {
     if (argc == 1) return RunEditor(argv[0], {});
+    if ((argc == 2 || argc == 3) && std::wstring_view(argv[1]) == L"--nedo-examples")
+    {
+        const std::wstring id = argc == 3 ? argv[2] : L"sphere3";
+        return RunEditor(argv[0], {}, false, false, std::string(id.begin(), id.end()));
+    }
     if (argc == 2 && std::wstring_view(argv[1]) == L"--nedo")
         return RunEditor(argv[0], {}, false, true);
     if (argc == 2 && std::wstring_view(argv[1]) == L"--strands") return RunEditor(argv[0], {}, true);
@@ -516,6 +577,8 @@ int wmain(int argc, wchar_t* argv[])
 int main(int argc, char* argv[])
 {
     if (argc == 1) return RunEditor(argv[0], {});
+    if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--nedo-examples")
+        return RunEditor(argv[0], {}, false, false, argc == 3 ? argv[2] : "sphere3");
     if (argc == 2 && std::string_view(argv[1]) == "--nedo")
         return RunEditor(argv[0], {}, false, true);
     if (argc == 2 && std::string_view(argv[1]) == "--strands") return RunEditor(argv[0], {}, true);

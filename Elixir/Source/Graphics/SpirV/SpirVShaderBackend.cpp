@@ -194,7 +194,9 @@ namespace Elixir::SpirV
 
         for (const auto& resource : resources.storage_buffers)
         {
-            auto& name = spirv.get_name(resource.id);
+            // Anonymous GLSL blocks expose their block name through the reflected resource.
+            const auto& variableName = spirv.get_name(resource.id);
+            const auto& name = variableName.empty() ? resource.name : variableName;
             const auto set = spirv.get_decoration(resource.id, spv::DecorationDescriptorSet);
             const auto binding = spirv.get_decoration(resource.id, spv::DecorationBinding);
 

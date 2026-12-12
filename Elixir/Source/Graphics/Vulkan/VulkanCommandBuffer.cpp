@@ -101,6 +101,18 @@ namespace Elixir::Vulkan
         vkCmdDispatch(m_CommandBuffer, groupCountX, groupCountY, groupCountZ);
     }
 
+    void VulkanCommandBuffer::DispatchIndirect(const Ref<Buffer>& buffer, uint64_t offset)
+    {
+        if (!buffer || !buffer->IsValid() || offset % 4 ||
+            offset > buffer->GetSize() || buffer->GetSize() - offset < 12 ||
+            !HasAnyFlags(buffer->GetUsage(), EBufferUsage::IndirectBuffer))
+        {
+            EE_CORE_ERROR("Indirect dispatch requires an aligned, readable indirect buffer.");
+            return;
+        }
+        vkCmdDispatchIndirect(m_CommandBuffer, TryToGetVulkanBuffer(buffer.get()), offset);
+    }
+
     void VulkanCommandBuffer::MemoryBarrier(
         EPipelineStage sourceStage,
         EPipelineAccess sourceAccess,
