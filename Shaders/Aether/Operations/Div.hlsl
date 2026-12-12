@@ -25,6 +25,9 @@ void Div(
             quotient[component] = value[component] / divisor[component];
     }
 
+    if (resolver.Operation.Target == ParticleAttribute_Position)
+        quotient.w = value.w;
+
     SetAttribute(context.Attributes, resolver.Operation.Target, quotient);
 }
 

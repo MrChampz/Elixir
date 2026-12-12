@@ -22,6 +22,9 @@ void Frac(
             fraction[component] = min(frac(value[component]), MaxFraction);   
     }
 
+    if (resolver.Operation.Target == ParticleAttribute_Position)
+        fraction.w = context.Attributes.Position.w;
+
     SetAttribute(context.Attributes, resolver.Operation.Target, fraction);
 }
 

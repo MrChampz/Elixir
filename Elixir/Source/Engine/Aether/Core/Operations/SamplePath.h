@@ -9,7 +9,8 @@ namespace Elixir::Aether::Core::Operations
      *
      * Supply finite control points, an increasing phase interval, and 32 nondecreasing
      * cumulative distances normalized to one. The destination is unchanged for nonfinite
-     * phases, phases outside the interval, or unknown sample kinds.
+     * phases, phases outside the interval, or unknown sample kinds. Tangent samples written
+     * to Position preserve its existing liveness component.
      */
     class SamplePath final : public Operation
     {

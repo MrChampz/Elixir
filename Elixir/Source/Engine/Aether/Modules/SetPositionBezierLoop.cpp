@@ -25,6 +25,20 @@ namespace Elixir::Aether::Modules
         }
 
         /**
+         * @brief Normalizes a nonzero direction without depending on its scale.
+         * @param value Direction to normalize.
+         * @param fallback Unit direction used when every component is zero.
+         */
+        glm::vec3 NormalizeDirection(const glm::vec3& value, const glm::vec3& fallback)
+        {
+            const auto magnitudes = glm::abs(value);
+            const float scale = std::max({magnitudes.x, magnitudes.y, magnitudes.z});
+            if (scale == 0)
+                return fallback;
+            return glm::normalize(value / scale);
+        }
+
+        /**
          * @brief Computes a unit direction with a chord fallback at stationary points.
          * @param curve Control points of the segment.
          * @param t Parameter in the closed interval [0, 1].
@@ -32,14 +46,11 @@ namespace Elixir::Aether::Modules
         glm::vec3 Direction(const SBezierCurve& curve, float t)
         {
             const float u = 1.0f - t;
-            glm::vec3 derivative = 3.0f * u * u * (curve.ControlA - curve.Start) +
+            const glm::vec3 derivative = 3.0f * u * u * (curve.ControlA - curve.Start) +
                 6.0f * u * t * (curve.ControlB - curve.ControlA) +
                 3.0f * t * t * (curve.End - curve.ControlB);
-            if (glm::dot(derivative, derivative) < 0.000001f)
-                derivative = curve.End - curve.Start;
-            if (glm::dot(derivative, derivative) < 0.000001f)
-                return {1, 0, 0};
-            return glm::normalize(derivative);
+            const auto chord = NormalizeDirection(curve.End - curve.Start, {1, 0, 0});
+            return NormalizeDirection(derivative, chord);
         }
     }
 

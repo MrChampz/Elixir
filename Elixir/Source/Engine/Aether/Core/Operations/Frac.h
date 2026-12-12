@@ -4,7 +4,10 @@
 
 namespace Elixir::Aether::Core::Operations
 {
-    /** Returns fractional components in [0, 1), preserving nonfinite inputs. */
+    /**
+     * Returns fractional components in [0, 1), preserving nonfinite inputs.
+     * Position.w keeps the destination's existing liveness value.
+     */
     class Frac final : public Operation
     {
     public:

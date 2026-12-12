@@ -249,3 +249,44 @@ TEST(BezierLoopTest, PathPrimitivesSupportSpawnAndUpdate)
         EXPECT_TRUE(operation->GetDefinition().SupportsUpdate);
     }
 }
+
+TEST(BezierLoopTest, NormalizesNonzeroTangentsIndependentlyOfPathScale)
+{
+    for (const float scale : {0.000001f, 0.0001f, 1.0f, 1e12f})
+    {
+        SCOPED_TRACE(scale);
+        const std::vector<SBezierCurve> curves{
+            {{0, 0, 0}, {0, scale, 0}, {scale, scale, 0}, {0, 0, 0}}
+        };
+        const SetPositionBezierLoop module(curves, 1);
+        ASSERT_TRUE(module.IsValid());
+        const auto sample = module.Sample(0);
+        ASSERT_TRUE(sample);
+        EXPECT_NEAR(sample->Tangent.x, 0, 0.000001f);
+        EXPECT_NEAR(sample->Tangent.y, 1, 0.000001f);
+        EXPECT_NEAR(sample->Tangent.z, 0, 0.000001f);
+    }
+}
+
+TEST(BezierLoopTest, KeepsChordAndAxisFallbacksForStationaryTangents)
+{
+    const float scale = 0.0001f;
+    const std::vector<SBezierCurve> chordCurves{
+        {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, scale, 0}},
+        {{0, scale, 0}, {0, scale, 0}, {0, scale, 0}, {0, 0, 0}}
+    };
+    const SetPositionBezierLoop chord(chordCurves, 1);
+    ASSERT_TRUE(chord.IsValid());
+    const auto chordSample = chord.Sample(0);
+    ASSERT_TRUE(chordSample);
+    EXPECT_EQ(chordSample->Tangent, glm::vec3(0, 1, 0));
+
+    const std::vector<SBezierCurve> axisCurves{
+        {{0, 0, 0}, {0, 0, 0}, {scale, scale, 0}, {0, 0, 0}}
+    };
+    const SetPositionBezierLoop axis(axisCurves, 1);
+    ASSERT_TRUE(axis.IsValid());
+    const auto axisSample = axis.Sample(0);
+    ASSERT_TRUE(axisSample);
+    EXPECT_EQ(axisSample->Tangent, glm::vec3(1, 0, 0));
+}

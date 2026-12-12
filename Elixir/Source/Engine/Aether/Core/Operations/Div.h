@@ -6,7 +6,7 @@ namespace Elixir::Aether::Core::Operations
 {
     /**
      * Divides components in place, broadcasting scalar divisors to every component.
-     * A zero divisor produces zero in the corresponding component.
+     * A zero divisor produces zero in the corresponding component. Position.w is preserved.
      */
     class Div final : public Operation
     {
