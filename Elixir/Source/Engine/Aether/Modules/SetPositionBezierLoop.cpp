@@ -33,8 +33,7 @@ namespace Elixir::Aether::Modules
         {
             const auto magnitudes = glm::abs(value);
             const float scale = std::max({magnitudes.x, magnitudes.y, magnitudes.z});
-            if (scale == 0)
-                return fallback;
+            if (scale == 0) return fallback;
             return glm::normalize(value / scale);
         }
 
@@ -49,7 +48,7 @@ namespace Elixir::Aether::Modules
             const glm::vec3 derivative = 3.0f * u * u * (curve.ControlA - curve.Start) +
                 6.0f * u * t * (curve.ControlB - curve.ControlA) +
                 3.0f * t * t * (curve.End - curve.ControlB);
-            const auto chord = NormalizeDirection(curve.End - curve.Start, {1, 0, 0});
+            const auto chord = NormalizeDirection(curve.End - curve.Start, { 1, 0, 0 });
             return NormalizeDirection(derivative, chord);
         }
     }

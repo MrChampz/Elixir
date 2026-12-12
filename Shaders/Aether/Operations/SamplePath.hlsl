@@ -15,8 +15,8 @@ static const uint SamplePath_Distances = 7u;
 float3 NormalizePathDirection(float3 value, float3 fallback)
 {
     float scale = max(abs(value.x), max(abs(value.y), abs(value.z)));
-    if (scale == 0.0)
-        return fallback;
+    if (scale == 0.0) return fallback;
+    
     float3 scaled = value / scale;
     return scaled * rsqrt(dot(scaled, scaled));
 }
@@ -85,9 +85,11 @@ void SamplePath(
         float3 derivative = 3.0 * u * u * (p1 - p0) +
             6.0 * u * t * (p2 - p1) +
             3.0 * t * t * (p3 - p2);
+        
         float3 chord = NormalizePathDirection(p3 - p0, float3(1, 0, 0));
         float3 tangent = NormalizePathDirection(derivative, chord);
         value = float4(tangent, 0);
+
         if (resolver.Operation.Target == ParticleAttribute_Position)
             value.w = context.Attributes.Position.w;
     }
