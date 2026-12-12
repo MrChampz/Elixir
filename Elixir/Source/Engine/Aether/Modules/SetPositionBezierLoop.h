@@ -2,8 +2,6 @@
 
 #include <Engine/Aether/Modules/Module.h>
 #include <Engine/Aether/Effect/ModuleParseContext.h>
-#include <array>
-#include <optional>
 
 namespace Elixir::Aether::Modules
 {
@@ -20,7 +18,7 @@ namespace Elixir::Aether::Modules
     struct SBezierPathSample
     {
         glm::vec3 Position{};
-        glm::vec3 Tangent{1, 0, 0};
+        glm::vec3 Tangent{ 1, 0, 0 };
     };
 
     /**
@@ -91,6 +89,7 @@ namespace Elixir::Aether::Modules
         std::vector<SSegment> m_Segments;
         float m_Duration;
         float m_StartOffset;
+        
         std::string m_Error;
     };
 }

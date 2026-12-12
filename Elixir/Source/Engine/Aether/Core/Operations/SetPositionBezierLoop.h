@@ -1,7 +1,6 @@
 #pragma once
 
 #include <Engine/Aether/Core/Operation.h>
-#include <array>
 
 namespace Elixir::Aether::Core::Operations
 {
@@ -13,17 +12,28 @@ namespace Elixir::Aether::Core::Operations
         const SOperationDefinition& GetDefinition() const override
         {
             static constexpr std::array inputs{
-                EOperandInput::Float3, EOperandInput::Float3,
-                EOperandInput::Float3, EOperandInput::Float3,
+                EOperandInput::Float3,
+                EOperandInput::Float3,
+                EOperandInput::Float3,
+                EOperandInput::Float3,
                 EOperandInput::Float4,
-                EOperandInput::Float4, EOperandInput::Float4,
-                EOperandInput::Float4, EOperandInput::Float4,
-                EOperandInput::Float4, EOperandInput::Float4,
-                EOperandInput::Float4, EOperandInput::Float4
+                EOperandInput::Float4,
+                EOperandInput::Float4,
+                EOperandInput::Float4,
+                EOperandInput::Float4,
+                EOperandInput::Float4,
+                EOperandInput::Float4,
+                EOperandInput::Float4,
+                EOperandInput::Float4
             };
+
             static constexpr SOperationDefinition definition{
-                EOperationType::SetPositionBezierLoop, inputs, true, false
+                EOperationType::SetPositionBezierLoop,
+                inputs,
+                true,
+                false
             };
+
             return definition;
         }
 
