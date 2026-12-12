@@ -53,10 +53,10 @@ namespace Elixir::Aether::Modules
             duration <= 0 ||
             !std::isfinite(startOffset))
         {
-            m_Error = "Bezier loops need curves, a positive finite duration, and a finite offset.";
             return;
         }
 
+        std::vector<SSegment> segments;
         std::vector<double> lengths;
         double totalLength = 0;
 
@@ -73,7 +73,6 @@ namespace Elixir::Aether::Modules
 
                     if (!std::isfinite(point[axis]) || std::abs(double(point[axis])) > limit)
                     {
-                        m_Error = "Bezier control points exceed the GPU coordinate range.";
                         return;
                     }
                 }
@@ -84,7 +83,6 @@ namespace Elixir::Aether::Modules
 
             if (curve.End != nextCurve.Start)
             {
-                m_Error = "Bezier segments must connect exactly and form a closed loop.";
                 return;
             }
 
@@ -105,35 +103,34 @@ namespace Elixir::Aether::Modules
 
             if (length <= 0.000001)
             {
-                m_Error = "Every Bezier segment must have positive measurable length.";
                 return;
             }
 
             for (size_t step = 0; step < distances.size(); ++step)
                 segment.Distances[step] = float(distances[step] / length);
 
-            m_Segments.push_back(segment);
+            segments.push_back(segment);
             lengths.push_back(length);
             totalLength += length;
         }
 
         double walked = 0;
 
-        for (size_t index = 0; index < m_Segments.size(); ++index)
+        for (size_t index = 0; index < segments.size(); ++index)
         {
-            auto& segment = m_Segments[index];
+            auto& segment = segments[index];
             segment.Start = float(walked / totalLength);
 
             walked += lengths[index];
 
-            segment.End = index + 1 == m_Segments.size() ? 1.0f : float(walked / totalLength);
+            segment.End = index + 1 == segments.size() ? 1.0f : float(walked / totalLength);
 
             if (segment.End <= segment.Start)
             {
-                m_Error = "Bezier segment lengths need distinct GPU phases.";
                 return;
             }
         }
+        m_Segments = std::move(segments);
     }
 
     std::optional<SBezierPathSample> SetPositionBezierLoop::Sample(float timeSeconds) const
@@ -187,7 +184,7 @@ namespace Elixir::Aether::Modules
     {
         if (!IsValid())
         {
-            context.Fail(m_Error);
+            context.Fail("Invalid Bezier loop path or timing.");
             return;
         }
 
@@ -261,7 +258,7 @@ namespace Elixir::Aether::Modules
         auto module = CreateScope<SetPositionBezierLoop>(std::move(curves), duration, offset);
         if (!module->IsValid())
         {
-            context.Fail("{}", module->GetError());
+            context.Fail("Invalid Bezier loop path or timing.");
             return nullptr;
         }
         

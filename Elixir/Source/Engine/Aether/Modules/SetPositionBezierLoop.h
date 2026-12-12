@@ -44,10 +44,7 @@ namespace Elixir::Aether::Modules
         );
 
         /** @brief Reports whether the path and timing values are valid. */
-        bool IsValid() const { return m_Error.empty(); }
-
-        /** @brief Returns the validation error, or an empty view for a valid path. */
-        std::string_view GetError() const { return m_Error; }
+        bool IsValid() const { return !m_Segments.empty(); }
 
         /**
          * @brief Samples the loop on the CPU using the same distance tables as the GPU.
@@ -86,10 +83,9 @@ namespace Elixir::Aether::Modules
             float End = 1;
         };
 
+        /** Complete distance tables for a valid path; empty when construction fails. */
         std::vector<SSegment> m_Segments;
         float m_Duration;
         float m_StartOffset;
-        
-        std::string m_Error;
     };
 }

@@ -48,7 +48,7 @@ TEST(BezierLoopTest, SamplesByDistanceAcrossUnequalSegmentsInThreeDimensions)
 {
     const float perimeter = 6 + 2 * std::sqrt(2.0f);
     const SetPositionBezierLoop module(Rectangle(), perimeter);
-    ASSERT_TRUE(module.IsValid()) << module.GetError();
+    ASSERT_TRUE(module.IsValid());
     for (const float distance : {0.25f, 0.5f, 1.0f, 1.5f, 2.0f, 2.5f})
     {
         const auto sample = module.Sample(distance);
@@ -85,10 +85,10 @@ TEST(BezierLoopTest, WrapsNegativeTimesAndOffsetsAndKeepsStationaryTangentsFinit
 TEST(BezierLoopTest, RejectsInvalidPathsAndStopsCompilation)
 {
     std::vector<std::vector<SBezierCurve>> invalidPaths{
-        {}, Rectangle(), Rectangle(), Rectangle()
+        {}, Rectangle(), Rectangle(), Rectangle(), {{}}
     };
-    invalidPaths[1][0].End.x += 0.1f;
-    invalidPaths[2][0].ControlA.x = std::numeric_limits<float>::quiet_NaN();
+    invalidPaths[1].back().End.x += 0.1f;
+    invalidPaths[2].back().ControlA.x = std::numeric_limits<float>::quiet_NaN();
     invalidPaths[3][0] = {};
     for (const auto& curves : invalidPaths)
     {
@@ -110,6 +110,47 @@ TEST(BezierLoopTest, RejectsInvalidPathsAndStopsCompilation)
         std::numeric_limits<float>::infinity()
     );
     EXPECT_FALSE(invalidOffset.IsValid());
+}
+
+TEST(BezierLoopTest, RejectsCollapsedPhasesWithoutPublishingPartialTables)
+{
+    const std::vector<SBezierCurve> curves{
+        {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {1e10f, 0, 0}},
+        {{1e10f, 0, 0}, {1e10f, 0, 0}, {1e10f, 0, 0}, {0, 0, 0}},
+        {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0.001f, 0, 0}},
+        {{0.001f, 0, 0}, {0.001f, 0, 0}, {0.001f, 0, 0}, {0, 0, 0}}
+    };
+    const SetPositionBezierLoop module(curves, 4);
+    EXPECT_FALSE(module.IsValid());
+    EXPECT_FALSE(module.Sample(0));
+    SCompiledModuleData data;
+    const std::vector<Core::SCompiledParameter> parameters;
+    ModuleCompileContext context(data, parameters, "Path", 1);
+    module.Compile(context);
+    EXPECT_FALSE(context.IsValid());
+    EXPECT_TRUE(data.Operations.empty());
+}
+
+TEST(BezierLoopTest, RejectsInvalidTimingDuringCompilation)
+{
+    const float infinity = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const std::array<glm::vec2, 6> timings{
+        glm::vec2(0, 0), glm::vec2(-1, 0), glm::vec2(infinity, 0),
+        glm::vec2(nan, 0), glm::vec2(1, infinity), glm::vec2(1, nan)
+    };
+    for (const auto timing : timings)
+    {
+        const SetPositionBezierLoop module(Rectangle(), timing.x, timing.y);
+        EXPECT_FALSE(module.IsValid());
+        EXPECT_FALSE(module.Sample(0));
+        SCompiledModuleData data;
+        const std::vector<Core::SCompiledParameter> parameters;
+        ModuleCompileContext context(data, parameters, "Path", 1);
+        module.Compile(context);
+        EXPECT_FALSE(context.IsValid());
+        EXPECT_TRUE(data.Operations.empty());
+    }
 }
 
 TEST(BezierLoopTest, CompilesDistanceTablesThatSurviveLiteralCompaction)
@@ -150,6 +191,11 @@ TEST(BezierLoopTest, ParsesRegisteredModulesAndRejectsMalformedFields)
     EXPECT_NE(dynamic_cast<const SetPositionBezierLoop*>(module.get()), nullptr);
     for (const auto json : {
         R"({"duration":0,"curves":[]})",
+        R"({"duration":1,"curves":[]})",
+        R"({"duration":-1,"curves":[{"start":[0,0,0],"controlA":[1,2,3],
+            "controlB":[-1,2,3],"end":[0,0,0]}]})",
+        R"({"duration":1,"curves":[{"start":[0,0,0],"controlA":[1,2,3],
+            "controlB":[-1,2,3],"end":[1,0,0]}]})",
         R"({"duration":1,"curves":{}})",
         R"({"duration":1,"curves":[5]})",
         R"({"duration":1,"curves":[{"start":[0,0]}]})",
@@ -160,6 +206,7 @@ TEST(BezierLoopTest, ParsesRegisteredModulesAndRejectsMalformedFields)
         Effect::ModuleParseContext invalid;
         EXPECT_FALSE(Parse(json, invalid));
         EXPECT_TRUE(invalid.Failed());
+        EXPECT_FALSE(invalid.GetError().empty());
     }
 }
 

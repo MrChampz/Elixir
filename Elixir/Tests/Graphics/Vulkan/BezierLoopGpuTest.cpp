@@ -27,7 +27,7 @@ TEST(VulkanShaderTest, BezierLoopMatchesCpuAcrossSegmentsAndCompensatesSpawnBatc
         {{3, 0, 1}, {2, 4, -2}, {-1, 3, -1}, {0, 0, 0}}
     };
     const SetPositionBezierLoop module(curves, 4, -0.25f);
-    ASSERT_TRUE(module.IsValid()) << module.GetError();
+    ASSERT_TRUE(module.IsValid());
     SCompiledModuleData data;
     const std::vector<Elixir::Aether::Core::SCompiledParameter> bindings;
     ModuleCompileContext compiler(data, bindings, "Path", 1);
