@@ -17,8 +17,11 @@
 #include "Operations/AddFromAttribute.hlsl"
 #include "Operations/SampleCurve.hlsl"
 #include "Operations/SampleColorCurve.hlsl"
+#include "Operations/SamplePath.hlsl"
 #include "Operations/Add.hlsl"
 #include "Operations/Mul.hlsl"
+#include "Operations/Div.hlsl"
+#include "Operations/Frac.hlsl"
 #include "Operations/Clamp.hlsl"
 #include "Operations/CopyFromAttribute.hlsl"
 #include "Operations/ApplyVortex.hlsl"
@@ -65,10 +68,16 @@ void ExecuteOperation(
         SampleCurve(executor, resolver, context);
     else if (operation.Type == Operation_SampleColorCurve)
         SampleColorCurve(executor, resolver, context);
+    else if (operation.Type == Operation_SamplePath)
+        SamplePath(executor, resolver, context);
     else if (operation.Type == Operation_Add)
         Add(executor, resolver, context);
     else if (operation.Type == Operation_Mul)
         Mul(executor, resolver, context);
+    else if (operation.Type == Operation_Div)
+        Div(executor, resolver, context);
+    else if (operation.Type == Operation_Frac)
+        Frac(executor, resolver, context);
     else if (operation.Type == Operation_Clamp)
         Clamp(executor, resolver, context);
     else if (operation.Type == Operation_CopyFromAttribute)

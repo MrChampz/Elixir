@@ -24,12 +24,15 @@ namespace Elixir::Aether::Core
         SetGroupIdFromSpawnOrder = 13,
         SampleCurve = 14,
         SampleColorCurve = 15,
-        Add = 16,
-        Mul = 17,
-        Clamp = 18,
-        CopyFromAttribute = 19,
-        ApplyVortex = 20,
-        SampleCurlNoise = 21,
+        SamplePath = 16,
+        Add = 17,
+        Mul = 18,
+        Div = 19,
+        Frac = 20,
+        Clamp = 21,
+        CopyFromAttribute = 22,
+        ApplyVortex = 23,
+        SampleCurlNoise = 24
     };
     
     /** @brief Stores the fixed 16-byte header of a compiled particle instruction. */

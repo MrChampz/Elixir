@@ -16,8 +16,11 @@
 #include <Engine/Aether/Core/Operations/SetGroupIdFromSpawnOrder.h>
 #include <Engine/Aether/Core/Operations/SampleCurve.h>
 #include <Engine/Aether/Core/Operations/SampleColorCurve.h>
+#include <Engine/Aether/Core/Operations/SamplePath.h>
 #include <Engine/Aether/Core/Operations/Add.h>
 #include <Engine/Aether/Core/Operations/Mul.h>
+#include <Engine/Aether/Core/Operations/Div.h>
+#include <Engine/Aether/Core/Operations/Frac.h>
 #include <Engine/Aether/Core/Operations/Clamp.h>
 #include <Engine/Aether/Core/Operations/CopyFromAttribute.h>
 #include <Engine/Aether/Core/Operations/ApplyVortex.h>
@@ -46,8 +49,11 @@ namespace Elixir::Aether::Core
         static const SetGroupIdFromSpawnOrder setGroupIdFromSpawnOrder;
         static const SampleCurve sampleCurve;
         static const SampleColorCurve sampleColorCurve;
+        static const SamplePath samplePath;
         static const Add add;
         static const Mul mul;
+        static const Div div;
+        static const Frac frac;
         static const Clamp clamp;
         static const CopyFromAttribute copyFromAttribute;
         static const ApplyVortex applyVortex;
@@ -70,8 +76,11 @@ namespace Elixir::Aether::Core
             &setGroupIdFromSpawnOrder,
             &sampleCurve,
             &sampleColorCurve,
+            &samplePath,
             &add,
             &mul,
+            &div,
+            &frac,
             &clamp,
             &copyFromAttribute,
             &applyVortex,

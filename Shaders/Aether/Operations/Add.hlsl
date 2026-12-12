@@ -1,7 +1,7 @@
 #ifndef AETHER_OPERATION_ADD_HLSL
 #define AETHER_OPERATION_ADD_HLSL
 
-static const uint Operation_Add = 16u;
+static const uint Operation_Add = 17u;
 static const uint Add_Value = 0u;
 
 void Add(

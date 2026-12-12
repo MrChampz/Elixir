@@ -1,7 +1,7 @@
 #ifndef AETHER_OPERATION_CLAMP_HLSL
 #define AETHER_OPERATION_CLAMP_HLSL
 
-static const uint Operation_Clamp = 18u;
+static const uint Operation_Clamp = 21u;
 static const uint Clamp_Minimum = 0u;
 static const uint Clamp_Maximum = 1u;
 
