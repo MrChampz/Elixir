@@ -61,7 +61,11 @@ class NedoPanel final : public EditorPanel
     std::optional<Nedo::ClothMesh> m_Mesh;
     Scope<Nedo::Solver> m_Solver;
     Ref<GraphicsPipeline> m_Pipeline;
+    Ref<ComputePipeline> m_SurfacePipeline;
+    /** Interleaved position and normal float4 values for the render-only grid. */
+    Ref<StorageBuffer> m_Surface;
     Ref<IndexBuffer> m_Indices;
+    uint32_t m_SurfaceIndexCount = 0;
     Ref<GUI::Widget> m_Preview;
     Ref<GUI::TextBlock> m_Status;
     ArcBallCameraController m_Camera{55, 1};

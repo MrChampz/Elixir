@@ -16,8 +16,8 @@ namespace Elixir::Nedo
         uint32_t Substeps = 4;
         /** Learned V-cycles per substep, from 1 to 64. */
         uint32_t Iterations = 4;
-        /** Colored strain-limiting sweeps per learned update, from 1 to 128. */
-        uint32_t StretchIterations = 16;
+        /** Colored strain-limiting sweeps at the end of each substep, from 1 to 128. */
+        uint32_t StretchIterations = 32;
         /** Target edge-length limit relative to rest, between 1 and 2. */
         float MaximumStretch = 1.1f;
         /** Downward acceleration in meters per second squared. */

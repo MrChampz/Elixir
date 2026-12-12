@@ -8,6 +8,8 @@
 
 namespace
 {
+    constexpr uint32_t ClothSide = 97;
+    constexpr uint32_t SurfaceSide = (ClothSide - 1) * 2 + 1;
     /** Displays the isolated cloth render target. */
     class ClothPreview final : public GUI::Widget
     {
@@ -54,9 +56,11 @@ NedoPanel::NedoPanel(
     : m_Context(context), m_Loader(loader), m_Weights(std::move(weights))
 {
     m_Benchmark = std::getenv("ELIXIR_NEDO_BENCHMARK") != nullptr;
-    m_Mesh = Nedo::ClothMesh::Grid(65, 2, 2.2f);
+    m_Mesh = Nedo::ClothMesh::Grid(ClothSide, 2, 2.2f);
     m_Settings.Substeps = 2;
     m_Settings.Iterations = 2;
+    m_Settings.StretchIterations = 32;
+    m_Settings.MaximumStretch = 1.05f;
     m_Camera.SetTarget({0, 1.2f, 0});
     m_Camera.SetDistance(4.8f);
     m_Camera.SetOrbitAngles(30, 25);
@@ -107,10 +111,10 @@ Ref<GUI::Widget> NedoPanel::Build()
     root->AddChild(toolbar).SetPosition({12, 12}).SetSize({400, 40});
     RegisterOverlay(toolbar);
     m_Status = CreateRef<GUI::TextBlock>("");
-    const auto vertices = m_Mesh ? m_Mesh->GetPositions().size() : 0;
+    constexpr uint32_t triangles = (SurfaceSide - 1) * (SurfaceSide - 1) * 2;
     m_Status->SetText(
-        "Tiny-NeDO v3 | " + std::to_string(vertices) +
-        " vertices | Drag to orbit, wheel to zoom"
+        "Tiny-NeDO v3 | " + std::to_string(triangles) +
+        " surface triangles | Drag to orbit, wheel to zoom"
     );
     m_Status->SetFontSize(13);
     m_Status->SetVisibility(GUI::EVisibility::HitTestInvisible);
@@ -125,16 +129,41 @@ bool NedoPanel::Initialize(const Ref<Image>& color, const Ref<Image>& depth)
     m_Solver = Nedo::Solver::Create(m_Context, m_Loader, *m_Mesh, m_Weights);
     if (!m_Solver)
         return false;
+    std::vector<uint32_t> indices;
+    indices.reserve(size_t(SurfaceSide - 1) * (SurfaceSide - 1) * 6);
+    for (uint32_t z = 0; z + 1 < SurfaceSide; ++z)
+        for (uint32_t x = 0; x + 1 < SurfaceSide; ++x)
+        {
+            const auto a = z * SurfaceSide + x, b = a + 1;
+            const auto c = a + SurfaceSide, d = c + 1;
+            indices.insert(indices.end(), {a, c, b, b, c, d});
+        }
+    m_SurfaceIndexCount = uint32_t(indices.size());
     m_Indices = IndexBuffer::Create(
         &m_Context,
-        m_Mesh->GetIndices().size_bytes(),
-        m_Mesh->GetIndices().data()
+        indices.size() * sizeof(uint32_t),
+        indices.data()
     );
     const auto shader = m_Loader.LoadShader("./Shaders/Nedo", "Cloth");
     if (!shader || !m_Indices || !m_Indices->IsValid())
         return false;
-    shader->BindStorageBuffer("positions", m_Solver->GetPositions());
-    shader->BindStorageBuffer("rest", m_Solver->GetRestPositions());
+    m_Surface = StorageBuffer::Create(
+        &m_Context,
+        size_t(SurfaceSide) * SurfaceSide * 2 * sizeof(glm::vec4)
+    );
+    const auto surfaceShader = m_Loader.LoadShader(
+        "./Shaders/Nedo",
+        "ClothSurface",
+        EShaderStage::Compute
+    );
+    if (!surfaceShader || !m_Surface || !m_Surface->IsValid())
+        return false;
+    surfaceShader->BindStorageBuffer("positions", m_Solver->GetPositions());
+    surfaceShader->BindStorageBuffer("surface", m_Surface);
+    m_SurfacePipeline = ComputePipeline::Create(&m_Context, {.Shader = surfaceShader});
+    if (!m_SurfacePipeline)
+        return false;
+    shader->BindStorageBuffer("surface", m_Surface);
     PipelineBuilder builder;
     builder.SetShader(shader);
     builder.SetInputTopology(EPrimitiveTopology::TriangleList);
@@ -163,7 +192,9 @@ Extent3D NedoPanel::GetPreviewExtent() const
 {
     if (!m_Preview)
         return {960, 540, 1};
-    const auto size = m_Preview->GetGeometry().Size * m_Context.GetDPIScale();
+    auto size = m_Preview->GetGeometry().Size * m_Context.GetDPIScale();
+    const float longestSide = std::max({size.x, size.y, 1.0f});
+    size *= std::min(1.0f, 2048.0f / longestSide);
     return {
         uint32_t(std::clamp(size.x, 1.0f, 2048.0f)),
         uint32_t(std::clamp(size.y, 1.0f, 2048.0f)),
@@ -210,16 +241,18 @@ void NedoPanel::Render(Timestep frameTime, const Ref<Image>& color, const Ref<Im
     m_Settings.Wind.w = m_Wind ? 0.02f : 0;
     if (!m_Paused)
     {
+        constexpr float stepSeconds = 1.0f / 60;
+        // Bound catch-up work so one delayed frame cannot lock presentation at 30 Hz.
         m_Accumulator = std::min(m_Accumulator + frameTime.GetSeconds(), 0.05f);
-        while (m_Accumulator >= 1.0f / 60)
+        if (m_Accumulator >= stepSeconds)
         {
-            if (!m_Solver->RecordStep(command, 1.0f / 60, m_Settings))
+            if (!m_Solver->RecordStep(command, stepSeconds, m_Settings))
             {
                 m_Failed = true;
                 command->End();
                 return;
             }
-            m_Accumulator -= 1.0f / 60;
+            m_Accumulator = std::min(m_Accumulator - stepSeconds, stepSeconds);
             if (m_Benchmark)
                 ++m_BenchmarkSteps;
         }
@@ -236,12 +269,21 @@ void NedoPanel::Render(Timestep frameTime, const Ref<Image>& color, const Ref<Im
     SViewParameters parameters{
         m_Camera.GetCamera().GetViewProjectionMatrix(),
         m_Settings.Sphere,
-        {m_Settings.Floor, 0, 0, 0}
+        {m_Settings.Floor, 0, float(ClothSide), float(SurfaceSide)}
     };
     m_Solver->GetPositions()
-        ->Barrier(command, EPipelineStage::VertexShader, EPipelineAccess::ShaderRead);
-    m_Solver->GetRestPositions()
-        ->Barrier(command, EPipelineStage::VertexShader, EPipelineAccess::ShaderRead);
+        ->Barrier(command, EPipelineStage::ComputeShader, EPipelineAccess::ShaderRead);
+    m_Surface->Barrier(command, EPipelineStage::ComputeShader, EPipelineAccess::ShaderWrite);
+    m_SurfacePipeline->Bind(command);
+    glm::uvec4 dimensions{ClothSide, SurfaceSide, 0, 0};
+    m_SurfacePipeline->GetShader()->SetPushConstant(
+        command,
+        "surfaceParameters",
+        &dimensions,
+        sizeof(dimensions)
+    );
+    command->Dispatch((SurfaceSide * SurfaceSide + 63) / 64);
+    m_Surface->Barrier(command, EPipelineStage::VertexShader, EPipelineAccess::ShaderRead);
     color->Barrier(command.get());
     depth->Barrier(command.get());
     command->BeginRendering(rendering);
@@ -256,7 +298,7 @@ void NedoPanel::Render(Timestep frameTime, const Ref<Image>& color, const Ref<Im
     const auto shader = m_Pipeline->GetShader();
     shader->SetPushConstant(command, "pc", &parameters, sizeof(parameters));
     command->BindIndexBuffer(m_Indices.get());
-    command->DrawIndexed(uint32_t(m_Mesh->GetIndices().size()));
+    command->DrawIndexed(m_SurfaceIndexCount);
     parameters.Options.y = 1;
     shader->SetPushConstant(command, "pc", &parameters, sizeof(parameters));
     command->Draw(32 * 16 * 6);

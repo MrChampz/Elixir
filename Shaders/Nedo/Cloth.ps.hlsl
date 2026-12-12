@@ -4,17 +4,15 @@ struct Input
     float3 World : TEXCOORD0;
     float2 UV : TEXCOORD1;
     nointerpolation uint Mode : TEXCOORD2;
+    float3 Normal : TEXCOORD3;
 };
 float4 main(Input input) : SV_Target0
 {
-    float3 normal = normalize(cross(ddx(input.World), ddy(input.World)));
+    float3 normal = input.Normal / max(length(input.Normal), 1e-6);
     float diffuse = 0.3 + 0.7 * abs(dot(normal, normalize(float3(0.3, 0.85, 0.4))));
     float3 color;
     if (input.Mode == 0)
-    {
-        float checker = float((int(floor(input.UV.x * 8)) + int(floor(input.UV.y * 8))) & 1);
-        color = lerp(float3(0.07, 0.35, 0.7), float3(0.18, 0.7, 0.9), checker);
-    }
+        color = float3(0.1, 0.48, 0.78);
     else if (input.Mode == 1) color = float3(0.8, 0.32, 0.12);
     else
     {

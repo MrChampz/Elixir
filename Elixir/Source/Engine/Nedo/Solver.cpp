@@ -363,15 +363,15 @@ namespace Elixir::Nedo
                 Dispatch(command, "Gather", m_Counts.x, &parameters, sizeof(parameters));
                 RecordInference(command);
                 Dispatch(command, "Accept", m_Counts.x, &parameters, sizeof(parameters));
-                for (uint32_t sweep = 0; sweep < settings.StretchIterations; ++sweep)
-                    for (const auto batch : m_StretchBatches)
-                    {
-                        parameters.Counts.x = batch.y;
-                        parameters.Counts.w = batch.x;
-                        Dispatch(command, "Stretch", batch.y, &parameters, sizeof(parameters));
-                    }
-                parameters.Counts = m_Counts;
             }
+            for (uint32_t sweep = 0; sweep < settings.StretchIterations; ++sweep)
+                for (const auto batch : m_StretchBatches)
+                {
+                    parameters.Counts.x = batch.y;
+                    parameters.Counts.w = batch.x;
+                    Dispatch(command, "Stretch", batch.y, &parameters, sizeof(parameters));
+                }
+            parameters.Counts = m_Counts;
             Dispatch(command, "Finish", m_Counts.x, &parameters, sizeof(parameters));
         }
         m_Buffers.find("positions")

@@ -2,8 +2,12 @@
 
 The `codex/nedo-integration` branch adds Tiny-NeDO v3 cloth simulation to Elixir.
 Open **NeDO Cloth** in the Editor or launch `Editor --nedo`. The playground runs a
-4,225-vertex sheet (65 × 65 vertices, 8,192 triangles) with two fixed corners, gravity,
-wind, a sphere, and a ground plane.
+9,409-vertex sheet (97 × 97 vertices, 18,432 triangles) with two fixed corners, gravity,
+wind, a sphere, and a ground plane. A render-only 193 × 193 grid adds a smooth
+surface with 37,249 vertices and 73,728 triangles. The cloth uses a solid blue
+material without a checker pattern. The Editor uses two substeps, two learned
+V-cycles per substep, and 32 strain sweeps at the end of each substep, with a 1.05
+stretch target.
 Use **Pause / Play**, **Reset cloth**, and **Wind on / off**. Drag to orbit the camera
 and use the wheel to zoom. Inactive tabs do not advance the simulation.
 
@@ -26,13 +30,14 @@ accepted-displacement, and log-scale history. The network uses both coarse level
 residual message passing, normalization, nonlinear decoding, and its learned scale
 controller. Accepted displacements are bounded by both the configured meter limit and
 one quarter of the shortest incident rest edge. This trust radius scales with mesh
-resolution. After each learned update, mass-weighted edge projections limit tensile
+resolution. After the learned iterations in each substep, mass-weighted edge
+projections limit tensile
 strain toward `MaximumStretch` (1.1 by default). Edges are colored into independent
 batches, with barriers between colors to avoid vertex read/write races. Rest-geodesic
 tethers to the nearest fixed anchor prevent accumulated extension over many edges;
 unanchored components have no tethers. These sweeps also update the accepted-
 displacement history and preserve pins and analytic sphere/ground contact.
-`StretchIterations` controls convergence (16 by default); the strain limit is a
+`StretchIterations` controls convergence (32 sweeps per substep by default); the strain limit is a
 projection target, not an exact one-sweep guarantee. The neural forward pass itself
 is unchanged. Pin positions and vertex masses remain unchanged. Reset clears velocity
 and neural history as well as restoring rest positions.
@@ -52,8 +57,12 @@ synchronous convenience API for tests and offline use; it submits and waits for 
 own command buffer. `Infer` and `Reset` are synchronous diagnostic/control operations.
 Run reset before recording steps that will use its result.
 
-Rendering reads the solver's position buffer directly. CPU copies happen only through
-the explicit `ReadPositions` diagnostics and `Infer` output API. Mapped storage and
+`ClothSurface.cs.hlsl` reads the solver positions on the GPU and evaluates a
+Catmull-Rom surface with analytic derivatives. It writes render-only positions and
+smooth normals to a device-local buffer, once per render vertex per frame. The
+vertex shader then reads that buffer instead of repeating the interpolation for
+indexed drawing. The viewport resolution cap preserves its aspect ratio. CPU copies
+happen only through the explicit `ReadPositions` diagnostics and `Infer` output API. Mapped storage and
 staging factories accept explicit transfer usages so diagnostic copies are valid on
 Vulkan. The strain projection is an Elixir safeguard added after dense-mesh
 trajectory tests exposed unbounded stretch; it is not part of the published neural
@@ -61,15 +70,30 @@ forward pass.
 
 ## Performance measurements
 
-On Apple M5 with macOS/MoltenVK, the Debug Editor sustained 60 FPS and 60 fixed
+With the current 97 × 97 simulation and 193 × 193 smooth render surface, the
+Debug Editor on Apple M5/macOS/MoltenVK measured approximately 59–60 FPS and the
+same number of fixed simulation steps per second. Typical median frame intervals
+were 16.6–16.8 ms and p95 was 17–19 ms. The 600-step regression averaged about 10.7 ms
+per synchronous step and sampled a maximum edge stretch of 17.9%. Recorded and
+synchronous trajectories matched exactly. These measurements retain FP32 inference,
+wind, sphere/ground contact, and strain safeguards.
+
+The Editor records at most one fixed physics step per rendered frame. After a delayed
+frame, it retains at most one step of catch-up backlog to absorb timing jitter.
+This prevents catch-up work from trapping presentation at a lower refresh rate. On
+hardware that cannot render 60 frames per second, simulation also advances at fewer
+than 60 steps per second; frame and simulation rates are reported together.
+
+The original 65 × 65 performance baseline on Apple M5 with macOS/MoltenVK
+sustained 60 FPS in the Debug Editor and 60 fixed
 simulation steps per second with 4,225 simulated vertices and 8,192 triangles.
 Five-second samples over two minutes showed a median frame interval near 16.67 ms
 and a typical p95 near 17 ms. This is the frame cadence with presentation enabled,
 not an isolated GPU timestamp. The frame rate is limited by the display/presentation
 cadence; no uncapped-FPS claim is made.
 
-The 600-step dense regression fell from about 30 ms to about 11 ms per synchronous
-step, including periodic readback and assertions. Physical settings stayed at two
+At that resolution, the 600-step dense regression fell from about 30 ms to about
+11 ms per synchronous step, including periodic readback and assertions. Physical settings stayed at two
 substeps, two learned V-cycles per substep, and 16 strain sweeps per update. The
 maximum sampled edge stretch remained about 20.3%. FP32 inference, mesh resolution,
 wind, sphere/ground contact, and strain safeguards were retained.
@@ -98,7 +122,7 @@ measurements do not establish performance on other GPUs or scenes.
 ## API example
 
 ```cpp
-const auto mesh = Elixir::Nedo::ClothMesh::Grid(65, 2.0f, 2.2f);
+const auto mesh = Elixir::Nedo::ClothMesh::Grid(97, 2.0f, 2.2f);
 Elixir::Scope<Elixir::Nedo::Solver> solver;
 if (mesh)
 {
@@ -118,7 +142,7 @@ if (mesh)
 The context and loader must be initialized. Mesh lengths use meters, time uses
 seconds, and masses use kilograms. `SSettings` documents the physical coefficients.
 Step duration must be between 0.00001 and 0.1 seconds; the Editor uses fixed 1/60-second
-steps, at most three catch-up steps per frame. Iteration and substep counts are
+steps, at most one step per rendered frame. Iteration and substep counts are
 bounded to prevent unbounded command recording. Invalid geometry, settings, model
 files, resource limits, and shader creation failures stop safely with engine errors.
 
@@ -154,15 +178,16 @@ node Tools/Nedo/ExportTinyReference.mjs /path/to/tinyNeDO \
 The FP32 checkpoint SHA-256 is
 `72b518e2f42c788a4bb2090f354611052b607dc972e4bbea0f942b801737a9b1`.
 The exporter reads published outputs; it does not bless engine-produced results.
-A dense-cloth regression advances the 4,225-vertex Editor mesh for ten simulated
+A dense-cloth regression advances the 9,409-vertex Editor mesh for ten simulated
 seconds, samples edge lengths every ten frames, and requires the maximum edge
-stretch to remain below 25% while the cloth moves and retains pins and contacts. Additional tests cover masses, adjacency,
+stretch to remain below 25% while the cloth moves and retains pins and contacts. A render-surface test checks exact interpolation at simulation-grid samples and
+finite, unit-length normals. Additional tests cover masses, adjacency,
 invalid meshes, fixed pins, finite motion,
 sphere/ground constraints, reset, steps inside a recording frame, recorded/synchronous
 trajectory equivalence, and rejected settings
 and model paths. GPU tests are under `VulkanShaderTest` and inherit the project's existing `gpu` CTest label.
 
-Local validation passed the 931-test CPU suite and all five NeDO GPU tests,
+Local validation passed the 931-test CPU suite and all six NeDO GPU tests,
 with no Vulkan validation errors in the NeDO path. The Editor playground also
 initialized successfully on macOS.
 

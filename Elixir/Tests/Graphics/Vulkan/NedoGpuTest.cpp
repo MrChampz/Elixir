@@ -5,6 +5,8 @@
 #include <fstream>
 #include <limits>
 #include <chrono>
+#include <cmath>
+#include <cstring>
 
 using namespace Elixir;
 using namespace Elixir::Nedo;
@@ -227,7 +229,7 @@ TEST(VulkanShaderTest, NedoCanAdvanceInsideARecordingFrame)
 
 TEST(VulkanShaderTest, NedoDenseClothDoesNotStretchOverTime)
 {
-    const auto mesh = ClothMesh::Grid(65, 2, 2.2f);
+    const auto mesh = ClothMesh::Grid(97, 2, 2.2f);
     ASSERT_TRUE(mesh);
     const auto context = VulkanTestContext::Get().GetGraphicsContext();
     ShaderLoader loader(context);
@@ -235,6 +237,8 @@ TEST(VulkanShaderTest, NedoDenseClothDoesNotStretchOverTime)
     SSettings settings;
     settings.Substeps = 2;
     settings.Iterations = 2;
+    settings.StretchIterations = 32;
+    settings.MaximumStretch = 1.05f;
     std::vector<glm::vec4> positions(mesh->GetPositions().size());
     bool completed = false;
     float maximumStretch = 1;
@@ -302,13 +306,15 @@ TEST(VulkanShaderTest, NedoDenseClothDoesNotStretchOverTime)
 
 TEST(VulkanShaderTest, NedoRecordedStepsMatchSynchronousTrajectory)
 {
-    const auto mesh = ClothMesh::Grid(65, 2, 2.2f);
+    const auto mesh = ClothMesh::Grid(97, 2, 2.2f);
     ASSERT_TRUE(mesh);
     const auto context = VulkanTestContext::Get().GetGraphicsContext();
     ShaderLoader loader(context);
     Scope<Solver> solver;
     SSettings settings;
     settings.Substeps = settings.Iterations = 2;
+    settings.StretchIterations = 32;
+    settings.MaximumStretch = 1.05f;
     std::vector<glm::vec4> expected(mesh->GetPositions().size());
     std::vector<glm::vec4> actual(expected.size());
     bool completed = false;
@@ -352,4 +358,89 @@ TEST(VulkanShaderTest, NedoRecordedStepsMatchSynchronousTrajectory)
     }
     RecordProperty("MaximumPositionError", maximumError);
     EXPECT_LT(maximumError, 0.00001f);
+}
+
+TEST(VulkanShaderTest, NedoSurfacePreservesGridSamplesAndFiniteNormals)
+{
+    constexpr uint32_t Side = 5, RenderSide = 9;
+    std::vector<glm::vec4> positions;
+    for (uint32_t z = 0; z < Side; ++z)
+        for (uint32_t x = 0; x < Side; ++x)
+            positions.emplace_back(float(x), 0.1f * std::sin(float(x + z)), float(z), 1);
+    std::vector<glm::vec4> result(RenderSide * RenderSide * 2);
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ShaderLoader loader(context);
+    bool completed = false;
+    ASSERT_TRUE(context->RunRenderTaskAndWait(
+        [&]
+        {
+            const auto input = StorageBuffer::Create(
+                context,
+                positions.size() * sizeof(glm::vec4),
+                positions.data()
+            );
+            const auto output = StorageBuffer::Create(
+                context,
+                result.size() * sizeof(glm::vec4)
+            );
+            const auto shader = loader.LoadShader(
+                "./Shaders/Nedo",
+                "ClothSurface",
+                EShaderStage::Compute
+            );
+            if (!input || !output || !shader)
+                return;
+            shader->BindStorageBuffer("positions", input);
+            shader->BindStorageBuffer("surface", output);
+            const auto pipeline = ComputePipeline::Create(context, {.Shader = shader});
+            auto info = StagingBuffer::CreateBufferInfo(
+                result.size() * sizeof(glm::vec4),
+                nullptr
+            );
+            info.Usage = EBufferUsage::TransferDst;
+            const auto staging = StagingBuffer::Create(context, info);
+            if (!pipeline || !staging || !staging->IsValid())
+                return;
+            const auto command = context->GetUploadCommandBuffer();
+            command->Begin();
+            input->Barrier(
+                command,
+                EPipelineStage::ComputeShader,
+                EPipelineAccess::ShaderRead
+            );
+            output->Barrier(
+                command,
+                EPipelineStage::ComputeShader,
+                EPipelineAccess::ShaderWrite
+            );
+            pipeline->Bind(command);
+            glm::uvec4 dimensions{Side, RenderSide, 0, 0};
+            shader->SetPushConstant(
+                command,
+                "surfaceParameters",
+                &dimensions,
+                sizeof(dimensions)
+            );
+            command->Dispatch((RenderSide * RenderSide + 63) / 64);
+            output->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
+            output->Copy(command, staging);
+            command->Flush();
+            std::memcpy(result.data(), staging->Map(), result.size() * sizeof(glm::vec4));
+            staging->Unmap();
+            completed = true;
+        }
+    ));
+    ASSERT_TRUE(completed);
+    for (const auto value : result)
+        for (uint32_t axis = 0; axis < 4; ++axis)
+            ASSERT_TRUE(std::isfinite(value[axis]));
+    for (uint32_t i = 0; i < RenderSide * RenderSide; ++i)
+        EXPECT_NEAR(glm::length(glm::vec3(result[i * 2 + 1])), 1, 0.00001f);
+    for (uint32_t z = 0; z < Side; ++z)
+        for (uint32_t x = 0; x < Side; ++x)
+        {
+            const auto actual = glm::vec3(result[(z * 2 * RenderSide + x * 2) * 2]);
+            const auto expected = glm::vec3(positions[z * Side + x]);
+            EXPECT_LT(glm::distance(actual, expected), 0.00001f);
+        }
 }
