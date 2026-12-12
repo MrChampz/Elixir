@@ -126,7 +126,8 @@ namespace Elixir::Aether::Modules
         if (!std::isfinite(cycles)) return std::nullopt;
         // Subtraction can round a phase just below one up to one, which would skip the
         // final exclusive-end segment. Keep it representable by that segment instead.
-        const float phase = std::min(cycles - std::floor(cycles), 0.99999994f);
+        constexpr float MaxLoopPhase = 0.99999994f;
+        const float phase = std::min(cycles - std::floor(cycles), MaxLoopPhase);
         for (const auto& segment : m_Segments)
         {
             if (phase < segment.Start || phase >= segment.End) continue;
