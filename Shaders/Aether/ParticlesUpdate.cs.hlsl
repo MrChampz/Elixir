@@ -87,6 +87,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     context.DynamicInputs.DeltaTime = dt;
     context.DynamicInputs.NormalizedAge = life;
     context.DynamicInputs.Time = TimeData.y;
+    context.DynamicInputs.EmissionTime = TimeData.y;
     context.DynamicInputs.Random = CalculateDynamicInputRandom(particleSeed, TimeData.y);
     context.DynamicInputs.ParticleSeed = particleSeed;
     context.Attributes = attributes;

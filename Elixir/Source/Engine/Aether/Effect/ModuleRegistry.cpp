@@ -14,6 +14,7 @@
 #include <Engine/Aether/Modules/SetLifetime.h>
 #include <Engine/Aether/Modules/SetPositionBox.h>
 #include <Engine/Aether/Modules/SetPositionCircularPath.h>
+#include <Engine/Aether/Modules/SetPositionBezierLoop.h>
 #include <Engine/Aether/Modules/SetPositionDisk.h>
 #include <Engine/Aether/Modules/SetPositionOnCircle.h>
 #include <Engine/Aether/Modules/SetPositionVortexRibbonPath.h>
@@ -79,6 +80,7 @@ namespace Elixir::Aether::Effect
     AETHER_REGISTER_MODULE(SetLifetime, Modules::SetLifetime::Create)
     AETHER_REGISTER_MODULE(SetPositionBox, Modules::SetPositionBox::Create)
     AETHER_REGISTER_MODULE(SetPositionCircularPath, Modules::SetPositionCircularPath::Create)
+    AETHER_REGISTER_MODULE(SetPositionBezierLoop, Modules::SetPositionBezierLoop::Create)
     AETHER_REGISTER_MODULE(SetPositionDisk, Modules::SetPositionDisk::Create)
     AETHER_REGISTER_MODULE(SetPositionOnCircle, Modules::SetPositionOnCircle::Create)
     AETHER_REGISTER_MODULE(SetPositionVortexRibbonPath, Modules::SetPositionVortexRibbonPath::Create)

@@ -209,6 +209,16 @@ namespace Elixir::Aether::Modules
         /** @brief Report whether all operand and operation compilation steps succeeded. */
         bool IsValid() const { return m_Valid; }
 
+        /**
+         * @brief Stops compilation after an invalid authored module.
+         * @param reason Description of the invalid configuration.
+         */
+        void Fail(std::string_view reason)
+        {
+            EE_CORE_ERROR("Invalid particle module: {}", reason);
+            m_Valid = false;
+        }
+
     private:
         /**
          * @brief Intern typed literal words or resolve a named parameter binding.

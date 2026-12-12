@@ -1,7 +1,6 @@
 #pragma once
 
 #include <Engine/Aether/Core/Operation.h>
-#include <array>
 
 namespace Elixir::Aether::Core::Operations
 {
@@ -26,7 +25,7 @@ namespace Elixir::Aether::Core::Operations
             static constexpr SOperationDefinition definition{
                 EOperationType::Mul,
                 inputs,
-                false,
+                true,
                 true
             };
             return definition;

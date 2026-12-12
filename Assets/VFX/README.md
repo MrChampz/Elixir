@@ -81,3 +81,28 @@ automatic bursts. With a zero interval, the burst runs once per instance generat
 when the delay expires. Periodic bursts first run after `delay + interval` and then
 every `interval`. Resetting the instance restarts this timing. Continuous spawn
 rates are unaffected. Trigger-driven emitters continue to use `trigger.delay`.
+
+## Bezier infinity ribbon
+
+`BezierInfinityRibbon.json` emits a 3D infinity-shaped ribbon using
+`SetPositionBezierLoop`. Open the effect in the Editor's VFX panel to preview it.
+The module accepts `duration` (positive seconds per loop), optional `startOffset`
+(seconds, including negative values), and a `curves` array. Each cubic curve has
+three-component `start`, `controlA`, `controlB`, and `end` points in simulation units.
+Adjacent endpoints must match exactly, including the last end and first start.
+Every segment must have nonzero length and finite control points within the GPU
+float range. Matching endpoint tangent directions is recommended for smooth joins.
+
+Distance tables with 32 intervals per segment are computed when the module is
+created. Segment timing follows relative arc length; GPU sampling uses binary
+search and the analytic cubic derivative. Speed is approximately uniform; sharp
+or highly uneven curves may need subdivision for a more accurate distance table.
+Spawn batches sample separate emission times, preserving trail spacing across
+frame-rate changes. Normal particle lifetimes and ribbon connections remain active.
+
+The module compiles into `CopyFromAttribute(EmissionTime)`, `Add`, `Div`, `Frac`,
+two `SamplePath` instructions per segment, and `SetLiteral(Velocity)`. The phase
+uses `Temp0`. `SamplePath` writes only its selected vector destination and can
+return a position or unit tangent during spawn or update. Loop timing and spawn
+compensation are independent of path sampling. `EmissionTime` includes batch
+compensation during spawn and equals the current simulation time during update.

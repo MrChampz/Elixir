@@ -1,7 +1,7 @@
 #ifndef AETHER_OPERATION_COPYFROMATTRIBUTE_HLSL
 #define AETHER_OPERATION_COPYFROMATTRIBUTE_HLSL
 
-static const uint Operation_CopyFromAttribute = 19u;
+static const uint Operation_CopyFromAttribute = 22u;
 static const uint CopyFromAttribute_Value = 0u;
 
 void CopyFromAttribute(

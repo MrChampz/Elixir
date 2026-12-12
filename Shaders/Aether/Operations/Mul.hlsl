@@ -1,7 +1,7 @@
 #ifndef AETHER_OPERATION_MUL_HLSL
 #define AETHER_OPERATION_MUL_HLSL
 
-static const uint Operation_Mul = 17u;
+static const uint Operation_Mul = 18u;
 static const uint Mul_Value = 0u;
 
 void Mul(

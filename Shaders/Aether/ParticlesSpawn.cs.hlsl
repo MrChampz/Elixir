@@ -100,6 +100,12 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     context.DynamicInputs.DeltaTime = TimeData.x;
     context.DynamicInputs.NormalizedAge = 0.0;
     context.DynamicInputs.Time = TimeData.y;
+    context.DynamicInputs.EmissionTime = CalculateEmissionTime(
+        TimeData.y,
+        spawnCount,
+        spawnOrder,
+        emitter.SpawnRatePerSecond
+    );
     context.DynamicInputs.Random = CalculateDynamicInputRandom(particleSeed, TimeData.y);
     context.DynamicInputs.ParticleSeed = particleSeed;
     context.Attributes = attributes;

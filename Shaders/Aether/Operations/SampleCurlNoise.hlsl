@@ -3,7 +3,7 @@
 
 #include "../Noise.hlsl"
 
-static const uint Operation_SampleCurlNoise = 21u;
+static const uint Operation_SampleCurlNoise = 24u;
 static const uint SampleCurlNoise_Position = 0u;
 static const uint SampleCurlNoise_Seed = 1u;
 static const uint SampleCurlNoise_SeedOffset = 2u;

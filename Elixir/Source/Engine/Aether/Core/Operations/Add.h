@@ -19,12 +19,14 @@ namespace Elixir::Aether::Core::Operations
         const SOperationDefinition& GetDefinition() const override
         {
             static constexpr std::array inputs{ EOperandInput::Target };
+            
             static constexpr SOperationDefinition definition{
-                EOperationType::Add,
-                inputs,
-                false,
-                true
+                .Type = EOperationType::Add,
+                .Inputs = inputs,
+                .SupportsSpawn = true,
+                .SupportsUpdate = true
             };
+            
             return definition;
         }
 
