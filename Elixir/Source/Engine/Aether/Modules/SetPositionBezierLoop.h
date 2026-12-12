@@ -54,7 +54,7 @@ namespace Elixir::Aether::Modules
         std::optional<SBezierPathSample> Sample(float timeSeconds) const;
 
         /**
-         * @brief Emits one spawn operation per segment with its precomputed distance table.
+         * @brief Composes loop timing, path sampling, and zero initial velocity.
          * @param context Compilation context that receives the path's operations.
          */
         void Compile(ModuleCompileContext& context) const override;

@@ -99,3 +99,10 @@ search and the analytic cubic derivative. Speed is approximately uniform; sharp
 or highly uneven curves may need subdivision for a more accurate distance table.
 Spawn batches sample separate emission times, preserving trail spacing across
 frame-rate changes. Normal particle lifetimes and ribbon connections remain active.
+
+The module compiles into `CopyFromAttribute(EmissionTime)`, `Add`, `Div`, `Frac`,
+two `SamplePath` instructions per segment, and `SetLiteral(Velocity)`. The phase
+uses `Temp0`. `SamplePath` writes only its selected vector destination and can
+return a position or unit tangent during spawn or update. Loop timing and spawn
+compensation are independent of path sampling. `EmissionTime` includes batch
+compensation during spawn and equals the current simulation time during update.

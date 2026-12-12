@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
 #include <Engine/Aether/Modules/SetPositionBezierLoop.h>
+#include <Engine/Aether/Core/Operations/SamplePath.h>
+#include <Engine/Aether/Core/OperationRegistry.h>
 #include <Engine/Aether/Effect/ModuleRegistry.h>
 #include <Engine/Aether/Effect/Effect.h>
 #include <bit>
@@ -161,16 +163,26 @@ TEST(BezierLoopTest, CompilesDistanceTablesThatSurviveLiteralCompaction)
     ModuleCompileContext context(data, parameters, "Path", 1);
     module.Compile(context);
     ASSERT_TRUE(context.IsValid());
-    ASSERT_EQ(data.Operations.size(), 4u);
+    ASSERT_EQ(data.Operations.size(), 13u);
+    EXPECT_EQ(data.Operations[0].Type, Core::EOperationType::CopyFromAttribute);
+    EXPECT_EQ(data.Operations[1].Type, Core::EOperationType::Add);
+    EXPECT_EQ(data.Operations[2].Type, Core::EOperationType::Div);
+    EXPECT_EQ(data.Operations[3].Type, Core::EOperationType::Frac);
+    EXPECT_EQ(data.Operations.back().Type, Core::EOperationType::SetLiteral);
+    EXPECT_EQ(data.Operations.back().Target, Core::EParticleAttribute::Velocity);
+    const auto time = data.Operands[data.Operations[0].OperandOffset];
+    EXPECT_EQ(Core::GetOperandSource(time), Core::EOperandSource::DynamicInput);
+    EXPECT_EQ(time & Core::OperandIndexMask, uint32_t(Core::EDynamicInput::EmissionTime));
     data.CompactConstants();
     for (const auto& operation : data.Operations)
     {
-        EXPECT_EQ(operation.Type, Core::EOperationType::SetPositionBezierLoop);
-        ASSERT_EQ(operation.OperandCount, 13u);
+        if (operation.Type != Core::EOperationType::SamplePath) continue;
+        ASSERT_EQ(operation.OperandCount, 15u);
         float previous = 0;
         for (uint32_t index = 0; index < 32; ++index)
         {
-            const auto reference = data.Operands[operation.OperandOffset + 5 + index / 4];
+            const auto reference = data.Operands[operation.OperandOffset +
+                Core::Operations::SamplePath::Inputs::Distances + index / 4];
             const auto word = (reference & Core::OperandIndexMask) + index % 4;
             ASSERT_LT(word, data.Constants.size());
             const float distance = std::bit_cast<float>(data.Constants[word]);
@@ -219,4 +231,21 @@ TEST(BezierLoopTest, LoadsInfinityExampleThroughEffectParser)
     const auto* emitter = effect->FindEmitter("InfinityTrail");
     ASSERT_NE(emitter, nullptr);
     EXPECT_EQ(emitter->GetRenderMode(), Core::EParticleRenderMode::Ribbon);
+}
+
+TEST(BezierLoopTest, PathPrimitivesSupportSpawnAndUpdate)
+{
+    for (const auto type : {
+        Core::EOperationType::Add,
+        Core::EOperationType::Mul,
+        Core::EOperationType::Div,
+        Core::EOperationType::Frac,
+        Core::EOperationType::SamplePath
+    })
+    {
+        const auto* operation = Core::FindOperation(type);
+        ASSERT_NE(operation, nullptr);
+        EXPECT_TRUE(operation->GetDefinition().SupportsSpawn);
+        EXPECT_TRUE(operation->GetDefinition().SupportsUpdate);
+    }
 }

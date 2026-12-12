@@ -358,7 +358,7 @@ namespace Elixir::Aether::Core
 
             case EOperandSource::DynamicInput:
                 return format == EOperandFormat::Float &&
-                    actual == Float && index <= uint32_t(EDynamicInput::ParticleSeed);
+                    actual == Float && index <= uint32_t(EDynamicInput::EmissionTime);
 
             case EOperandSource::ParticleAttribute:
             {

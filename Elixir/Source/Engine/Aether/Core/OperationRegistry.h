@@ -12,13 +12,15 @@
 #include <Engine/Aether/Core/Operations/AddFromAttribute.h>
 #include <Engine/Aether/Core/Operations/SetPositionOnCircle.h>
 #include <Engine/Aether/Core/Operations/SetPositionCircularPath.h>
-#include <Engine/Aether/Core/Operations/SetPositionBezierLoop.h>
+#include <Engine/Aether/Core/Operations/SamplePath.h>
 #include <Engine/Aether/Core/Operations/SetPositionVortexRibbonPath.h>
 #include <Engine/Aether/Core/Operations/SetGroupIdFromSpawnOrder.h>
 #include <Engine/Aether/Core/Operations/SampleCurve.h>
 #include <Engine/Aether/Core/Operations/SampleColorCurve.h>
 #include <Engine/Aether/Core/Operations/Add.h>
 #include <Engine/Aether/Core/Operations/Mul.h>
+#include <Engine/Aether/Core/Operations/Div.h>
+#include <Engine/Aether/Core/Operations/Frac.h>
 #include <Engine/Aether/Core/Operations/Clamp.h>
 #include <Engine/Aether/Core/Operations/CopyFromAttribute.h>
 #include <Engine/Aether/Core/Operations/ApplyVortex.h>
@@ -43,13 +45,15 @@ namespace Elixir::Aether::Core
         static const AddFromAttribute addFromAttribute;
         static const SetPositionOnCircle setPositionOnCircle;
         static const SetPositionCircularPath setPositionCircularPath;
-        static const SetPositionBezierLoop setPositionBezierLoop;
+        static const SamplePath samplePath;
         static const SetPositionVortexRibbonPath setPositionVortexRibbonPath;
         static const SetGroupIdFromSpawnOrder setGroupIdFromSpawnOrder;
         static const SampleCurve sampleCurve;
         static const SampleColorCurve sampleColorCurve;
         static const Add add;
         static const Mul mul;
+        static const Div div;
+        static const Frac frac;
         static const Clamp clamp;
         static const CopyFromAttribute copyFromAttribute;
         static const ApplyVortex applyVortex;
@@ -68,13 +72,15 @@ namespace Elixir::Aether::Core
             &addFromAttribute,
             &setPositionOnCircle,
             &setPositionCircularPath,
-            &setPositionBezierLoop,
+            &samplePath,
             &setPositionVortexRibbonPath,
             &setGroupIdFromSpawnOrder,
             &sampleCurve,
             &sampleColorCurve,
             &add,
             &mul,
+            &div,
+            &frac,
             &clamp,
             &copyFromAttribute,
             &applyVortex,

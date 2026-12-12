@@ -12,6 +12,9 @@ namespace Elixir::Aether::Core
         NormalizedAge,
         EmitterTime,
         Random,
-        ParticleSeed
+        ParticleSeed,
+
+        /** Spawn time with batch compensation; current simulation time during update. */
+        EmissionTime
     };
 }

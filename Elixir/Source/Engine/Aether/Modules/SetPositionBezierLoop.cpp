@@ -1,6 +1,8 @@
 #include "epch.h"
 #include "SetPositionBezierLoop.h"
 
+#include <Engine/Aether/Core/Operations/SamplePath.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -188,29 +190,63 @@ namespace Elixir::Aether::Modules
             return;
         }
 
+        const auto phase = context.Attribute(EParticleAttribute::Temp0, EOperandInput::Float);
+        context.Emit(
+            EOperationType::CopyFromAttribute,
+            EParticleAttribute::Temp0,
+            { context.Dynamic(EDynamicInput::EmissionTime) }
+        );
+        context.Emit(
+            EOperationType::Add,
+            EParticleAttribute::Temp0,
+            { context.Scalar(m_StartOffset) }
+        );
+        context.Emit(
+            EOperationType::Div,
+            EParticleAttribute::Temp0,
+            { context.Scalar(m_Duration) }
+        );
+        context.Emit(EOperationType::Frac, EParticleAttribute::Temp0, { phase });
+
+        using SamplePath = Core::Operations::SamplePath;
         for (const auto& segment : m_Segments)
         {
             const auto& d = segment.Distances;
-            context.Emit(
-                EOperationType::SetPositionBezierLoop,
-                EParticleAttribute::Position,
-                {
-                    context.Vector(segment.Curve.Start),
-                    context.Vector(segment.Curve.ControlA),
-                    context.Vector(segment.Curve.ControlB),
-                    context.Vector(segment.Curve.End),
-                    context.Value({ m_Duration, m_StartOffset, segment.Start, segment.End }),
-                    context.Value({ d[0],  d[1],  d[2],  d[3]  }),
-                    context.Value({ d[4],  d[5],  d[6],  d[7]  }),
-                    context.Value({ d[8],  d[9],  d[10], d[11] }),
-                    context.Value({ d[12], d[13], d[14], d[15] }),
-                    context.Value({ d[16], d[17], d[18], d[19] }),
-                    context.Value({ d[20], d[21], d[22], d[23] }),
-                    context.Value({ d[24], d[25], d[26], d[27] }),
-                    context.Value({ d[28], d[29], d[30], d[31] })
-                }
-            );
+            for (const auto sample : {
+                SamplePath::ESample::Position,
+                SamplePath::ESample::UnitTangent
+            })
+            {
+                const auto target = sample == SamplePath::ESample::Position
+                    ? EParticleAttribute::Position : EParticleAttribute::Tangent;
+                context.Emit(
+                    EOperationType::SamplePath,
+                    target,
+                    {
+                        context.Vector(segment.Curve.Start),
+                        context.Vector(segment.Curve.ControlA),
+                        context.Vector(segment.Curve.ControlB),
+                        context.Vector(segment.Curve.End),
+                        context.Value({ segment.Start, segment.End, 0, 0 }),
+                        phase,
+                        context.UInt(uint32_t(sample)),
+                        context.Value({ d[0],  d[1],  d[2],  d[3]  }),
+                        context.Value({ d[4],  d[5],  d[6],  d[7]  }),
+                        context.Value({ d[8],  d[9],  d[10], d[11] }),
+                        context.Value({ d[12], d[13], d[14], d[15] }),
+                        context.Value({ d[16], d[17], d[18], d[19] }),
+                        context.Value({ d[20], d[21], d[22], d[23] }),
+                        context.Value({ d[24], d[25], d[26], d[27] }),
+                        context.Value({ d[28], d[29], d[30], d[31] })
+                    }
+                );
+            }
         }
+        context.Emit(
+            EOperationType::SetLiteral,
+            EParticleAttribute::Velocity,
+            { context.Vector(glm::vec3(0)) }
+        );
     }
 
     Scope<Module> SetPositionBezierLoop::Create(

@@ -30,7 +30,9 @@ namespace Elixir::Aether::Core
         CopyFromAttribute = 19,
         ApplyVortex = 20,
         SampleCurlNoise = 21,
-        SetPositionBezierLoop = 22,
+        SamplePath = 22,
+        Div = 23,
+        Frac = 24,
     };
     
     /** @brief Stores the fixed 16-byte header of a compiled particle instruction. */

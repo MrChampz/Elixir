@@ -22,7 +22,7 @@ namespace Elixir::Aether::Core::Operations
             static constexpr SOperationDefinition definition{
                 EOperationType::Add,
                 inputs,
-                false,
+                true,
                 true
             };
             return definition;
