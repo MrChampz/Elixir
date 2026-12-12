@@ -69,6 +69,27 @@ namespace Elixir
         const SPostProcessSettings& GetSettings() const { return m_Settings; }
 
     private:
+        /**
+         * @brief Records and submits the bloom pass.
+         * @param sceneTarget HDR scene sampled by the pass.
+         * @param bloomTarget Image receiving the bloom contribution.
+         * @return True when the commands were recorded.
+         */
+        bool RecordBloom(const Ref<Image>& sceneTarget, const Ref<Image>& bloomTarget);
+
+        /**
+         * @brief Records and submits tone mapping with the bloom contribution.
+         * @param sceneTarget HDR scene sampled by the pass.
+         * @param bloomTarget Bloom image sampled by the pass.
+         * @param renderTarget Image receiving the display-ready result.
+         * @return True when the commands were recorded.
+         */
+        bool RecordToneMap(
+            const Ref<Image>& sceneTarget,
+            const Ref<Image>& bloomTarget,
+            const Ref<Image>& renderTarget
+        );
+
         const GraphicsContext* m_Context = nullptr;
         Ref<Image> m_BloomTarget;
         Ref<Shader> m_BloomShader;
