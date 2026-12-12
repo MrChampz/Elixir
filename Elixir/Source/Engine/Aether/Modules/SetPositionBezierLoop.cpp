@@ -191,21 +191,25 @@ namespace Elixir::Aether::Modules
         }
 
         const auto phase = context.Attribute(EParticleAttribute::Temp0, EOperandInput::Float);
+
         context.Emit(
             EOperationType::CopyFromAttribute,
             EParticleAttribute::Temp0,
             { context.Dynamic(EDynamicInput::EmissionTime) }
         );
+
         context.Emit(
             EOperationType::Add,
             EParticleAttribute::Temp0,
             { context.Scalar(m_StartOffset) }
         );
+
         context.Emit(
             EOperationType::Div,
             EParticleAttribute::Temp0,
             { context.Scalar(m_Duration) }
         );
+
         context.Emit(EOperationType::Frac, EParticleAttribute::Temp0, { phase });
 
         using SamplePath = Core::Operations::SamplePath;
@@ -218,7 +222,9 @@ namespace Elixir::Aether::Modules
             })
             {
                 const auto target = sample == SamplePath::ESample::Position
-                    ? EParticleAttribute::Position : EParticleAttribute::Tangent;
+                    ? EParticleAttribute::Position 
+                    : EParticleAttribute::Tangent;
+                
                 context.Emit(
                     EOperationType::SamplePath,
                     target,
@@ -242,6 +248,7 @@ namespace Elixir::Aether::Modules
                 );
             }
         }
+        
         context.Emit(
             EOperationType::SetLiteral,
             EParticleAttribute::Velocity,

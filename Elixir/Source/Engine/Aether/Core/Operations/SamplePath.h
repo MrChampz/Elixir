@@ -1,7 +1,6 @@
 #pragma once
 
 #include <Engine/Aether/Core/Operation.h>
-#include <array>
 
 namespace Elixir::Aether::Core::Operations
 {
