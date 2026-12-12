@@ -12,11 +12,11 @@
 #include <Engine/Aether/Core/Operations/AddFromAttribute.h>
 #include <Engine/Aether/Core/Operations/SetPositionOnCircle.h>
 #include <Engine/Aether/Core/Operations/SetPositionCircularPath.h>
-#include <Engine/Aether/Core/Operations/SamplePath.h>
 #include <Engine/Aether/Core/Operations/SetPositionVortexRibbonPath.h>
 #include <Engine/Aether/Core/Operations/SetGroupIdFromSpawnOrder.h>
 #include <Engine/Aether/Core/Operations/SampleCurve.h>
 #include <Engine/Aether/Core/Operations/SampleColorCurve.h>
+#include <Engine/Aether/Core/Operations/SamplePath.h>
 #include <Engine/Aether/Core/Operations/Add.h>
 #include <Engine/Aether/Core/Operations/Mul.h>
 #include <Engine/Aether/Core/Operations/Div.h>
@@ -45,11 +45,11 @@ namespace Elixir::Aether::Core
         static const AddFromAttribute addFromAttribute;
         static const SetPositionOnCircle setPositionOnCircle;
         static const SetPositionCircularPath setPositionCircularPath;
-        static const SamplePath samplePath;
         static const SetPositionVortexRibbonPath setPositionVortexRibbonPath;
         static const SetGroupIdFromSpawnOrder setGroupIdFromSpawnOrder;
         static const SampleCurve sampleCurve;
         static const SampleColorCurve sampleColorCurve;
+        static const SamplePath samplePath;
         static const Add add;
         static const Mul mul;
         static const Div div;
@@ -72,11 +72,11 @@ namespace Elixir::Aether::Core
             &addFromAttribute,
             &setPositionOnCircle,
             &setPositionCircularPath,
-            &samplePath,
             &setPositionVortexRibbonPath,
             &setGroupIdFromSpawnOrder,
             &sampleCurve,
             &sampleColorCurve,
+            &samplePath,
             &add,
             &mul,
             &div,

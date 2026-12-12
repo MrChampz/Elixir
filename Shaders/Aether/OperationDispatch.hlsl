@@ -8,7 +8,6 @@
 #include "Operations/SampleBox.hlsl"
 #include "Operations/SetPositionOnCircle.hlsl"
 #include "Operations/SetPositionCircularPath.hlsl"
-#include "Operations/SamplePath.hlsl"
 #include "Operations/SetPositionVortexRibbonPath.hlsl"
 #include "Operations/SetGroupIdFromSpawnOrder.hlsl"
 #include "Operations/AddWithDelta.hlsl"
@@ -18,6 +17,7 @@
 #include "Operations/AddFromAttribute.hlsl"
 #include "Operations/SampleCurve.hlsl"
 #include "Operations/SampleColorCurve.hlsl"
+#include "Operations/SamplePath.hlsl"
 #include "Operations/Add.hlsl"
 #include "Operations/Mul.hlsl"
 #include "Operations/Div.hlsl"
@@ -50,8 +50,6 @@ void ExecuteOperation(
         SetPositionOnCircle(executor, resolver, context);
     else if (operation.Type == Operation_SetPositionCircularPath)
         SetPositionCircularPath(executor, resolver, context);
-    else if (operation.Type == Operation_SamplePath)
-        SamplePath(executor, resolver, context);
     else if (operation.Type == Operation_SetPositionVortexRibbonPath)
         SetPositionVortexRibbonPath(executor, resolver, context);
     else if (operation.Type == Operation_SetGroupIdFromSpawnOrder)
@@ -70,6 +68,8 @@ void ExecuteOperation(
         SampleCurve(executor, resolver, context);
     else if (operation.Type == Operation_SampleColorCurve)
         SampleColorCurve(executor, resolver, context);
+    else if (operation.Type == Operation_SamplePath)
+        SamplePath(executor, resolver, context);
     else if (operation.Type == Operation_Add)
         Add(executor, resolver, context);
     else if (operation.Type == Operation_Mul)

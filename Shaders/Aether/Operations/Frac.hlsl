@@ -1,7 +1,10 @@
 #ifndef AETHER_OPERATION_FRAC_HLSL
 #define AETHER_OPERATION_FRAC_HLSL
 
-static const uint Operation_Frac = 24u;
+static const uint Operation_Frac = 20u;
+
+// Rounding a small negative input must not produce the exclusive upper bound.
+static const float MaxFraction = 0.99999994f;
 
 void Frac(
     inout SOperationExecutor executor,
@@ -11,12 +14,13 @@ void Frac(
 {
     float4 value = resolver.ReadValue(0u);
     float4 fraction = value;
-    // Rounding a small negative input must not produce the exclusive upper bound.
-    const float MaxFraction = 0.99999994f;
+
     [unroll]
     for (uint component = 0u; component < 4u; ++component)
+    {
         if (isfinite(value[component]))
-            fraction[component] = min(frac(value[component]), MaxFraction);
+            fraction[component] = min(frac(value[component]), MaxFraction);   
+    }
 
     SetAttribute(context.Attributes, resolver.Operation.Target, fraction);
 }

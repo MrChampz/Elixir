@@ -3,7 +3,7 @@
 
 #include "../Math.hlsl"
 
-static const uint Operation_SamplePath = 22u;
+static const uint Operation_SamplePath = 16u;
 
 // Distance at t = (index + 1) / 32; the distance at t = 0 is implicit.
 float PathDistance(SOperandResolver resolver, uint index)
@@ -20,8 +20,12 @@ void SamplePath(
     float2 interval = resolver.ReadValue(4u).xy;
     float phase = resolver.ReadScalar(5u);
     uint sample = resolver.ReadUInt(6u);
-    if (!isfinite(phase) || interval.y <= interval.x || sample > 1u) return;
-    if (phase < interval.x || phase >= interval.y) return;
+
+    if (!isfinite(phase) || interval.y <= interval.x || sample > 1u)
+        return;
+
+    if (phase < interval.x || phase >= interval.y)
+        return;
 
     float distance = (phase - interval.x) / (interval.y - interval.x);
 
@@ -68,6 +72,7 @@ void SamplePath(
         float3 tangent = SafeNormalize(derivative, SafeNormalize(p3 - p0, float3(1, 0, 0)));
         value = float4(tangent, 0);
     }
+
     SetAttribute(context.Attributes, resolver.Operation.Target, value);
 }
 

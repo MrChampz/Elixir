@@ -59,9 +59,14 @@ namespace Elixir::Aether::Core::Operations
                 EOperandInput::Float4,
                 EOperandInput::Float4
             };
+            
             static constexpr SOperationDefinition definition{
-                EOperationType::SamplePath, inputs, true, true
+                .Type = EOperationType::SamplePath,
+                .Inputs = inputs,
+                .SupportsSpawn = true,
+                .SupportsUpdate = true
             };
+
             return definition;
         }
 

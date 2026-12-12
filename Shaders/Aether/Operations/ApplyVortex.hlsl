@@ -1,7 +1,7 @@
 #ifndef AETHER_OPERATION_APPLYVORTEX_HLSL
 #define AETHER_OPERATION_APPLYVORTEX_HLSL
 
-static const uint Operation_ApplyVortex = 20u;
+static const uint Operation_ApplyVortex = 23u;
 static const uint ApplyVortex_Center = 0u;
 static const uint ApplyVortex_Normal = 1u;
 static const uint ApplyVortex_Tangential = 2u;

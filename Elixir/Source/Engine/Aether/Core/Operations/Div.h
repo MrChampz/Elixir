@@ -1,7 +1,6 @@
 #pragma once
 
 #include <Engine/Aether/Core/Operation.h>
-#include <array>
 
 namespace Elixir::Aether::Core::Operations
 {
@@ -16,9 +15,14 @@ namespace Elixir::Aether::Core::Operations
         const SOperationDefinition& GetDefinition() const override
         {
             static constexpr std::array inputs{ EOperandInput::Target };
+
             static constexpr SOperationDefinition definition{
-                EOperationType::Div, inputs, true, true
+                .Type = EOperationType::Div,
+                .Inputs = inputs,
+                .SupportsSpawn = true,
+                .SupportsUpdate = true
             };
+
             return definition;
         }
 

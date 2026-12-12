@@ -12,22 +12,22 @@ static const uint DynamicInput_EmissionTime  = 6u;
 /** @brief Stores the runtime values available to dynamic operands. */
 struct SDynamicInputContext
 {
-    /** @brief Elapsed time in seconds for the current simulation step. */
+    /** Elapsed time in seconds for the current simulation step. */
     float DeltaTime;
 
-    /** @brief Particle age divided by lifetime, clamped to [0, 1]. */
+    /** Particle age divided by lifetime, clamped to [0, 1]. */
     float NormalizedAge;
 
-    /** @brief Current simulation time in seconds. */
+    /** Current simulation time in seconds. */
     float Time;
 
-    /** @brief Random value in [0, 1) for this particle and simulation time. */
+    /** Random value in [0, 1) for this particle and simulation time. */
     float Random;
 
-    /** @brief Stable seed derived from the particle's buffer index. */
+    /** Stable seed derived from the particle's buffer index. */
     float ParticleSeed;
 
-    // Spawn time with batch compensation; current simulation time during update.
+    /** Spawn time with batch compensation; current simulation time during update. */
     float EmissionTime;
 };
 
@@ -37,10 +37,12 @@ float CalculateDynamicInputRandom(float particleSeed, float time)
     return frac(sin((particleSeed * 91.37) + time * 0.71) * 43758.5453);
 }
 
-// Returns the effective emission time for one particle in a spawn batch.
+/** @brief Returns the effective emission time for one particle in a spawn batch. */
 float CalculateEmissionTime(float time, uint count, uint order, float rate)
 {
-    if (count == 0u || order >= count) return time;
+    if (count == 0u || order >= count)
+        return time;
+
     float offset = float(count - 1u - order) / max(rate, 0.001);
     return time - offset;
 }
