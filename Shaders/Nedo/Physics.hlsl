@@ -9,6 +9,7 @@ struct PhysicsParameters
     float4 Material; // shear, bulk, bending, floor height
     float4 Sphere; // center and radius
     float4 Wind; // velocity and drag coefficient
+    float4 Limits; // maximum edge stretch ratio, unused
 };
 [[vk::push_constant]] ConstantBuffer<PhysicsParameters> pc;
 [[vk::binding(0, 0)]] StructuredBuffer<float4> rest;
@@ -33,6 +34,22 @@ struct PhysicsParameters
 [[vk::binding(19, 0)]] RWStructuredBuffer<float4> log_scale;
 [[vk::binding(20, 0)]] StructuredBuffer<float4> update_out;
 [[vk::binding(21, 0)]] StructuredBuffer<float> pins;
+[[vk::binding(22, 0)]] StructuredBuffer<uint> csr_row_ptr;
+[[vk::binding(23, 0)]] StructuredBuffer<uint> csr_neighbors;
+[[vk::binding(24, 0)]] StructuredBuffer<uint2> stretch_edges;
+[[vk::binding(25, 0)]] StructuredBuffer<float4> tethers;
+
+float LocalDisplacementLimit(uint i)
+{
+    float limit = pc.Time.w;
+    for (uint e = csr_row_ptr[i]; e < csr_row_ptr[i + 1]; ++e)
+    {
+        uint j = csr_neighbors[e];
+        if (j != i)
+            limit = min(limit, 0.25 * length(rest[j].xyz - rest[i].xyz));
+    }
+    return limit;
+}
 
 float3 Project(float3 value)
 {
@@ -47,6 +64,19 @@ float3 Project(float3 value)
     }
     value.y = max(value.y, pc.Material.w);
     return value;
+}
+
+float3 Constrain(uint i, float3 value)
+{
+    float4 tether = tethers[i];
+    if (tether.w >= 0)
+    {
+        float3 offset = value - tether.xyz;
+        float distance = length(offset);
+        float maximum = tether.w * pc.Limits.x;
+        if (distance > maximum) value = tether.xyz + offset * (maximum / distance);
+    }
+    return Project(value);
 }
 
 void Reset(uint i)
@@ -66,7 +96,12 @@ void Prepare(uint i)
         * velocities[i].xyz;
     inertial[i] = float4(prediction, positions[i].w);
     prediction.y -= pc.Time.y * pc.Time.x * pc.Time.x;
-    candidate[i] = float4(pins[i] > 0.5 ? rest[i].xyz : Project(prediction), pins[i]);
+    float3 displacement = prediction - positions[i].xyz;
+    float distance = length(displacement);
+    float limit = LocalDisplacementLimit(i);
+    if (distance > limit) displacement *= limit / distance;
+    candidate[i] = float4(pins[i] > 0.5 ? rest[i].xyz
+        : Constrain(i, positions[i].xyz + displacement), pins[i]);
 }
 
 float3 NormalDerivative(float3 normal, float magnitude, float3 gradient)
@@ -167,12 +202,40 @@ void Accept(uint i)
     if (!all(isfinite(delta))) delta = 0;
     float3 offset = current + delta - positions[i].xyz;
     float magnitude = length(offset);
-    if (magnitude > pc.Time.w) offset *= pc.Time.w / magnitude;
-    float3 next = pins[i] > 0.5 ? rest[i].xyz : Project(positions[i].xyz + offset);
+    float limit = LocalDisplacementLimit(i);
+    if (magnitude > limit) offset *= limit / magnitude;
+    float3 next = pins[i] > 0.5 ? rest[i].xyz : Constrain(i, positions[i].xyz + offset);
     candidate[i] = float4(next, pins[i]);
     last_grad[i] = grad_in[i];
     last_update[i] = float4(next - current, 0);
     if (i == 0) log_scale[0] = log_scale[1];
+}
+
+// A batch contains independent edges. Dispatch barriers separate batches so no
+// invocation reads or writes a vertex concurrently with a neighboring constraint.
+void Stretch(uint i)
+{
+    if (i >= pc.Counts.x) return;
+    uint2 edge = stretch_edges[pc.Counts.w + i];
+    float3 first = candidate[edge.x].xyz;
+    float3 second = candidate[edge.y].xyz;
+    float3 direction = second - first;
+    float distance = length(direction);
+    float maximum = pc.Limits.x * length(rest[edge.y].xyz - rest[edge.x].xyz);
+    float massScale = max(rest[edge.x].w, rest[edge.y].w);
+    float firstWeight = pins[edge.x] > 0.5 ? 0 : rest[edge.y].w / massScale;
+    float secondWeight = pins[edge.y] > 0.5 ? 0 : rest[edge.x].w / massScale;
+    float weight = firstWeight + secondWeight;
+    if (distance > maximum && weight > 0)
+    {
+        float3 correction = (1 - maximum / distance) * direction / weight;
+        float3 nextFirst = firstWeight > 0 ? Constrain(edge.x, first + firstWeight * correction) : first;
+        float3 nextSecond = secondWeight > 0 ? Constrain(edge.y, second - secondWeight * correction) : second;
+        candidate[edge.x] = float4(nextFirst, pins[edge.x]);
+        candidate[edge.y] = float4(nextSecond, pins[edge.y]);
+        last_update[edge.x] += float4(nextFirst - first, 0);
+        last_update[edge.y] += float4(nextSecond - second, 0);
+    }
 }
 
 void Finish(uint i)

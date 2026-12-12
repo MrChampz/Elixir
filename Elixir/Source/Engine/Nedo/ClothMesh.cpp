@@ -3,7 +3,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <map>
+#include <queue>
+#include <limits>
 #include <set>
 
 namespace Elixir::Nedo
@@ -157,6 +160,25 @@ namespace Elixir::Nedo
                 edges[{std::min(u, v), std::max(u, v)}].emplace_back(opposite, face);
             }
         }
+        std::vector<std::set<uint32_t>> vertexColors(positions.size());
+        std::vector<std::vector<glm::uvec2>> stretchColors;
+        for (const auto& [edge, sides] : edges)
+        {
+            uint32_t color = 0;
+            while (vertexColors[edge.first].contains(color) ||
+                   vertexColors[edge.second].contains(color))
+                ++color;
+            if (color == stretchColors.size())
+                stretchColors.emplace_back();
+            stretchColors[color].emplace_back(edge.first, edge.second);
+            vertexColors[edge.first].insert(color);
+            vertexColors[edge.second].insert(color);
+        }
+        for (const auto& batch : stretchColors)
+        {
+            mesh.m_StretchBatches.emplace_back(mesh.m_StretchEdges.size(), batch.size());
+            mesh.m_StretchEdges.insert(mesh.m_StretchEdges.end(), batch.begin(), batch.end());
+        }
         for (const auto& [edge, sides] : edges)
         {
             if (sides.size() > 2)
@@ -199,6 +221,41 @@ namespace Elixir::Nedo
         PackEntries(faceLists, mesh.m_FaceRows, mesh.m_FaceEntries);
         PackEntries(hingeLists, mesh.m_HingeRows, mesh.m_HingeEntries);
         mesh.m_Graph = Pack(adjacency);
+        std::vector<float> distances(positions.size(), std::numeric_limits<float>::infinity());
+        std::vector<uint32_t> anchors(positions.size(), UINT32_MAX);
+        using Entry = std::pair<float, uint32_t>;
+        std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> queue;
+        for (uint32_t i = 0; i < positions.size(); ++i)
+            if (pinned[i] > 0.5f)
+            {
+                distances[i] = 0;
+                anchors[i] = i;
+                queue.emplace(0, i);
+            }
+        while (!queue.empty())
+        {
+            const auto [distance, vertex] = queue.top();
+            queue.pop();
+            if (distance != distances[vertex])
+                continue;
+            for (const auto neighbor : adjacency[vertex])
+            {
+                const float edgeLength = glm::distance(positions[vertex], positions[neighbor]);
+                const float next = distance + edgeLength;
+                if (next >= distances[neighbor])
+                    continue;
+                distances[neighbor] = next;
+                anchors[neighbor] = anchors[vertex];
+                queue.emplace(next, neighbor);
+            }
+        }
+        for (uint32_t i = 0; i < positions.size(); ++i)
+        {
+            const auto tether = anchors[i] == UINT32_MAX
+                ? glm::vec4(0, 0, 0, -1)
+                : glm::vec4(positions[anchors[i]], distances[i]);
+            mesh.m_Tethers.push_back(tether);
+        }
         mesh.m_Coarse = Coarsen(mesh.m_Graph);
         mesh.m_Super = Coarsen(mesh.m_Coarse.Graph);
         return mesh;

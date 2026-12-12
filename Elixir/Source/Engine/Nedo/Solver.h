@@ -16,6 +16,10 @@ namespace Elixir::Nedo
         uint32_t Substeps = 4;
         /** Learned V-cycles per substep, from 1 to 64. */
         uint32_t Iterations = 4;
+        /** Colored strain-limiting sweeps per learned update, from 1 to 128. */
+        uint32_t StretchIterations = 16;
+        /** Target edge-length limit relative to rest, between 1 and 2. */
+        float MaximumStretch = 1.1f;
         /** Downward acceleration in meters per second squared. */
         float Gravity = 9.81f;
         /** Nonnegative velocity decay rate in inverse seconds. */
@@ -144,6 +148,8 @@ namespace Elixir::Nedo
         glm::uvec4 m_Counts{};
         /** Vertex, reduction-block, cluster, and super-cluster counts. */
         glm::uvec4 m_NeuralCounts{};
+        /** Offset and count of independent edges in each projection batch. */
+        std::vector<glm::uvec2> m_StretchBatches;
         std::unordered_map<std::string, Ref<DynamicStorageBuffer>> m_Buffers;
         std::unordered_map<std::string, Ref<ComputePipeline>> m_Stages;
     };

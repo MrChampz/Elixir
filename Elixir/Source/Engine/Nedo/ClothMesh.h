@@ -81,6 +81,12 @@ namespace Elixir::Nedo
         std::vector<glm::vec2> m_HingeData;
         std::vector<uint32_t> m_FaceRows, m_HingeRows;
         std::vector<glm::uvec2> m_FaceEntries, m_HingeEntries;
+        /** Nearest fixed anchor and rest geodesic distance; negative w disables a tether. */
+        std::vector<glm::vec4> m_Tethers;
+        /** Edges grouped into batches with no shared vertices. */
+        std::vector<glm::uvec2> m_StretchEdges;
+        /** Offset and count for each independent edge batch. */
+        std::vector<glm::uvec2> m_StretchBatches;
         SGraph m_Graph;
         SHierarchy m_Coarse, m_Super;
     };

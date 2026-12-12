@@ -9,11 +9,11 @@ namespace Elixir::Nedo
 {
     namespace
     {
-        /** Matches the 80-byte physics push-constant block. */
+        /** Matches the 96-byte physics push-constant block. */
         struct SPhysicsParameters
         {
             glm::uvec4 Counts;
-            glm::vec4 Time, Material, Sphere, Wind;
+            glm::vec4 Time, Material, Sphere, Wind, Limits;
         };
 
         /**
@@ -103,6 +103,9 @@ namespace Elixir::Nedo
                 add(name, padded.size() * sizeof(T), padded.data());
             }
         };
+        solver->m_StretchBatches = mesh.m_StretchBatches;
+        upload("stretch_edges", mesh.m_StretchEdges);
+        upload("tethers", mesh.m_Tethers);
         upload("weights", values);
         upload("rest", mesh.m_Positions);
         upload("pins", mesh.m_Pins);
@@ -159,6 +162,7 @@ namespace Elixir::Nedo
               "ClothGradient",
               "Gather",
               "Accept",
+              "Stretch",
               "Finish",
               "nedo_reduce",
               "nedo_encode",
@@ -283,7 +287,8 @@ namespace Elixir::Nedo
             settings.Bulk,
             settings.Bending,
             settings.Floor,
-            settings.MaximumDisplacement
+            settings.MaximumDisplacement,
+            settings.MaximumStretch
         };
         bool finite = std::isfinite(seconds);
         for (const auto value : scalars)
@@ -292,7 +297,9 @@ namespace Elixir::Nedo
         finite &= Finite(vectors);
         if (!m_Context.IsRenderThread() || !finite || seconds < 1e-5f || seconds > 0.1f ||
             settings.Substeps == 0 || settings.Substeps > 16 || settings.Iterations == 0 ||
-            settings.Iterations > 64 || settings.Damping < 0 || settings.Shear <= 0 ||
+            settings.Iterations > 64 || settings.StretchIterations == 0 ||
+            settings.StretchIterations > 128 || settings.MaximumStretch < 1 ||
+            settings.MaximumStretch > 2 || settings.Damping < 0 || settings.Shear <= 0 ||
             settings.Bulk <= 0 || settings.Bending < 0 || settings.MaximumDisplacement <= 0 ||
             settings.Sphere.w < 0 || settings.Wind.w < 0)
         {
@@ -308,7 +315,8 @@ namespace Elixir::Nedo
              settings.MaximumDisplacement},
             {settings.Shear, settings.Bulk, settings.Bending, settings.Floor},
             settings.Sphere,
-            settings.Wind
+            settings.Wind,
+            {settings.MaximumStretch, 0, 0, 0}
         };
         const auto command = m_Context.GetUploadCommandBuffer();
         command->Begin();
@@ -327,6 +335,14 @@ namespace Elixir::Nedo
                 Dispatch(command, "Gather", m_Counts.x, &parameters, sizeof(parameters));
                 RecordInference(command);
                 Dispatch(command, "Accept", m_Counts.x, &parameters, sizeof(parameters));
+                for (uint32_t sweep = 0; sweep < settings.StretchIterations; ++sweep)
+                    for (const auto batch : m_StretchBatches)
+                    {
+                        parameters.Counts.x = batch.y;
+                        parameters.Counts.w = batch.x;
+                        Dispatch(command, "Stretch", batch.y, &parameters, sizeof(parameters));
+                    }
+                parameters.Counts = m_Counts;
             }
             Dispatch(command, "Finish", m_Counts.x, &parameters, sizeof(parameters));
         }

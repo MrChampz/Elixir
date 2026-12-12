@@ -166,6 +166,16 @@ TEST(VulkanShaderTest, NedoClothKeepsPinsProjectsContactsAndResets)
             auto invalid = settings;
             invalid.Substeps = 0;
             EXPECT_FALSE(solver->Step(1.0f / 60, invalid));
+            invalid = settings;
+            invalid.StretchIterations = 0;
+            EXPECT_FALSE(solver->Step(1.0f / 60, invalid));
+            invalid.StretchIterations = 129;
+            EXPECT_FALSE(solver->Step(1.0f / 60, invalid));
+            invalid = settings;
+            invalid.MaximumStretch = 0.99f;
+            EXPECT_FALSE(solver->Step(1.0f / 60, invalid));
+            invalid.MaximumStretch = 2.01f;
+            EXPECT_FALSE(solver->Step(1.0f / 60, invalid));
             EXPECT_FALSE(solver->Step(std::numeric_limits<float>::quiet_NaN(), settings));
             EXPECT_FALSE(Solver::Create(*context, loader, *mesh, "missing-nedo-weights.bin"));
         }
@@ -207,4 +217,75 @@ TEST(VulkanShaderTest, NedoCanAdvanceInsideARecordingFrame)
     ));
     EXPECT_TRUE(recording);
     EXPECT_TRUE(completed);
+}
+
+TEST(VulkanShaderTest, NedoDenseClothDoesNotStretchOverTime)
+{
+    const auto mesh = ClothMesh::Grid(65, 2, 2.2f);
+    ASSERT_TRUE(mesh);
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ShaderLoader loader(context);
+    Scope<Solver> solver;
+    SSettings settings;
+    settings.Substeps = 2;
+    settings.Iterations = 2;
+    std::vector<glm::vec4> positions(mesh->GetPositions().size());
+    bool completed = false;
+    float maximumStretch = 1;
+    float movement = 0;
+    ASSERT_TRUE(context->RunRenderTaskAndWait(
+        [&]
+        {
+            solver = Solver::Create(*context, loader, *mesh, Weights());
+            if (!solver)
+                return;
+            completed = true;
+            for (uint32_t frame = 0; frame < 600; ++frame)
+            {
+                completed &= solver->Step(1.0f / 60, settings);
+                if ((frame + 1) % 10 != 0)
+                    continue;
+                completed &= solver->ReadPositions(positions);
+                for (size_t i = 0; i < positions.size(); ++i)
+                {
+                    for (uint32_t axis = 0; axis < 4; ++axis)
+                        EXPECT_TRUE(std::isfinite(positions[i][axis]));
+                    EXPECT_EQ(positions[i].w, mesh->GetPositions()[i].w);
+                    if (mesh->GetPins()[i] > 0.5f)
+                        EXPECT_EQ(positions[i], mesh->GetPositions()[i]);
+                    else
+                    {
+                        const float drop = mesh->GetPositions()[i].y - positions[i].y;
+                        movement = std::max(movement, drop);
+                        EXPECT_GE(positions[i].y, settings.Floor - 0.0001f);
+                        EXPECT_GE(
+                            glm::distance(glm::vec3(positions[i]), glm::vec3(settings.Sphere)),
+                            settings.Sphere.w - 0.0001f
+                        );
+                    }
+                }
+                const auto indices = mesh->GetIndices();
+                float stretch = 1;
+                for (size_t face = 0; face < indices.size(); face += 3)
+                    for (uint32_t edge = 0; edge < 3; ++edge)
+                    {
+                        const auto a = indices[face + edge];
+                        const auto b = indices[face + (edge + 1) % 3];
+                        const float restLength = glm::distance(
+                            glm::vec3(mesh->GetPositions()[a]),
+                            glm::vec3(mesh->GetPositions()[b])
+                        );
+                        const auto first = glm::vec3(positions[a]);
+                        const auto second = glm::vec3(positions[b]);
+                        const float currentLength = glm::distance(first, second);
+                        stretch = std::max(stretch, currentLength / restLength);
+                    }
+                maximumStretch = std::max(maximumStretch, stretch);
+            }
+        }
+    ));
+    ASSERT_TRUE(completed);
+    RecordProperty("MaximumEdgeStretch", maximumStretch);
+    EXPECT_GT(movement, 0.1f);
+    EXPECT_LT(maximumStretch, 1.25f);
 }

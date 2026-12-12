@@ -24,23 +24,35 @@ Each substep predicts damped motion, evaluates membrane and rest-angle bending
 energies, gathers gradients, and performs learned V-cycles with persistent gradient,
 accepted-displacement, and log-scale history. The network uses both coarse levels,
 residual message passing, normalization, nonlinear decoding, and its learned scale
-controller. Accepted displacements are bounded and projected out of the analytic
-sphere and ground. Pin positions and vertex masses remain unchanged. Reset clears
-velocity and neural history as well as restoring rest positions.
+controller. Accepted displacements are bounded by both the configured meter limit and
+one quarter of the shortest incident rest edge. This trust radius scales with mesh
+resolution. After each learned update, mass-weighted edge projections limit tensile
+strain toward `MaximumStretch` (1.1 by default). Edges are colored into independent
+batches, with barriers between colors to avoid vertex read/write races. Rest-geodesic
+tethers to the nearest fixed anchor prevent accumulated extension over many edges;
+unanchored components have no tethers. These sweeps also update the accepted-
+displacement history and preserve pins and analytic sphere/ground contact.
+`StretchIterations` controls convergence (16 by default); the strain limit is a
+projection target, not an exact one-sweep guarantee. The neural forward pass itself
+is unchanged. Pin positions and vertex masses remain unchanged. Reset clears velocity
+and neural history as well as restoring rest positions.
 
 FP32 gradient gathers replace scatter atomics. Neural restriction and global pooling
 retain the reference's fixed-point integer reductions. Explicit buffer barriers
 separate dependent stages. `Step`, `Infer`, and `Reset` run on the rendering thread;
-`GraphicsContext::RunRenderTaskAndWait` can marshal calls there. `Step` is synchronous
-and waits for submitted device work before overwriting shared positions. It does not
-wait on the recording frame's unsignaled fence. Record a step before any draws that
-consume its positions in that frame. The solver and its context must remain alive while any draw uses those buffers.
+`GraphicsContext::RunRenderTaskAndWait` can marshal calls there. `Step` is
+synchronous and waits for submitted device work before overwriting shared positions.
+It does not wait on the recording frame's unsignaled fence. Record a step before any
+draws that consume its positions in that frame. The solver and its context must
+remain alive while any draw uses those buffers.
 
 Rendering reads the solver's position buffer directly. CPU copies happen only through
 the explicit `ReadPositions` diagnostics and `Infer` output API. Mapped storage and
 staging factories accept explicit transfer usages so diagnostic copies are valid on
-Vulkan. The first implementation favors portable correctness over peak performance;
-it does not claim the upstream demo's frame rates.
+Vulkan. The strain projection is an Elixir safeguard added after dense-mesh
+trajectory tests exposed unbounded stretch; it is not part of the published neural
+forward pass. The first implementation favors portable correctness over peak
+performance; it does not claim the upstream demo's frame rates.
 
 ## API example
 
@@ -101,11 +113,14 @@ node Tools/Nedo/ExportTinyReference.mjs /path/to/tinyNeDO \
 The FP32 checkpoint SHA-256 is
 `72b518e2f42c788a4bb2090f354611052b607dc972e4bbea0f942b801737a9b1`.
 The exporter reads published outputs; it does not bless engine-produced results.
-Additional tests cover masses, adjacency, invalid meshes, fixed pins, finite motion,
+A dense-cloth regression advances the 4,225-vertex Editor mesh for ten simulated
+seconds, samples edge lengths every ten frames, and requires the maximum edge
+stretch to remain below 25% while the cloth moves and retains pins and contacts. Additional tests cover masses, adjacency,
+invalid meshes, fixed pins, finite motion,
 sphere/ground constraints, reset, steps inside a recording frame, and rejected settings
 and model paths. GPU tests are under `VulkanShaderTest` and inherit the project's existing `gpu` CTest label.
 
-Local validation passed the 931-test CPU suite and all three NeDO GPU tests twice,
+Local validation passed the 931-test CPU suite and all four NeDO GPU tests,
 with no Vulkan validation errors in the NeDO path. The Editor playground also
 initialized successfully on macOS.
 
