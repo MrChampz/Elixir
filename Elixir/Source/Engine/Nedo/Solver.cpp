@@ -145,7 +145,8 @@ namespace Elixir::Nedo
         add("face_gradient", mesh.m_Faces.size() * 3 * 16);
         add("hinge_gradient", mesh.m_Hinges.size() * 4 * 16);
         add("log_scale", 32);
-        add("reduce_stats", ((n + 63) / 64) * 16);
+        // The trailing float4 stores the global encoder scale.
+        add("reduce_stats", (((n + 63) / 64) + 1) * 16);
         add("pool_acc", 32 * 4);
         for (const auto* name : {"coarse_acc", "coarse_h", "coarse_out"})
             add(name, size_t(c) * 32 * 4);
@@ -165,6 +166,7 @@ namespace Elixir::Nedo
               "Stretch",
               "Finish",
               "nedo_reduce",
+              "nedo_normalize",
               "nedo_encode",
               "nedo_restrict",
               "nedo_coarse1",
@@ -227,7 +229,8 @@ namespace Elixir::Nedo
         const std::string& name,
         uint32_t count,
         void* parameters,
-        size_t bytes
+        size_t bytes,
+        uint32_t groupSize
     )
     {
         command->MemoryBarrier(
@@ -245,16 +248,17 @@ namespace Elixir::Nedo
             parameters,
             bytes
         );
-        command->Dispatch((count + 63) / 64);
+        command->Dispatch((count + groupSize - 1) / groupSize);
     }
 
     void Solver::RecordInference(const Ref<CommandBuffer>& command)
     {
-        const auto run = [&](const char* name, uint32_t count)
+        const auto run = [&](const char* name, uint32_t count, uint32_t groupSize = 64)
         {
-            Dispatch(command, name, count, &m_NeuralCounts, sizeof(m_NeuralCounts));
+            Dispatch(command, name, count, &m_NeuralCounts, sizeof(m_NeuralCounts), groupSize);
         };
         run("nedo_reduce", m_Counts.x);
+        run("nedo_normalize", 64);
         run("nedo_encode", m_Counts.x);
         run("nedo_restrict", m_Counts.x);
         run("nedo_coarse1", m_NeuralCounts.z);
@@ -265,7 +269,7 @@ namespace Elixir::Nedo
         run("super_prolong", m_NeuralCounts.z);
         run("nedo_coarse2", m_NeuralCounts.z);
         run("nedo_prolong", m_Counts.x);
-        run("nedo_update", m_Counts.x);
+        run("nedo_update", m_Counts.x, 256);
         run("nedo_finish", m_Counts.x);
     }
 

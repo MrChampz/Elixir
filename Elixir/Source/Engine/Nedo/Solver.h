@@ -139,16 +139,18 @@ namespace Elixir::Nedo
          * @brief Records one stage with explicit storage-buffer dependencies.
          * @param command Recording command buffer.
          * @param name Stage name loaded during creation.
-         * @param count Number of elements dispatched in groups of 64.
+         * @param count Number of elements to process.
          * @param parameters Push-constant data matching the selected stage.
          * @param bytes Push-constant byte count.
+         * @param groupSize Number of invocations in each workgroup.
          */
         void Dispatch(
             const Ref<CommandBuffer>& command,
             const std::string& name,
             uint32_t count,
             void* parameters,
-            size_t bytes
+            size_t bytes,
+            uint32_t groupSize = 64
         );
         /**
          * @brief Records the complete three-level learned V-cycle.

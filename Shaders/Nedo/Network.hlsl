@@ -131,25 +131,53 @@ void nedo_reduce(uint3 gid : SV_DispatchThreadID, uint3 lid : SV_GroupThreadID, 
 groupshared float gs_s1[1536];
 groupshared float gs_rms;
 
+// Reserve reduce_stats[num_reduce_parts] for the scale shared by all encoder groups.
+[numthreads(64, 1, 1)]
+void nedo_normalize(uint3 lid : SV_GroupThreadID) {
+    uint tid = lid.x;
+    float peak = 0.0f, freeCount = 0.0f;
+    for (uint p = tid; p < u_nedo.num_reduce_parts; p += WG_SIZE) {
+        float4 stats = reduce_stats[p];
+        peak = max(peak, stats.x);
+        freeCount += stats.z;
+    }
+    gs_peak[tid] = peak;
+    gs_free[tid] = freeCount;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint offset = WG_SIZE / 2u; offset > 0u; offset >>= 1u) {
+        if (tid < offset) {
+            gs_peak[tid] = max(gs_peak[tid], gs_peak[tid + offset]);
+            gs_free[tid] += gs_free[tid + offset];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    peak = gs_peak[0];
+    float inversePeak = peak > 0.0f ? 1.0f / peak : 1.0f;
+    float square = 0.0f;
+    for (uint p = tid; p < u_nedo.num_reduce_parts; p += WG_SIZE) {
+        float4 stats = reduce_stats[p];
+        float ratio = stats.x * inversePeak;
+        square += stats.y * (ratio * ratio);
+    }
+    gs_sq[tid] = square;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint offset = WG_SIZE / 2u; offset > 0u; offset >>= 1u) {
+        if (tid < offset) gs_sq[tid] += gs_sq[tid + offset];
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (tid == 0u) {
+        float meanSquare = gs_sq[0] / max(3.0f * gs_free[0], 1.0f);
+        float rms = max(peak * sqrt(max(meanSquare, TINY_F32)), TINY_F32);
+        reduce_stats[u_nedo.num_reduce_parts] = float4(rms, 0, 0, 0);
+    }
+}
+
 [numthreads(64, 1, 1)]
 void nedo_encode(uint3 gid : SV_DispatchThreadID, uint3 lid : SV_GroupThreadID) {
     uint tid = lid.x, i = gid.x;
     for (uint idx = tid; idx < 1536u; idx += WG_SIZE) gs_s1[idx] = weights[idx];
     if (tid == 0u) {
-        float gp = 0.0f, tf = 0.0f;
-        for (uint p = 0u; p < u_nedo.num_reduce_parts; ++p) {
-            float4 st = reduce_stats[p];
-            gp = max(gp, st.x); tf += st.z;
-        }
-        float inv_gp = gp > 0.0f ? (1.0f / gp) : 1.0f;
-        float sq = 0.0f;
-        for (uint p = 0u; p < u_nedo.num_reduce_parts; ++p) {
-            float4 st = reduce_stats[p];
-            float r = st.x * inv_gp;
-            sq += st.y * (r * r);
-        }
-        float msq = sq / max(3.0f * tf, 1.0f);
-        gs_rms = max(gp * sqrt(max(msq, TINY_F32)), TINY_F32);
+        gs_rms = reduce_stats[u_nedo.num_reduce_parts].x;
     }
     GroupMemoryBarrierWithGroupSync();
     if (i >= u_nedo.num_verts) return;
@@ -261,12 +289,14 @@ void nedo_prolong(uint3 gid : SV_DispatchThreadID) {
 }
 
 groupshared float gs_s3[6436];
-groupshared float gs_pool[512];
+// Reuse each weight tile across 256 vertices without exceeding 32 KiB of shared memory.
+static const uint UPDATE_GROUP_SIZE = 256u;
+groupshared float gs_pool[UPDATE_GROUP_SIZE * 4u];
 
-[numthreads(64, 1, 1)]
+[numthreads(UPDATE_GROUP_SIZE, 1, 1)]
 void nedo_update(uint3 gid : SV_DispatchThreadID, uint3 lid : SV_GroupThreadID) {
     uint i = gid.x, tid = lid.x;
-    for (uint idx = tid; idx < S3_COUNT; idx += WG_SIZE) gs_s3[idx] = weights[S3_BASE + idx];
+    for (uint idx = tid; idx < S3_COUNT; idx += UPDATE_GROUP_SIZE) gs_s3[idx] = weights[S3_BASE + idx];
     GroupMemoryBarrierWithGroupSync();
 
     float h_ln[32];
@@ -334,14 +364,17 @@ void nedo_update(uint3 gid : SV_DispatchThreadID, uint3 lid : SV_GroupThreadID) 
         dir_buf[i] = float4(safe_tanh(d3.x), safe_tanh(d3.y), safe_tanh(d3.z), 1.0f);
     }
 
-    for (uint wave = 0u; wave < 4u; ++wave) {
-        uint c0 = wave * 8u, pb = tid * 8u;
-        for (uint j = 0u; j < 8u; ++j) gs_pool[pb + j] = h_ln[c0 + j];
+    // Preserve the original 64-vertex sums and rounding within each larger workgroup.
+    for (uint wave = 0u; wave < 8u; ++wave) {
+        uint c0 = wave * 4u, pb = tid * 4u;
+        for (uint j = 0u; j < 4u; ++j) gs_pool[pb + j] = h_ln[c0 + j];
         GroupMemoryBarrierWithGroupSync();
-        if (tid < 8u) {
+        if (tid < UPDATE_GROUP_SIZE / WG_SIZE * 4u) {
+            uint batch = tid / 4u, channel = tid % 4u;
             float sum = 0.0f;
-            for (uint t = 0u; t < WG_SIZE; ++t) sum += gs_pool[t * 8u + tid];
-            InterlockedAdd(pool_acc[c0 + tid], int(round(sum * POOL_SCALE)));
+            for (uint t = 0u; t < WG_SIZE; ++t)
+                sum += gs_pool[(batch * WG_SIZE + t) * 4u + channel];
+            InterlockedAdd(pool_acc[c0 + channel], int(round(sum * POOL_SCALE)));
         }
         GroupMemoryBarrierWithGroupSync();
     }

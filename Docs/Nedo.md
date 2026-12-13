@@ -51,6 +51,13 @@ retain the reference's fixed-point integer reductions. Buffers transition once a
 start of each compute sequence. One global memory dependency separates each dependent
 stage, replacing a barrier for every buffer at every dispatch.
 
+The encoder computes its global gradient RMS once per learned V-cycle. A parallel
+64-thread reduction writes that scale to one extra float4 after the reduction parts;
+all encoder groups reuse it. The update kernel uses 256 threads per group to reuse
+its weight tile across more vertices. Four-channel pooling tiles keep shared memory
+below 32 KiB and retain the original 64-vertex fixed-point sums and rounding. The
+checkpoint, FP32 arithmetic, hierarchy, substeps, and iteration counts are preserved.
+
 The Editor uses `RecordStep` to record compute and drawing into the same frame command
 buffer. It performs no CPU readback, device-idle wait, or fence wait in the per-frame
 solver path. Queue ordering and compute/vertex dependencies protect shared positions
@@ -306,10 +313,28 @@ while checking bounded cloth stretch. The earlier validation passed all 937 CPU 
 and fifteen NeDO Vulkan tests locally.
 The floor-support fix also passes its rigid-only regression and the coupled rigid-cloth
 and recorded/synchronous regressions with synchronization validation enabled.
+The normalization regression also checks strided reduction parts, an incomplete final
+block, fixed vertices, zero gradients, and gradient scales from 1e-20 to 1e20.
+After the neural scheduling changes, all 25 NeDO tests passed locally, including
+17 Vulkan tests with synchronization validation enabled and no validation errors.
 
 Debug runs on Apple M5 with the contact fixes measured 57–59 FPS for ABD Box + Cloth
-and about 21 FPS for the 209-by-209 coupled rigid-body hammock with the thin contact
-surface, with matching simulation steps per second. Preview edges are
+and 26–27 FPS for the 209-by-209 coupled rigid-body hammock after neural scheduling
+optimizations, with matching simulation steps per second. A same-machine comparison
+against commit `55585bed` measured these approximate costs at the same mesh density,
+two substeps, and six learned iterations per substep:
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Sum of simulation GPU pass times at step 120 | 28.7 ms | 21.8 ms |
+| Encoder, including global normalization | 4.7 ms | 1.8 ms |
+| Neural update and pooling | 12.2 ms | 8.0 ms |
+| Median complete Editor frame interval | 45 ms | 37 ms |
+
+GPU timestamps measure individual dispatches; their sum excludes gaps between passes.
+The complete frame includes surface refinement, drawing, UI, and presentation. These
+measurements use the Debug Editor on Apple M5/macOS/MoltenVK. CPU worker threads were
+not added because the measured hot stages execute on the GPU. Preview edges are
 capped at 2048 pixels, or 1536 pixels for volume ray marching. These measurements
 include presentation and Editor rendering;
 they are not a hardware-independent frame-rate guarantee. Enable

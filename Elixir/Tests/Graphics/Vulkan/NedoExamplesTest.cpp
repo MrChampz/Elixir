@@ -7,6 +7,7 @@
 #include <Engine/Graphics/Pipeline/Pipeline.h>
 #include <cstring>
 #include <numeric>
+#include <limits>
 #include <glm/gtc/quaternion.hpp>
 
 using namespace Elixir;
@@ -852,6 +853,73 @@ TEST(VulkanShaderTest, NedoRigidFloorUsesTheFinalOrientedBoxExtent)
                 }
                 EXPECT_NEAR(lowest, 0.0f, .00001f);
                 EXPECT_NEAR(values[5], 0.0f, .00001f);
+            }
+        }
+    ));
+}
+
+TEST(VulkanShaderTest, NedoGlobalNormalizationHandlesStridedPartsAndExtremeGradients)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ShaderLoader loader(context);
+    ASSERT_TRUE(context->RunRenderTaskAndWait(
+        [&]
+        {
+            constexpr uint32_t Parts = 137;
+            glm::uvec4 counts{Parts * 64 - 17, Parts, 0, 0};
+            const auto shader =
+                loader.LoadShader("./Shaders/Nedo", "nedo_normalize", EShaderStage::Compute);
+            ASSERT_TRUE(shader);
+            const auto pipeline = ComputePipeline::Create(context, {.Shader = shader});
+            ASSERT_TRUE(pipeline);
+            const std::array amplitudes{0.0f, 1e-20f, 1.0f, 1e20f};
+            for (uint32_t sample = 0; sample <= amplitudes.size(); ++sample)
+            {
+                SCOPED_TRACE(sample);
+                std::vector<glm::vec4> stats(Parts + 1, glm::vec4(0));
+                double maximum = 0, freeCount = 0;
+                for (uint32_t part = 0; part < Parts; ++part)
+                {
+                    const bool pinned = sample == amplitudes.size() || part % 7 == 0;
+                    const float free = pinned ? 0 : part == Parts - 1 ? 47 : 64;
+                    const float amplitude = amplitudes[std::min<size_t>(sample, 3)];
+                    const float peak = pinned ? 0 : amplitude * (1 + part % 13) / 13;
+                    stats[part] = {peak, free * (.5f + (part % 11) * .1f), free, 0};
+                    maximum = std::max(maximum, double(peak));
+                    freeCount += free;
+                }
+                double square = 0;
+                for (uint32_t part = 0; part < Parts; ++part)
+                {
+                    const double ratio = maximum > 0 ? stats[part].x / maximum : 0;
+                    square += stats[part].y * ratio * ratio;
+                }
+                const double expected = std::max(
+                    maximum * std::sqrt(square / std::max(3 * freeCount, 1.0)),
+                    double(std::numeric_limits<float>::min())
+                );
+                auto info = DynamicStorageBuffer::CreateBufferInfo(
+                    stats.size() * sizeof(glm::vec4),
+                    stats.data()
+                );
+                info.Usage |= EBufferUsage::TransferSrc;
+                const auto buffer = DynamicStorageBuffer::Create(context, info);
+                ASSERT_TRUE(buffer && buffer->IsValid());
+                shader->BindStorageBuffer("reduce_stats", buffer);
+                const auto command = context->GetUploadCommandBuffer();
+                command->Begin();
+                buffer->Barrier(
+                    command,
+                    EPipelineStage::ComputeShader,
+                    EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite
+                );
+                pipeline->Bind(command);
+                shader->SetPushConstant(command, "u_nedo", &counts, sizeof(counts));
+                command->Dispatch(1);
+                command->Flush();
+                const auto result = ReadFloats(*context, buffer, stats.size() * 4);
+                ASSERT_EQ(result.size(), stats.size() * 4);
+                EXPECT_NEAR(result[Parts * 4] / expected, 1.0, 2e-6);
             }
         }
     ));

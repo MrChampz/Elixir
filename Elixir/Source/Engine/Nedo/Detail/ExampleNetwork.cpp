@@ -100,7 +100,8 @@ namespace Elixir::Nedo::Detail
             upload(name, zero);
         for (const auto* name : {"h0_buf", "v_buf"})
             add(name, size_t(n) * 32 * 4, nullptr);
-        add("reduce_stats", size_t(network->m_Counts.y) * 16, nullptr);
+        // The trailing float4 stores the global encoder scale.
+        add("reduce_stats", (size_t(network->m_Counts.y) + 1) * 16, nullptr);
         add("pool_acc", 32 * 4, nullptr);
         for (const auto* name : {"coarse_acc", "coarse_h", "coarse_out"})
             add(name, size_t(c) * 32 * 4, nullptr);
@@ -115,6 +116,7 @@ namespace Elixir::Nedo::Detail
         }
         for (const auto* name :
              {"nedo_reduce",
+              "nedo_normalize",
               "nedo_encode",
               "nedo_restrict",
               "nedo_coarse1",
@@ -157,7 +159,7 @@ namespace Elixir::Nedo::Detail
                 EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite
             );
         auto counts = m_Counts;
-        const auto run = [&](const char* name, uint32_t count)
+        const auto run = [&](const char* name, uint32_t count, uint32_t groupSize = 64)
         {
             command->MemoryBarrier(
                 EPipelineStage::ComputeShader,
@@ -168,9 +170,10 @@ namespace Elixir::Nedo::Detail
             const auto& pipeline = m_Stages.find(name)->second;
             pipeline->Bind(command);
             pipeline->GetShader()->SetPushConstant(command, "u_nedo", &counts, sizeof(counts));
-            command->Dispatch((count + 63) / 64);
+            command->Dispatch((count + groupSize - 1) / groupSize);
         };
         run("nedo_reduce", m_Counts.x);
+        run("nedo_normalize", 64);
         run("nedo_encode", m_Counts.x);
         run("nedo_restrict", m_Counts.x);
         run("nedo_coarse1", m_Counts.z);
@@ -181,7 +184,7 @@ namespace Elixir::Nedo::Detail
         run("super_prolong", m_Counts.z);
         run("nedo_coarse2", m_Counts.z);
         run("nedo_prolong", m_Counts.x);
-        run("nedo_update", m_Counts.x);
+        run("nedo_update", m_Counts.x, 256);
         run("nedo_finish", m_Counts.x);
     }
 }
