@@ -115,6 +115,18 @@ namespace Elixir::Nedo
          */
         void RecordSurface(const Ref<CommandBuffer>& command, const glm::vec3& camera);
         /**
+         * @brief Records surface geometry with optional smooth-normal generation.
+         * @param command Recording command buffer receiving the surface commands.
+         * @param camera World-space camera position for ribbon facing.
+         * @param generateNormals Rebuilds smooth normals; disable when the renderer derives
+         * them from the generated geometry.
+         */
+        void RecordSurface(
+            const Ref<CommandBuffer>& command,
+            const glm::vec3& camera,
+            bool generateNormals
+        );
+        /**
          * @brief Reads current simulation positions and masses for diagnostics or picking.
          * @param positions Destination with one float4 per simulation vertex.
          */

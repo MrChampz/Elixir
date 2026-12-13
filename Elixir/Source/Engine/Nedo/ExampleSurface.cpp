@@ -278,6 +278,15 @@ namespace Elixir::Nedo
         const glm::vec3& camera
     )
     {
+        RecordSurface(command, camera, true);
+    }
+
+    void ExampleSolver::RecordSurface(
+        const Ref<CommandBuffer>& command,
+        const glm::vec3& camera,
+        bool generateNormals
+    )
+    {
         auto& s = *m_State;
         if (!command || !s.Context.IsRenderThread())
         {
@@ -379,19 +388,28 @@ namespace Elixir::Nedo
                     base = stage.Positions;
                 }
             }
-            s.Surface.Positions
-                ->Barrier(command, EPipelineStage::ComputeShader, EPipelineAccess::ShaderRead);
-            s.Surface.Normals->Barrier(
-                command,
-                EPipelineStage::ComputeShader,
-                EPipelineAccess::ShaderWrite
-            );
-            const auto& pipeline = s.SurfaceStages.find("surface_normals")->second;
-            pipeline->Bind(command);
-            pipeline->GetShader()
-                ->SetPushConstant(command, "pc", &parameters, sizeof(parameters));
-            command->Dispatch((s.Surface.VertexCount + 63) / 64);
+            if (generateNormals)
+            {
+                s.Surface.Positions->Barrier(
+                    command,
+                    EPipelineStage::ComputeShader,
+                    EPipelineAccess::ShaderRead
+                );
+                s.Surface.Normals->Barrier(
+                    command,
+                    EPipelineStage::ComputeShader,
+                    EPipelineAccess::ShaderWrite
+                );
+                const auto& pipeline = s.SurfaceStages.find("surface_normals")->second;
+                pipeline->Bind(command);
+                pipeline->GetShader()
+                    ->SetPushConstant(command, "pc", &parameters, sizeof(parameters));
+                command->Dispatch((s.Surface.VertexCount + 63) / 64);
+            }
         }
+        if (!s.Surface.Tearing)
+            s.Surface.Indices
+                ->Barrier(command, EPipelineStage::VertexInput, EPipelineAccess::IndexRead);
         s.Surface.TriangleVertices
             ->Barrier(command, EPipelineStage::VertexShader, EPipelineAccess::ShaderRead);
         s.Surface.Positions

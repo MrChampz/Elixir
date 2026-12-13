@@ -4,9 +4,15 @@
   "upstream": "https://github.com/wrong-nebula/tinyNeDO",
   "revision": "f75915d6b3a58e9aceff3924bcd55795c2e20c84",
   "iterations": 6,
+  "stepOverrides": {
+    "hammock2way": {
+      "substeps": 2,
+      "iterations": 4
+    }
+  },
   "density": {
     "clothIntervals": 2,
-    "hammockSide": 209,
+    "hammockSide": 105,
     "stressSide": 193,
     "jellySide": 13,
     "trampolineSolidSide": 9,
@@ -44,8 +50,8 @@
     {
       "id": "hammock2way",
       "file": "hammock2way.nedoscene",
-      "bytes": 27020206,
-      "sha256": "205c11947e8c2bada8996f07c4b204bd8537f497cdc09129559f724d9080e7e5"
+      "bytes": 6776438,
+      "sha256": "7868866c16f41f9d2d2f77a8ac2df2d4b9d5a258c3dcc613b57b5f8f4cfc8839"
     },
     {
       "id": "jelly",

@@ -73,6 +73,8 @@ TEST(NedoExampleAssetTest, DenseSamplingPreservesClothAndHairMass)
     const auto hair = ExampleAsset::Load(Examples() / "hair_rods.nedoscene");
     ASSERT_TRUE(cloth);
     ASSERT_TRUE(hair);
+    const auto coupled = ExampleAsset::Load(Examples() / "hammock2way.nedoscene");
+    ASSERT_TRUE(coupled);
     const auto positions = cloth->GetPositions();
     const auto indices = cloth->GetIndices();
     double area = 0, mass = 0;
@@ -97,6 +99,11 @@ TEST(NedoExampleAssetTest, DenseSamplingPreservesClothAndHairMass)
         hairMass += strands[i];
     // The original 96-strand, 20-node preset has this total mass in kilograms.
     EXPECT_NEAR(hairMass, 1.9008, 1e-5);
+    double coupledMass = 0;
+    const auto coupledPositions = coupled->GetPositions();
+    for (size_t i = 3; i < coupledPositions.size(); i += 4)
+        coupledMass += coupledPositions[i];
+    EXPECT_NEAR(coupledMass, .29232, 1e-5);
 }
 
 TEST(NedoExampleAssetTest, ValidatesOptionalRigidSurfaceRadius)

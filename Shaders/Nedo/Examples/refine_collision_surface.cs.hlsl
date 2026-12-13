@@ -19,6 +19,8 @@ struct Parameters
     float padding = dat.RigidSkin < dat.BoxHalf.w ? 1.5 : 1.25;
     float skin = pc.Bodies > 0 ? dat.RigidSkin * padding : dat.BoxHalf.w * 3;
     float transition = pc.Final != 0 && pc.Bodies > 0 ? dat.RigidSkin * .08 : 0;
+    // New edge vertices need room for triangle chords around sharp rigid corners.
+    float cornerPadding = ids.x != ids.y && dat.RigidSkin < dat.BoxHalf.w ? skin * 1.25 : 0;
     SurfacePositions[id.x] =
-        float4(ProjectSurface(midpoint, pc.Bodies, skin, skin, transition), 1);
+        float4(ProjectSurface(midpoint, pc.Bodies, skin, skin, transition, cornerPadding), 1);
 }

@@ -588,6 +588,9 @@ TEST(VulkanShaderTest, NedoRigidFinalPoseDoesNotPierceClothOrItsRefinedTriangles
                 directory / "tiny_nedo_v3_w32.f32.bin"
             );
             ASSERT_TRUE(solver);
+            EXPECT_EQ(solver->GetAsset().GetVertexCount(), 105u * 105u);
+            EXPECT_EQ(solver->GetSurface().VertexCount, 1665u * 1665u);
+            EXPECT_EQ(solver->GetSurface().IndexCount, 6u * 1664u * 1664u);
             std::vector<glm::vec4> physical(solver->GetAsset().GetVertexCount());
             float minimumCoarse = INFINITY, minimumFine = INFINITY;
             float minVertex = INFINITY, longestEdge = 0;
@@ -628,11 +631,14 @@ TEST(VulkanShaderTest, NedoRigidFinalPoseDoesNotPierceClothOrItsRefinedTriangles
                                           : INFINITY;
                 }
                 EXPECT_LT(maximumMovement, 2.0f);
+                // Rigid projection briefly stretches individual contact edges. The denser
+                // six-iteration reference reaches 4.94 during the same drop.
+                EXPECT_LT(MaximumClothStretch(physical, solver->GetAsset()), 5.0f);
                 for (const auto& p : physical)
                     minimumCoarse = std::min(minimumCoarse, gap(glm::vec3(p)));
                 const auto command = context->GetUploadCommandBuffer();
                 command->Begin();
-                solver->RecordSurface(command, {0, 1, 2});
+                solver->RecordSurface(command, {0, 1, 2}, frame % 60 == 0);
                 command->Flush();
                 const auto& surface = solver->GetSurface();
                 const auto vertices = ReadSurface(*context, surface);

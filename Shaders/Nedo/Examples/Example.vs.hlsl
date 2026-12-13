@@ -10,7 +10,7 @@ struct Parameters
     float4 A;
     float4 B;
     float4 Color;
-    uint4 Modes;   // draw mode, body index, tearing flag, unused
+    uint4 Modes;   // draw mode, body index, tearing flag, cloth flags or sphere spin
 };
 [[vk::push_constant]] ConstantBuffer<Parameters> pc;
 struct Output
@@ -52,9 +52,10 @@ Output main(uint id : SV_VertexID)
     float3 p = 0, n = float3(0, 1, 0), color = pc.Color.xyz;
     if (mode == 0)
     {
-        uint v = triangles[id];
+        // Cloth flags: bit 0 uses indexed vertices; bit 1 derives normals per pixel.
+        uint v = (pc.Modes.w & 1) != 0 ? id : triangles[id];
         p = positions[v].xyz;
-        n = normals[v].xyz;
+        n = (pc.Modes.w & 2) != 0 ? float3(0, 1, 0) : normals[v].xyz;
         color = colors[v].xyz;
     }
     else if (mode == 1)

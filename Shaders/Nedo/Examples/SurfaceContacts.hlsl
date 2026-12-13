@@ -113,7 +113,14 @@ float3 RemoveRigidEnvelope(float3 p, uint bodies)
     }
     return p;
 }
-float3 ProjectSurface(float3 p, uint bodies, float skin, float bodySkin, float transition)
+float3 ProjectSurface(
+    float3 p,
+    uint bodies,
+    float skin,
+    float bodySkin,
+    float transition,
+    float cornerPadding
+)
 {
     p.y = max(p.y, dat.Floor + skin);
     if (dat.SphereRadius > 0)
@@ -144,7 +151,13 @@ float3 ProjectSurface(float3 p, uint bodies, float skin, float bodySkin, float t
         float4 q = RigidBodyBuf[i * 5 + 2];
         float3 local = Rotate(float4(-q.xyz, q.w), p - position.xyz);
         if (halfKind.w > 1.5)
-            local = ProjectBox(local, halfKind.xyz, bodySkin, transition);
+        {
+            float3 plane = abs(local) - halfKind.xyz;
+            float second = max(min(plane.x, plane.y), min(max(plane.x, plane.y), plane.z));
+            float blend = smoothstep(-bodySkin * 4, -bodySkin * 2, second);
+            float padding = bodySkin + cornerPadding * blend;
+            local = ProjectBox(local, halfKind.xyz, padding, transition);
+        }
         else
             local = ProjectSphere(local, 0, RigidBodyBuf[i * 5 + 1].w, bodySkin);
         p = Rotate(q, local) + position.xyz;

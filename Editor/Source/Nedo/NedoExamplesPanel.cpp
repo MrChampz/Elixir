@@ -509,8 +509,10 @@ void NedoExamplesPanel::Render(
             m_Accumulator = std::min(m_Accumulator - dt, dt);
         }
     }
+    const bool deriveNormals = m_Solver && !m_Solver->GetSurface().Tearing &&
+                               m_Solver->GetSurface().VertexCount >= 1'000'000;
     if (m_Solver)
-        m_Solver->RecordSurface(command, camera);
+        m_Solver->RecordSurface(command, camera, !deriveNormals);
     if (m_Smoke)
     {
         m_Smoke->GetFields()
@@ -567,8 +569,18 @@ void NedoExamplesPanel::Render(
     const auto& surface = m_Solver->GetSurface();
     const auto& frame = m_Solver->GetFrame();
     p.Modes.z = surface.Tearing ? 1 : 0;
+    p.Modes.w = surface.Tearing ? 0 : 1;
+    if (deriveNormals)
+        p.Modes.w |= 2;
     shader->SetPushConstant(command, "pc", &p, sizeof(p));
-    command->Draw(surface.IndexCount);
+    if (surface.Tearing)
+        command->Draw(surface.IndexCount);
+    else
+    {
+        command->BindIndexBuffer(surface.Indices.get());
+        command->DrawIndexed(surface.IndexCount);
+    }
+    p.Modes.w = 0;
     const auto draw = [&](uint32_t mode, uint32_t count)
     {
         p.Modes.x = mode;

@@ -282,6 +282,11 @@ int main(int argc, char** argv)
         auto scene = tn_scene::buildPresetScene(id);
         // Use the browser demo's default learned-iteration budget for denser topology.
         scene.defaultIters = 6;
+        if (scene.id == "hammock2way")
+        {
+            scene.defaultSubsteps = 2;
+            scene.defaultIters = 4;
+        }
         if (scene.isRlFold)
         {
             // The browser actor folds along Z; native's scripted demo pins an X edge.

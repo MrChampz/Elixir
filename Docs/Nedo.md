@@ -250,11 +250,13 @@ The dense preset export doubles cloth edge intervals, increases soft solids to
 9-cubed (trampoline) and 13-cubed (jelly), and uses 192 hair strands with 32 nodes
 each. The stress scene has 37,249 physical vertices and 294,912 render triangles.
 Cloth masses and hair mass/length are preserved as sampling increases; pinned
-regions keep their physical width. The coupled rigid-body hammock uses a 209-by-209
-physical grid (43,681 vertices and 86,528 triangles), with its mass and pin footprint
-preserved. It retains two substeps and six learned iterations per substep.
-Vertex-triangle self-contact replaces the extra edge-edge pass because rest grid
-edges are smaller than the contact thickness. Analytic spheres use 64-by-32 tessellation,
+regions keep their physical width. The coupled rigid-body hammock uses a 105-by-105
+physical grid (11,025 vertices and 21,632 triangles), with its mass and pin footprint
+preserved. It uses two substeps and four learned iterations per substep. The visual
+surface retains 2,772,225 vertices and 5,537,792 triangles through three additional
+contact subdivisions. This reduces physical detail while preserving visual density.
+Vertex-triangle self-contact retains the existing contact envelope without the extra
+edge-edge pass. Analytic spheres use 64-by-32 tessellation,
 capsules use 64 sides, and the torus obstacle uses a 96-cubed SDF with a denser mesh.
 
 Cloth contact correction runs before committing each substep's positions and velocity.
@@ -273,9 +275,19 @@ rest edge length and visual contact envelope. The optional `rigidSurfaceRadius` 
 record is measured in meters; the dense hammock sets it to 1 mm. The solver retains
 its original 11 mm numerical envelope. Initial cage refinement removes that numerical
 gap with a continuous distance mapping and slope, blended out away from the body.
-Later subdivisions preserve the thin contact around corners. Legacy assets without
-that record retain their existing surface behavior. Surface collider uniforms have
-their own retired-frame slots, including when the simulation is paused or reset.
+Later subdivisions preserve the thin contact around corners. Generated edge vertices
+receive a small extra clearance near rigid box edges so triangle chords do not cut
+through sharp corners. Original cage samples retain their thin contact target.
+Legacy assets without that record retain their existing surface behavior. Surface collider
+uniforms have their own retired-frame slots, including when the simulation is paused or reset.
+
+Non-tearing surfaces use indexed drawing so shared vertices can reuse vertex shading.
+Tearing retains the triangle-pulling path and per-face visibility. For surfaces with
+at least one million vertices, the Editor derives face normals from world-position
+pixel derivatives. This removes the full-resolution normal-gather pass without
+reducing the rendered mesh. Other surfaces retain smooth vertex normals. The
+three-argument `RecordSurface` overload can omit smooth normals for renderers that
+derive them; the original two-argument overload still generates them.
 
 `SmokeSolver` ports the browser's RK2 semi-Lagrangian advection, plume emitter,
 buoyancy, vorticity confinement, boundary masks, Poisson residual, learned pressure
@@ -317,12 +329,21 @@ The normalization regression also checks strided reduction parts, an incomplete 
 block, fixed vertices, zero gradients, and gradient scales from 1e-20 to 1e20.
 After the neural scheduling changes, all 25 NeDO tests passed locally, including
 17 Vulkan tests with synchronization validation enabled and no validation errors.
+The coupled-contact regression also checks the physical budget, full visual density,
+bounded edge stretch, and alternating surface generation with and without smooth normals. The final
+600-step contact regression retains the 1.2 mm gap limit and 0.1 mm face-penetration
+tolerance.
 
-Debug runs on Apple M5 with the contact fixes measured 57–59 FPS for ABD Box + Cloth
-and 26–27 FPS for the 209-by-209 coupled rigid-body hammock after neural scheduling
-optimizations, with matching simulation steps per second. A same-machine comparison
-against commit `55585bed` measured these approximate costs at the same mesh density,
-two substeps, and six learned iterations per substep:
+The final coupled-hammock check sustained 60 FPS and 60 fixed simulation steps per
+second in the Debug Editor on Apple M5/macOS/MoltenVK, at its default camera and
+window size. Median frame intervals were about 16.6 ms, with p95 about 17.1 ms.
+These measurements retain the original visual mesh density, use the 105-by-105
+physical cage, and use two substeps with four learned iterations each.
+
+Earlier contact-fix measurements recorded 57–59 FPS for ABD Box + Cloth and 26–27 FPS
+for the 209-by-209 coupled hammock after neural scheduling optimizations. The
+following historical comparison against commit `55585bed` used that denser physical
+cage, two substeps, and six learned iterations per substep:
 
 | Measurement | Before | After |
 | --- | ---: | ---: |
@@ -345,8 +366,9 @@ the catalog after each measurement window.
 
 Runtime mesh import from the asset browser, training, FP16/cooperative-matrix
 acceleration, and full trajectory parity with upstream are outside this integration.
-The denser mesh examples use six learned iterations, the browser demo's default
-budget. The earlier dense-cloth tab uses its existing bounded strain-projection settings. Broadphase pair buffers use the
+The mesh examples use six learned iterations, the browser demo's default budget,
+except for the coupled hammock's four-iteration real-time budget. The earlier dense-cloth
+tab uses its existing bounded strain-projection settings. Broadphase pair buffers use the
 native initial-capacity policy, bounded by the device storage-buffer limit.
 
 Public out-of-line engine APIs use `ELIXIR_API`. The GLSL/HLSL kernels use baseline
