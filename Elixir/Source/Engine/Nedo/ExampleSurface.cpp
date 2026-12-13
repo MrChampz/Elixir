@@ -164,11 +164,11 @@ namespace Elixir::Nedo
                     edgeLength,
                     glm::distance(point(edges[edge]), point(edges[edge + 1]))
                 );
-            // The initial cage already halves edge intervals. Target a 2 mm render edge
-            // with at most three further subdivisions, even as physical density increases.
+            // Resolve thin rigid envelopes with smaller faces rather than a wider shell.
+            const float targetEdge = std::clamp(RigidSurfaceRadius, .001f, .002f);
             edgeLength *= .5f;
             levels = 0;
-            while (levels < 3 && edgeLength > .002f)
+            while (levels < 3 && edgeLength > targetEdge)
             {
                 edgeLength *= .5f;
                 ++levels;

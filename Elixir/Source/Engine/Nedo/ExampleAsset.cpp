@@ -263,6 +263,10 @@ namespace Elixir::Nedo
             material[4] < 0 || material[5] < 0 || material[6] <= 0 || material[7] <= 0 ||
             material[8] <= 0 || material[9] <= 0)
             return false;
+        const auto rigidRadius = m_Floats.find("rigidSurfaceRadius");
+        if (rigidRadius != m_Floats.end() &&
+            (rigidRadius->second.size() != 1 || rigidRadius->second.front() <= 0))
+            return false;
         for (const auto* key : {"clusterInvSize", "superInvSize"})
             for (const auto value : m_Floats.find(key)->second)
                 if (value <= 0)

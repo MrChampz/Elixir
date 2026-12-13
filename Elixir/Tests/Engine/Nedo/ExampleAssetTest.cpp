@@ -2,6 +2,8 @@
 #include <Engine/Nedo/ExampleAsset.h>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <Engine/Core/UUID.h>
 
 using namespace Elixir::Nedo;
 
@@ -95,4 +97,44 @@ TEST(NedoExampleAssetTest, DenseSamplingPreservesClothAndHairMass)
         hairMass += strands[i];
     // The original 96-strand, 20-node preset has this total mass in kilograms.
     EXPECT_NEAR(hairMass, 1.9008, 1e-5);
+}
+
+TEST(NedoExampleAssetTest, ValidatesOptionalRigidSurfaceRadius)
+{
+    std::ifstream source(Examples() / "abd_box.nedoscene", std::ios::binary);
+    ASSERT_TRUE(source);
+    std::vector<char> bytes(std::istreambuf_iterator<char>{source}, {});
+    ASSERT_GT(bytes.size(), 4u);
+    bytes.resize(bytes.size() - 4);
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("nedo-rigid-radius-" + Elixir::UUID().ToString() + ".bin");
+    const std::string key = "rigidSurfaceRadius";
+    const std::vector<std::vector<float>> cases{{}, {-.001f}, {.001f, .002f}, {.001f}};
+    for (size_t index = 0; index < cases.size(); ++index)
+    {
+        SCOPED_TRACE(index);
+        const auto& values = cases[index];
+        std::ofstream file(path, std::ios::binary);
+        ASSERT_TRUE(file);
+        file.write(bytes.data(), std::streamsize(bytes.size()));
+        const auto word = [&](uint32_t value)
+        {
+            file.write(reinterpret_cast<const char*>(&value), sizeof(value));
+        };
+        word(uint32_t(key.size()));
+        file.write(key.data(), std::streamsize(key.size()));
+        word(1);
+        word(uint32_t(values.size()));
+        if (!values.empty())
+            file.write(
+                reinterpret_cast<const char*>(values.data()),
+                std::streamsize(values.size() * sizeof(float))
+            );
+        word(0);
+        file.close();
+        ASSERT_TRUE(file);
+        EXPECT_EQ(bool(ExampleAsset::Load(path)), index == 3);
+    }
+    std::error_code error;
+    std::filesystem::remove(path, error);
 }

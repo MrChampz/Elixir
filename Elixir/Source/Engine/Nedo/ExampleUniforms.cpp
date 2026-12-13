@@ -274,6 +274,8 @@ namespace Elixir::Nedo
         rod[1] = uint32_t(Asset.m_Unsigned.find("rodBends")->second.size() / 4);
         Vector(rod, 4, glm::vec4(velocity, wind ? material[15] : 0));
         SurfaceDat = dat;
+        // Surface refinement reuses the DAT gamma word for its rigid contact clearance.
+        Float(SurfaceDat, 3, RigidSurfaceRadius * .5f);
         SurfaceCaps = caps;
         if (!uploadPhysics)
             return;

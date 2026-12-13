@@ -243,9 +243,11 @@ The dense preset export doubles cloth edge intervals, increases soft solids to
 9-cubed (trampoline) and 13-cubed (jelly), and uses 192 hair strands with 32 nodes
 each. The stress scene has 37,249 physical vertices and 294,912 render triangles.
 Cloth masses and hair mass/length are preserved as sampling increases; pinned
-regions keep their physical width. The coupled rigid-body hammock uses a 105-by-105
-physical grid (11,025 vertices and 21,632 triangles), with its mass and pin footprint
-preserved. Analytic spheres use 64-by-32 tessellation,
+regions keep their physical width. The coupled rigid-body hammock uses a 209-by-209
+physical grid (43,681 vertices and 86,528 triangles), with its mass and pin footprint
+preserved. It retains two substeps and six learned iterations per substep.
+Vertex-triangle self-contact replaces the extra edge-edge pass because rest grid
+edges are smaller than the contact thickness. Analytic spheres use 64-by-32 tessellation,
 capsules use 64 sides, and the torus obstacle uses a 96-cubed SDF with a denser mesh.
 
 Cloth contact correction runs before committing each substep's positions and velocity.
@@ -257,12 +259,13 @@ bound stretch in layered cloth without shared-vertex writes inside a dispatch.
 Render refinement bounds smoothing displacement and projects generated vertices
 against current analytic and rigid colliders. Analytic box scenes use one extra edge
 subdivision. Coupled rigid scenes choose one to three ordered subdivisions from the
-rest edge length, targeting 2 mm render edges with a nominal clearance only 25% above
-the physical clearance. The final pass smooths the contact
-cutoff to avoid a sharp ridge. The initial cage refinement uses the physical rigid
-clearance, and the finer faces preserve contact around box corners.
-Surface collider uniforms have their own retired-frame slots, including when the
-simulation is paused or reset.
+rest edge length and visual contact envelope. The optional `rigidSurfaceRadius` scene
+record is measured in meters; the dense hammock sets it to 1 mm. The solver retains
+its original 11 mm numerical envelope. Initial cage refinement removes that numerical
+gap with a continuous distance mapping and slope, blended out away from the body.
+Later subdivisions preserve the thin contact around corners. Legacy assets without
+that record retain their existing surface behavior. Surface collider uniforms have
+their own retired-frame slots, including when the simulation is paused or reset.
 
 `SmokeSolver` ports the browser's RK2 semi-Lagrangian advection, plume emitter,
 buoyancy, vorticity confinement, boundary masks, Poisson residual, learned pressure
@@ -292,14 +295,14 @@ under pull and face restoration, actor gripper motion and episode restart, smoke
 emission and reset, collider holding/throwing, and synchronous/recorded trajectory
 agreement. Contact regressions check physical and rendered layer separation over
 20 seconds and sample rigid contact at triangle vertices, edge midpoints, and centers
-over 10 seconds. That regression also limits the render displacement at original rigid
-contact vertices to 1.5 mm. A recorded-frame regression generates the render surface every frame
-while checking bounded cloth stretch. All 936 CPU tests and fifteen NeDO Vulkan tests
+over 10 seconds. That regression also limits the visible rigid contact gap to 1.2 mm
+and checks bounded cloth motion. A recorded-frame regression generates the render surface every frame
+while checking bounded cloth stretch. All 937 CPU tests and fifteen NeDO Vulkan tests
 passed locally with synchronization validation enabled and no NeDO validation errors.
 
 Debug runs on Apple M5 with the contact fixes measured 57–59 FPS for ABD Box + Cloth
-and 60 FPS for the coupled rigid-body hammock, with matching simulation steps per
-second. Preview edges are
+and about 21 FPS for the 209-by-209 coupled rigid-body hammock with the thin contact
+surface, with matching simulation steps per second. Preview edges are
 capped at 2048 pixels, or 1536 pixels for volume ray marching. These measurements
 include presentation and Editor rendering;
 they are not a hardware-independent frame-rate guarantee. Enable

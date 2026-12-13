@@ -25,7 +25,8 @@ struct Parameters
     float3 offset = p - midpoint;
     float limit = dat.BoxHalf.w * .5;
     p = midpoint + offset * min(1.0, limit / max(length(offset), 1e-8));
+    p = RemoveRigidEnvelope(p, pc.Bodies);
     float layer = pc.Layers > 1 ? RestPosBuf[ids.x].w : 0;
     float skin = dat.BoxHalf.w * 2 * (layer + 1);
-    SurfacePositions[id.x] = float4(ProjectSurface(p, pc.Bodies, skin, dat.BoxHalf.w, 0), 1);
+    SurfacePositions[id.x] = float4(ProjectSurface(p, pc.Bodies, skin, dat.RigidSkin, 0), 1);
 }

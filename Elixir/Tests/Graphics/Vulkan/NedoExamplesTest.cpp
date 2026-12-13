@@ -588,7 +588,7 @@ TEST(VulkanShaderTest, NedoRigidFinalPoseDoesNotPierceClothOrItsRefinedTriangles
             std::vector<glm::vec4> physical(solver->GetAsset().GetVertexCount());
             float minimumCoarse = INFINITY, minimumFine = INFINITY;
             float minVertex = INFINITY, longestEdge = 0;
-            float maximumContactOffset = 0;
+            float maximumContactOffset = 0, maximumVisibleGap = 0;
             uint32_t contactSamples = 0;
             for (uint32_t frame = 1; frame <= 600; ++frame)
             {
@@ -611,6 +611,19 @@ TEST(VulkanShaderTest, NedoRigidFinalPoseDoesNotPierceClothOrItsRefinedTriangles
                     return localGap(glm::inverse(rotation) * (p - center));
                 };
                 ASSERT_TRUE(solver->ReadPositions(physical));
+                const auto rest = solver->GetAsset().GetPositions();
+                // The pinned cloth must stay near its rest region during prolonged contact.
+                float maximumMovement = 0;
+                for (size_t vertex = 0; vertex < physical.size(); ++vertex)
+                {
+                    const size_t offset = vertex * 4;
+                    const glm::vec3 initial{rest[offset], rest[offset + 1], rest[offset + 2]};
+                    const float movement = glm::distance(glm::vec3(physical[vertex]), initial);
+                    maximumMovement = std::isfinite(movement)
+                                          ? std::max(maximumMovement, movement)
+                                          : INFINITY;
+                }
+                EXPECT_LT(maximumMovement, 2.0f);
                 for (const auto& p : physical)
                     minimumCoarse = std::min(minimumCoarse, gap(glm::vec3(p)));
                 const auto command = context->GetUploadCommandBuffer();
@@ -619,14 +632,18 @@ TEST(VulkanShaderTest, NedoRigidFinalPoseDoesNotPierceClothOrItsRefinedTriangles
                 command->Flush();
                 const auto& surface = solver->GetSurface();
                 const auto vertices = ReadSurface(*context, surface);
-                // Original vertices retain their IDs through refinement. Rendering must not
-                // add a raised contact shell around an already resolved physical surface.
+                // Original IDs let us measure the visible contact gap independently of the
+                // larger numerical collision envelope used by the solver.
                 ASSERT_GE(vertices.size(), physical.size());
                 for (size_t vertex = 0; vertex < physical.size(); ++vertex)
                 {
-                    if (gap(glm::vec3(physical[vertex])) >= .012f)
+                    if (gap(glm::vec3(physical[vertex])) >= .011f)
                         continue;
                     ++contactSamples;
+                    maximumVisibleGap = std::max(
+                        maximumVisibleGap,
+                        gap(glm::vec3(vertices[vertex]))
+                    );
                     maximumContactOffset = std::max(
                         maximumContactOffset,
                         glm::distance(glm::vec3(vertices[vertex]), glm::vec3(physical[vertex]))
@@ -664,15 +681,16 @@ TEST(VulkanShaderTest, NedoRigidFinalPoseDoesNotPierceClothOrItsRefinedTriangles
             }
             EE_CORE_INFO(
                 "Cloth contact diagnostic: coarse {}, fine vertices {}, face samples {}, "
-                "longest edge {}, render contact offset {}.",
+                "longest edge {}, render contact offset {}, visible contact gap {}.",
                 minimumCoarse,
                 minVertex,
                 minimumFine,
                 longestEdge,
-                maximumContactOffset
+                maximumContactOffset,
+                maximumVisibleGap
             );
             EXPECT_GT(contactSamples, 0u);
-            EXPECT_LT(maximumContactOffset, .0015f);
+            EXPECT_LT(maximumVisibleGap, .0012f);
             EXPECT_GT(minimumCoarse, .001f);
             EXPECT_GT(minimumFine, -.0001f);
         }

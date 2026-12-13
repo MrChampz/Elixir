@@ -143,6 +143,11 @@ namespace
              scene.rlGripV1}
         );
         WriteValues<uint32_t>(file, "stepCounts", {scene.defaultSubsteps, scene.defaultIters});
+        if (scene.id == "hammock2way")
+        {
+            // Keep the visual cloth close to the body without shrinking the solver envelope.
+            WriteValues<float>(file, "rigidSurfaceRadius", {.001f});
+        }
         WriteValues<float>(
             file,
             "material",

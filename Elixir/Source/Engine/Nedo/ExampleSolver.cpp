@@ -124,6 +124,10 @@ namespace Elixir::Nedo
             return false;
         const auto& counts = Asset.m_Counts;
         const uint32_t n = counts[0], f = counts[1], h = counts[2], e = counts[3];
+        const auto rigidRadius = Asset.m_Floats.find("rigidSurfaceRadius");
+        RigidSurfaceRadius = rigidRadius != Asset.m_Floats.end()
+                                 ? rigidRadius->second.front()
+                                 : Asset.m_Floats.find("material")->second[8];
         const auto& steps = Asset.m_Unsigned.find("stepCounts")->second;
         Substeps = steps[0];
         Iterations = steps[1];

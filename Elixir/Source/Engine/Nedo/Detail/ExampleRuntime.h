@@ -132,6 +132,8 @@ namespace Elixir::Nedo
         uint32_t Substeps = 2, Iterations = 8, EpisodeStep = 0;
         uint32_t PullVertex = UINT32_MAX;
         uint32_t ClothLayers = 1;
+        /** Visual rigid-body contact envelope in meters, independent of solver clearance. */
+        float RigidSurfaceRadius = 0;
         /** Start and count for each set of vertex-disjoint strain edges. */
         std::vector<glm::uvec2> StrainRanges;
         glm::vec3 PullTarget{}, SphereVelocity{}, BoxVelocity{};
