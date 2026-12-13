@@ -6,6 +6,7 @@
   "iterations": 6,
   "density": {
     "clothIntervals": 2,
+    "hammockSide": 105,
     "stressSide": 193,
     "jellySide": 13,
     "trampolineSolidSide": 9,
@@ -43,8 +44,8 @@
     {
       "id": "hammock2way",
       "file": "hammock2way.nedoscene",
-      "bytes": 1705408,
-      "sha256": "20aa4116972cf264ba2a310a88ab72efce6ceb2ee8c4a74f1703a9d31f463e62"
+      "bytes": 6776404,
+      "sha256": "6714ba2ce8a06fa626a296ae816e4037730e74fe0dae7ba1452c68c96e8144f2"
     },
     {
       "id": "jelly",

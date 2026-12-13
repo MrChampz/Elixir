@@ -243,7 +243,9 @@ The dense preset export doubles cloth edge intervals, increases soft solids to
 9-cubed (trampoline) and 13-cubed (jelly), and uses 192 hair strands with 32 nodes
 each. The stress scene has 37,249 physical vertices and 294,912 render triangles.
 Cloth masses and hair mass/length are preserved as sampling increases; pinned
-regions keep their physical width. Analytic spheres use 64-by-32 tessellation,
+regions keep their physical width. The coupled rigid-body hammock uses a 105-by-105
+physical grid (11,025 vertices and 21,632 triangles), with its mass and pin footprint
+preserved. Analytic spheres use 64-by-32 tessellation,
 capsules use 64 sides, and the torus obstacle uses a 96-cubed SDF with a denser mesh.
 
 Cloth contact correction runs before committing each substep's positions and velocity.
@@ -254,8 +256,9 @@ bound stretch in layered cloth without shared-vertex writes inside a dispatch.
 
 Render refinement bounds smoothing displacement and projects generated vertices
 against current analytic and rigid colliders. Analytic box scenes use one extra edge
-subdivision. Coupled rigid scenes use three ordered subdivisions and a nominal render
-clearance only 25% above the physical clearance. The final pass smooths the contact
+subdivision. Coupled rigid scenes choose one to three ordered subdivisions from the
+rest edge length, targeting 2 mm render edges with a nominal clearance only 25% above
+the physical clearance. The final pass smooths the contact
 cutoff to avoid a sharp ridge. The initial cage refinement uses the physical rigid
 clearance, and the finer faces preserve contact around box corners.
 Surface collider uniforms have their own retired-frame slots, including when the

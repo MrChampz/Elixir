@@ -149,7 +149,32 @@ namespace Elixir::Nedo
         auto original = Asset.m_Unsigned.find("fineTriIndices")->second;
         auto colors = Asset.m_Floats.find("fineMeta")->second;
         // Resolve box corners with smaller faces instead of a thick visible contact shell.
-        const uint32_t levels = Surface.RigidBodyCount > 0 ? 3 : 1;
+        uint32_t levels = 1;
+        if (Surface.RigidBodyCount > 0)
+        {
+            const auto& rest = Asset.m_Floats.find("restPos")->second;
+            const auto& edges = Asset.m_Unsigned.find("edges")->second;
+            const auto point = [&](uint32_t vertex)
+            {
+                return glm::vec3(rest[vertex * 4], rest[vertex * 4 + 1], rest[vertex * 4 + 2]);
+            };
+            float edgeLength = 0;
+            for (size_t edge = 0; edge < edges.size(); edge += 2)
+                edgeLength = std::max(
+                    edgeLength,
+                    glm::distance(point(edges[edge]), point(edges[edge + 1]))
+                );
+            // The initial cage already halves edge intervals. Target a 2 mm render edge
+            // with at most three further subdivisions, even as physical density increases.
+            edgeLength *= .5f;
+            levels = 0;
+            while (levels < 3 && edgeLength > .002f)
+            {
+                edgeLength *= .5f;
+                ++levels;
+            }
+            levels = std::max(levels, 1u);
+        }
         for (uint32_t level = 0; level < levels; ++level)
         {
             std::vector<glm::uvec2> bindings(colors.size() / 4);

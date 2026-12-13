@@ -39,6 +39,16 @@ try {
     .replaceAll('iz <= 1 || iz >= ny - 2', 'iz <= 2 || iz >= ny - 3')
     .replaceAll('iz <= 3 || iz >= ny - 4', 'iz <= 6 || iz >= ny - 7')
     .replaceAll('int((ny - 1) / 2)) <= 2', 'int((ny - 1) / 2)) <= 4');
+  // Give the coupled cloth four times as many cells while preserving its pin footprint.
+  const hammockStart = builder.indexOf('} else if (preset == "hammock2way") {');
+  const hammockEnd = builder.indexOf('} else if (preset == "torusknot") {', hammockStart);
+  if (hammockStart < 0 || hammockEnd < 0) throw new Error('Missing coupled cloth preset');
+  const hammock = builder.slice(hammockStart, hammockEnd);
+  const denseHammock = hammock.replace('addClothGrid(53, 53,', 'addClothGrid(105, 105,')
+    .replace('iz <= 6 || iz >= ny - 7', 'iz <= 12 || iz >= ny - 13')
+    .replace('int((ny - 1) / 2)) <= 4', 'int((ny - 1) / 2)) <= 8');
+  if (denseHammock === hammock) throw new Error('Missing coupled cloth sampling parameters');
+  builder = builder.slice(0, hammockStart) + denseHammock + builder.slice(hammockEnd);
   writeFileSync(join(temporary, 'tinynedo_scenes.h'), builder);
 
   execFileSync(process.env.CXX || 'clang++', [
@@ -100,7 +110,7 @@ try {
   writeFileSync(join(output, 'manifest.json'), JSON.stringify({
     format: 'TNEX', version: 1, upstream: 'https://github.com/wrong-nebula/tinyNeDO',
     revision, iterations: 6,
-    density: { clothIntervals: 2, stressSide: 193, jellySide: 13,
+    density: { clothIntervals: 2, hammockSide: 105, stressSide: 193, jellySide: 13,
       trampolineSolidSide: 9, hairStrands: 192, hairNodes: 32,
       sdfSide: 96, obstacleSegments: 256, obstacleRings: 32 },
     scenes, smoke: { file: '../' + smokeFile, bytes: smokeBytes.length,
