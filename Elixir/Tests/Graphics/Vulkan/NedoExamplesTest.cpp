@@ -588,6 +588,8 @@ TEST(VulkanShaderTest, NedoRigidFinalPoseDoesNotPierceClothOrItsRefinedTriangles
             std::vector<glm::vec4> physical(solver->GetAsset().GetVertexCount());
             float minimumCoarse = INFINITY, minimumFine = INFINITY;
             float minVertex = INFINITY, longestEdge = 0;
+            float maximumContactOffset = 0;
+            uint32_t contactSamples = 0;
             for (uint32_t frame = 1; frame <= 600; ++frame)
             {
                 ASSERT_TRUE(solver->Step(1.0f / 60));
@@ -598,11 +600,15 @@ TEST(VulkanShaderTest, NedoRigidFinalPoseDoesNotPierceClothOrItsRefinedTriangles
                 const glm::vec3 center{body[0], body[1], body[2]},
                     half{body[16], body[17], body[18]};
                 const glm::quat rotation(body[11], body[8], body[9], body[10]);
-                const auto gap = [&](glm::vec3 p)
+                const auto localGap = [&](glm::vec3 p)
                 {
-                    const auto q = glm::abs(glm::inverse(rotation) * (p - center)) - half;
+                    const auto q = glm::abs(p) - half;
                     return glm::length(glm::max(q, glm::vec3(0))) +
                            std::min(std::max({q.x, q.y, q.z}), 0.0f);
+                };
+                const auto gap = [&](glm::vec3 p)
+                {
+                    return localGap(glm::inverse(rotation) * (p - center));
                 };
                 ASSERT_TRUE(solver->ReadPositions(physical));
                 for (const auto& p : physical)
@@ -613,40 +619,60 @@ TEST(VulkanShaderTest, NedoRigidFinalPoseDoesNotPierceClothOrItsRefinedTriangles
                 command->Flush();
                 const auto& surface = solver->GetSurface();
                 const auto vertices = ReadSurface(*context, surface);
+                // Original vertices retain their IDs through refinement. Rendering must not
+                // add a raised contact shell around an already resolved physical surface.
+                ASSERT_GE(vertices.size(), physical.size());
+                for (size_t vertex = 0; vertex < physical.size(); ++vertex)
+                {
+                    if (gap(glm::vec3(physical[vertex])) >= .012f)
+                        continue;
+                    ++contactSamples;
+                    maximumContactOffset = std::max(
+                        maximumContactOffset,
+                        glm::distance(glm::vec3(vertices[vertex]), glm::vec3(physical[vertex]))
+                    );
+                }
                 const auto raw =
                     ReadFloats(*context, surface.TriangleVertices, surface.IndexCount);
                 std::vector<uint32_t> indices(raw.size());
                 std::memcpy(indices.data(), raw.data(), raw.size() * 4);
+                std::vector<glm::vec3> local(vertices.size());
+                std::vector<float> distances(vertices.size());
+                const auto inverse = glm::inverse(rotation);
+                for (size_t vertex = 0; vertex < vertices.size(); ++vertex)
+                {
+                    local[vertex] = inverse * (glm::vec3(vertices[vertex]) - center);
+                    distances[vertex] = localGap(local[vertex]);
+                    minVertex = std::min(minVertex, distances[vertex]);
+                }
+                minimumFine = std::min(minimumFine, minVertex);
                 for (size_t i = 0; i < indices.size(); i += 3)
                 {
-                    const glm::vec3 a(vertices[indices[i]]), b(vertices[indices[i + 1]]),
-                        c(vertices[indices[i + 2]]);
-                    minVertex = std::min({minVertex, gap(a), gap(b), gap(c)});
-                    longestEdge = std::max(
-                        {longestEdge,
-                         glm::distance(a, b),
-                         glm::distance(b, c),
-                         glm::distance(a, c)}
+                    const auto ia = indices[i], ib = indices[i + 1], ic = indices[i + 2];
+                    const auto a = local[ia], b = local[ib], c = local[ic];
+                    const float edge = std::max(
+                        {glm::distance(a, b), glm::distance(b, c), glm::distance(a, c)}
                     );
+                    longestEdge = std::max(longestEdge, edge);
+                    // Signed distance is 1-Lipschitz. These faces cannot reach the box.
+                    if (std::min({distances[ia], distances[ib], distances[ic]}) > edge)
+                        continue;
                     for (const auto p :
-                         {a,
-                          b,
-                          c,
-                          (a + b) * .5f,
-                          (b + c) * .5f,
-                          (a + c) * .5f,
-                          (a + b + c) / 3.0f})
-                        minimumFine = std::min(minimumFine, gap(p));
+                         {(a + b) * .5f, (b + c) * .5f, (a + c) * .5f, (a + b + c) / 3.0f})
+                        minimumFine = std::min(minimumFine, localGap(p));
                 }
             }
             EE_CORE_INFO(
                 "Cloth contact diagnostic: coarse {}, fine vertices {}, face samples {}, "
-                "longest edge {}.",
+                "longest edge {}, render contact offset {}.",
                 minimumCoarse,
                 minVertex,
                 minimumFine,
-                longestEdge
+                longestEdge,
+                maximumContactOffset
             );
+            EXPECT_GT(contactSamples, 0u);
+            EXPECT_LT(maximumContactOffset, .0015f);
             EXPECT_GT(minimumCoarse, .001f);
             EXPECT_GT(minimumFine, -.0001f);
         }

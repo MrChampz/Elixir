@@ -144,35 +144,69 @@ namespace Elixir::Nedo
         if (!FineSurface ||
             (Surface.RigidBodyCount == 0 && !Asset.HasFeature(EExampleFeature::Box)))
             return true;
-        const auto source = Buffers.find("SurfacePositions")->second;
-        const auto& original = Asset.m_Unsigned.find("fineTriIndices")->second;
+        auto source = Buffers.find("SurfacePositions")->second;
+        Buffers.emplace("BaseSurfacePositions", source);
+        auto original = Asset.m_Unsigned.find("fineTriIndices")->second;
         auto colors = Asset.m_Floats.find("fineMeta")->second;
-        std::vector<glm::uvec2> bindings(Surface.VertexCount);
-        for (uint32_t i = 0; i < bindings.size(); ++i)
-            bindings[i] = {i, i};
-        std::unordered_map<uint64_t, uint32_t> edges;
-        const auto midpoint = [&](uint32_t a, uint32_t b)
+        // Resolve box corners with smaller faces instead of a thick visible contact shell.
+        const uint32_t levels = Surface.RigidBodyCount > 0 ? 3 : 1;
+        for (uint32_t level = 0; level < levels; ++level)
         {
-            const uint64_t key = (uint64_t(std::min(a, b)) << 32) | std::max(a, b);
-            const auto found = edges.find(key);
-            if (found != edges.end())
-                return found->second;
-            const uint32_t id = uint32_t(bindings.size());
-            bindings.push_back({a, b});
-            edges.emplace(key, id);
-            for (uint32_t k = 0; k < 4; ++k)
-                colors.push_back((colors[a * 4 + k] + colors[b * 4 + k]) * .5f);
-            return id;
-        };
-        std::vector<uint32_t> triangles;
-        triangles.reserve(original.size() * 4);
-        for (size_t i = 0; i < original.size(); i += 3)
-        {
-            const auto a = original[i], b = original[i + 1], c = original[i + 2];
-            const auto ab = midpoint(a, b), bc = midpoint(b, c), ca = midpoint(c, a);
-            triangles.insert(triangles.end(), {a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca});
+            std::vector<glm::uvec2> bindings(colors.size() / 4);
+            for (uint32_t i = 0; i < bindings.size(); ++i)
+                bindings[i] = {i, i};
+            std::unordered_map<uint64_t, uint32_t> edges;
+            const auto midpoint = [&](uint32_t a, uint32_t b)
+            {
+                const uint64_t key = (uint64_t(std::min(a, b)) << 32) | std::max(a, b);
+                const auto found = edges.find(key);
+                if (found != edges.end())
+                    return found->second;
+                const uint32_t id = uint32_t(bindings.size());
+                bindings.push_back({a, b});
+                edges.emplace(key, id);
+                for (uint32_t k = 0; k < 4; ++k)
+                    colors.push_back((colors[a * 4 + k] + colors[b * 4 + k]) * .5f);
+                return id;
+            };
+            std::vector<uint32_t> triangles;
+            triangles.reserve(original.size() * 4);
+            for (size_t i = 0; i < original.size(); i += 3)
+            {
+                const auto a = original[i], b = original[i + 1], c = original[i + 2];
+                const auto ab = midpoint(a, b), bc = midpoint(b, c), ca = midpoint(c, a);
+                triangles.insert(
+                    triangles.end(),
+                    {a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca}
+                );
+            }
+            const auto suffix = std::to_string(level);
+            const auto positionName = "CollisionPositions" + suffix;
+            const auto bindingName = "CollisionBindings" + suffix;
+            const uint32_t count = uint32_t(bindings.size());
+            if (!Allocate(positionName, size_t(count) * 16) ||
+                !Allocate(bindingName, bindings.size() * sizeof(glm::uvec2), bindings.data()))
+                return false;
+            const auto shader =
+                loader.LoadShader(shaders, "refine_collision_surface", EShaderStage::Compute);
+            if (!shader)
+                return false;
+            const auto positions = Buffers.find(positionName)->second;
+            shader->BindStorageBuffer("SourcePositions", source);
+            shader->BindStorageBuffer("SurfaceBindingIds", Buffers.find(bindingName)->second);
+            shader->BindStorageBuffer("SurfacePositions", positions);
+            shader->BindStorageBuffer("RigidBodyBuf", Surface.RigidBodies);
+            shader->BindConstantBuffer("dat", SurfaceUniformSlots.front()[0]);
+            shader->BindConstantBuffer("cap_set", SurfaceUniformSlots.front()[1]);
+            const auto pipeline = ComputePipeline::Create(&Context, {.Shader = shader});
+            if (!pipeline)
+                return false;
+            CollisionSurfaceStages.push_back({pipeline, positions, count});
+            source = positions;
+            original = std::move(triangles);
         }
-        const uint32_t n = uint32_t(bindings.size());
+        const uint32_t n = uint32_t(colors.size() / 4);
+        const auto& triangles = original;
         std::vector<std::vector<uint32_t>> incident(n);
         for (uint32_t i = 0; i < triangles.size(); ++i)
             incident[triangles[i]].push_back(i / 3);
@@ -183,42 +217,16 @@ namespace Elixir::Nedo
             faces.insert(faces.end(), list.begin(), list.end());
         }
         rows.push_back(uint32_t(faces.size()));
-        if (!Allocate("CollisionPositions", size_t(n) * 16) ||
-            !Allocate("CollisionNormals", size_t(n) * 16) ||
-            !Allocate(
-                "CollisionBindings",
-                bindings.size() * sizeof(glm::uvec2),
-                bindings.data()
-            ) ||
+        if (!Allocate("CollisionNormals", size_t(n) * 16) ||
             !Allocate("CollisionTriangles", triangles.size() * 4, triangles.data()) ||
             !Allocate("CollisionRows", rows.size() * 4, rows.data()) ||
             !Allocate("CollisionFaces", faces.size() * 4, faces.data()) ||
             !Allocate("CollisionColors", colors.size() * 4, colors.data()))
             return false;
-        const auto shader =
-            loader.LoadShader(shaders, "refine_collision_surface", EShaderStage::Compute);
-        if (!shader)
-            return false;
-        shader->BindStorageBuffer("SourcePositions", source);
-        shader->BindStorageBuffer(
-            "SurfaceBindingIds",
-            Buffers.find("CollisionBindings")->second
-        );
-        shader->BindStorageBuffer(
-            "SurfacePositions",
-            Buffers.find("CollisionPositions")->second
-        );
-        shader->BindStorageBuffer("RigidBodyBuf", Surface.RigidBodies);
-        shader->BindConstantBuffer("dat", SurfaceUniformSlots.front()[0]);
-        shader->BindConstantBuffer("cap_set", SurfaceUniformSlots.front()[1]);
-        const auto pipeline = ComputePipeline::Create(&Context, {.Shader = shader});
-        if (!pipeline)
-            return false;
-        SurfaceStages.emplace("refine_collision_surface", pipeline);
+        Buffers.find("SurfacePositions")->second = source;
         for (const auto& [binding, replacement] :
-             std::array<std::pair<const char*, const char*>, 6>{
-                 {{"SurfacePositions", "CollisionPositions"},
-                  {"SurfaceNormals", "CollisionNormals"},
+             std::array<std::pair<const char*, const char*>, 5>{
+                 {{"SurfaceNormals", "CollisionNormals"},
                   {"SurfaceTriangles", "CollisionTriangles"},
                   {"SurfaceRows", "CollisionRows"},
                   {"SurfaceFaces", "CollisionFaces"},
@@ -229,7 +237,7 @@ namespace Elixir::Nedo
         for (const auto& [binding, buffer] : Buffers)
             if (normal->HasBinding(binding))
                 normal->BindStorageBuffer(binding, buffer);
-        Surface.Positions = Buffers.find("CollisionPositions")->second;
+        Surface.Positions = source;
         Surface.Normals = Buffers.find("CollisionNormals")->second;
         Surface.Colors = Buffers.find("CollisionColors")->second;
         Surface.TriangleVertices = Buffers.find("CollisionTriangles")->second;
@@ -237,8 +245,6 @@ namespace Elixir::Nedo
             IndexBuffer::Create(&Context, triangles.size() * 4, triangles.data());
         Surface.VertexCount = n;
         Surface.IndexCount = uint32_t(triangles.size());
-        // Keep the first pass's output alive and available for its compute transition.
-        Buffers.emplace("BaseSurfacePositions", source);
         return Surface.Indices && Surface.Indices->IsValid();
     }
 
@@ -296,9 +302,9 @@ namespace Elixir::Nedo
                         EPipelineStage::ComputeShader,
                         EPipelineAccess::ShaderRead
                     );
-                const auto base = s.SurfaceStages.contains("refine_collision_surface")
-                                      ? s.Buffers.find("BaseSurfacePositions")->second
-                                      : s.Surface.Positions;
+                Ref<Buffer> base = !s.CollisionSurfaceStages.empty()
+                                       ? s.Buffers.find("BaseSurfacePositions")->second
+                                       : s.Surface.Positions;
                 base->Barrier(
                     command,
                     EPipelineStage::ComputeShader,
@@ -324,27 +330,28 @@ namespace Elixir::Nedo
                 pipeline->GetShader()
                     ->SetPushConstant(command, "pc", &refinement, sizeof(refinement));
                 command->Dispatch((s.BaseSurfaceVertexCount + 63) / 64);
-                if (s.SurfaceStages.contains("refine_collision_surface"))
+                for (const auto& stage : s.CollisionSurfaceStages)
                 {
                     base->Barrier(
                         command,
                         EPipelineStage::ComputeShader,
                         EPipelineAccess::ShaderRead
                     );
-                    s.Surface.Positions->Barrier(
+                    stage.Positions->Barrier(
                         command,
                         EPipelineStage::ComputeShader,
                         EPipelineAccess::ShaderWrite
                     );
-                    const auto& collision =
-                        s.SurfaceStages.find("refine_collision_surface")->second;
+                    const auto& collision = stage.Pipeline;
                     collision->GetShader()->BindConstantBuffer("dat", uniforms[0]);
                     collision->GetShader()->BindConstantBuffer("cap_set", uniforms[1]);
                     collision->Bind(command);
-                    refinement.x = s.Surface.VertexCount;
+                    refinement.x = stage.VertexCount;
+                    refinement.z = &stage == &s.CollisionSurfaceStages.back() ? 1u : 0u;
                     collision->GetShader()
                         ->SetPushConstant(command, "pc", &refinement, sizeof(refinement));
-                    command->Dispatch((s.Surface.VertexCount + 63) / 64);
+                    command->Dispatch((stage.VertexCount + 63) / 64);
+                    base = stage.Positions;
                 }
             }
             s.Surface.Positions

@@ -30,7 +30,7 @@ float3 ProjectSphere(float3 p, float3 center, float radius, float skin)
         p = center + (distance > 1e-6 ? rel / distance : float3(0, 1, 0)) * (radius + skin);
     return p;
 }
-float3 ProjectBox(float3 p, float3 half, float skin)
+float3 ProjectBox(float3 p, float3 half, float skin, float transition)
 {
     float3 q = abs(p) - half;
     float3 outside = max(q, 0);
@@ -45,9 +45,14 @@ float3 ProjectBox(float3 p, float3 half, float skin)
         normal.y = direction.y;
     else
         normal.z = direction.z;
-    return p + normal * max(skin - distance, 0);
+    float offset = skin - distance;
+    float correction = max(offset, 0);
+    // A final C1 transition avoids a sharp ridge where the contact correction ends.
+    if (transition > 0 && abs(offset) < transition)
+        correction = (offset + transition) * (offset + transition) / (4 * transition);
+    return p + normal * correction;
 }
-float3 ProjectSurface(float3 p, uint bodies, float skin)
+float3 ProjectSurface(float3 p, uint bodies, float skin, float bodySkin, float transition)
 {
     p.y = max(p.y, dat.Floor + skin);
     if (dat.SphereRadius > 0)
@@ -59,7 +64,7 @@ float3 ProjectSurface(float3 p, uint bodies, float skin)
             dot(rel, dat.BoxRotation0.xyz), dot(rel, dat.BoxRotation1.xyz),
             dot(rel, dat.BoxRotation2.xyz)
         );
-        float3 delta = ProjectBox(local, dat.BoxHalf.xyz, skin) - local;
+        float3 delta = ProjectBox(local, dat.BoxHalf.xyz, skin, 0) - local;
         p += delta.x * dat.BoxRotation0.xyz + delta.y * dat.BoxRotation1.xyz +
              delta.z * dat.BoxRotation2.xyz;
     }
@@ -78,9 +83,9 @@ float3 ProjectSurface(float3 p, uint bodies, float skin)
         float4 q = RigidBodyBuf[i * 5 + 2];
         float3 local = Rotate(float4(-q.xyz, q.w), p - position.xyz);
         if (halfKind.w > 1.5)
-            local = ProjectBox(local, halfKind.xyz, skin);
+            local = ProjectBox(local, halfKind.xyz, bodySkin, transition);
         else
-            local = ProjectSphere(local, 0, RigidBodyBuf[i * 5 + 1].w, skin);
+            local = ProjectSphere(local, 0, RigidBodyBuf[i * 5 + 1].w, bodySkin);
         p = Rotate(q, local) + position.xyz;
     }
     return p;

@@ -253,10 +253,13 @@ obstacles without alternating corrections from folded face normals. Rigid-body p
 bound stretch in layered cloth without shared-vertex writes inside a dispatch.
 
 Render refinement bounds smoothing displacement and projects generated vertices
-against current analytic and rigid colliders. Cloth around boxes or supporting coupled rigid bodies
-uses one additional edge subdivision and a conservative contact skin so triangle
-interiors follow box corners. Surface collider uniforms have their own retired-frame
-slots, including when the simulation is paused or reset.
+against current analytic and rigid colliders. Analytic box scenes use one extra edge
+subdivision. Coupled rigid scenes use three ordered subdivisions and a nominal render
+clearance only 25% above the physical clearance. The final pass smooths the contact
+cutoff to avoid a sharp ridge. The initial cage refinement uses the physical rigid
+clearance, and the finer faces preserve contact around box corners.
+Surface collider uniforms have their own retired-frame slots, including when the
+simulation is paused or reset.
 
 `SmokeSolver` ports the browser's RK2 semi-Lagrangian advection, plume emitter,
 buoyancy, vorticity confinement, boundary masks, Poisson residual, learned pressure
@@ -286,7 +289,8 @@ under pull and face restoration, actor gripper motion and episode restart, smoke
 emission and reset, collider holding/throwing, and synchronous/recorded trajectory
 agreement. Contact regressions check physical and rendered layer separation over
 20 seconds and sample rigid contact at triangle vertices, edge midpoints, and centers
-over 10 seconds. A recorded-frame regression generates the render surface every frame
+over 10 seconds. That regression also limits the render displacement at original rigid
+contact vertices to 1.5 mm. A recorded-frame regression generates the render surface every frame
 while checking bounded cloth stretch. All 936 CPU tests and fifteen NeDO Vulkan tests
 passed locally with synchronization validation enabled and no NeDO validation errors.
 

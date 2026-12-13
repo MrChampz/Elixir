@@ -114,6 +114,14 @@ namespace Elixir::Nedo
             const ShaderLoader& loader,
             const std::filesystem::path& shaders
         );
+        /** One ordered refinement pass and its output vertex stream. */
+        struct SCollisionSurfaceStage
+        {
+            Ref<ComputePipeline> Pipeline;
+            Ref<DynamicStorageBuffer> Positions;
+            uint32_t VertexCount = 0;
+        };
+        std::vector<SCollisionSurfaceStage> CollisionSurfaceStages;
         uint32_t BaseSurfaceVertexCount = 0;
         Ref<Image> VoxelImage;
         Ref<Sampler> VoxelSampler;
