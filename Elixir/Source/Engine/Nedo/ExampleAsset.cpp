@@ -24,7 +24,7 @@ namespace Elixir::Nedo
             {"tear", "Tearable Silk"},
             {"rl_fold", "RL Cloth Fold"},
             {"hair_rods", "Hair / Rods"},
-            {"stress", "128x128 Stress"},
+            {"stress", "193x193 Stress"},
             {"smoke2d", "2D Smoke", true, false},
             {"smoke3d", "3D Smoke", true, true}
         };

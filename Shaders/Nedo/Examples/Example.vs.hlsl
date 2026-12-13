@@ -30,8 +30,8 @@ float3 rotate(float4 q, float3 p)
 void sphere(uint id, out float3 normal)
 {
     uint cell = id / 6, corner = corners[id % 6];
-    float2 uv = float2(cell % 32 + (corner & 1), cell / 32 + (corner >> 1));
-    float lon = uv.x * 6.28318530718 / 32, lat = uv.y * 3.14159265359 / 16;
+    float2 uv = float2(cell % 64 + (corner & 1), cell / 64 + (corner >> 1));
+    float lon = uv.x * 6.28318530718 / 64, lat = uv.y * 3.14159265359 / 32;
     normal = float3(sin(lat) * cos(lon), cos(lat), sin(lat) * sin(lon));
 }
 void box(uint id, out float3 p, out float3 n)
@@ -94,17 +94,17 @@ Output main(uint id : SV_VertexID)
     else if (mode == 5)
     {
         uint cell = id / 6, corner = corners[id % 6];
-        uint ring = cell / 32 + (corner >> 1);
-        float lon = (cell % 32 + (corner & 1)) * 6.28318530718 / 32;
-        float lat = min(ring, 8u) * 3.14159265359 / 16;
-        if (ring > 8)
-            lat = (ring - 1) * 3.14159265359 / 16;
+        uint ring = cell / 64 + (corner >> 1);
+        float lon = (cell % 64 + (corner & 1)) * 6.28318530718 / 64;
+        float lat = min(ring, 16u) * 3.14159265359 / 32;
+        if (ring > 16)
+            lat = (ring - 1) * 3.14159265359 / 32;
         float3 axis = normalize(pc.B.xyz - pc.A.xyz);
         float3 right =
             normalize(cross(axis, abs(axis.y) < .9 ? float3(0, 1, 0) : float3(1, 0, 0)));
         float3 forward = cross(right, axis);
         n = sin(lat) * (cos(lon) * right + sin(lon) * forward) + cos(lat) * axis;
-        p = (ring <= 8 ? pc.B.xyz : pc.A.xyz) + pc.A.w * n;
+        p = (ring <= 16 ? pc.B.xyz : pc.A.xyz) + pc.A.w * n;
     }
     else if (mode == 6)
     {

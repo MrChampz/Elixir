@@ -64,3 +64,35 @@ TEST(NedoExampleAssetTest, RejectsMissingAndTruncatedFiles)
     std::error_code error;
     std::filesystem::remove(path, error);
 }
+
+TEST(NedoExampleAssetTest, DenseSamplingPreservesClothAndHairMass)
+{
+    const auto cloth = ExampleAsset::Load(Examples() / "sphere3.nedoscene");
+    const auto hair = ExampleAsset::Load(Examples() / "hair_rods.nedoscene");
+    ASSERT_TRUE(cloth);
+    ASSERT_TRUE(hair);
+    const auto positions = cloth->GetPositions();
+    const auto indices = cloth->GetIndices();
+    double area = 0, mass = 0;
+    const auto point = [&](uint32_t i)
+    {
+        return glm::dvec3(positions[i * 4], positions[i * 4 + 1], positions[i * 4 + 2]);
+    };
+    for (size_t i = 0; i < indices.size(); i += 3)
+        area += glm::length(
+                    glm::cross(
+                        point(indices[i + 1]) - point(indices[i]),
+                        point(indices[i + 2]) - point(indices[i])
+                    )
+                ) *
+                .5;
+    for (size_t i = 3; i < positions.size(); i += 4)
+        mass += positions[i];
+    EXPECT_NEAR(mass, area * .22, 1e-5);
+    double hairMass = 0;
+    const auto strands = hair->GetPositions();
+    for (size_t i = 3; i < strands.size(); i += 4)
+        hairMass += strands[i];
+    // The original 96-strand, 20-node preset has this total mass in kilograms.
+    EXPECT_NEAR(hairMass, 1.9008, 1e-5);
+}

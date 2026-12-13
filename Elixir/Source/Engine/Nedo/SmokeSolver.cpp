@@ -109,6 +109,8 @@ namespace Elixir::Nedo
             float Time = 0, Wind = 0, LogScale = -2.302585093f;
             uint32_t Is3D = 0;
             glm::vec4 Obstacle, Brush, Impulse;
+            /** Grid-to-reference ratio used to preserve world-space flow speed. */
+            glm::vec4 Resolution{1, 0, 0, 0};
         } Parameters{};
         /**
          * @brief Binds this frame's immutable uniform slot.
@@ -167,7 +169,7 @@ namespace Elixir::Nedo
             EE_CORE_ERROR("Smoke creation requires the rendering thread.");
             return nullptr;
         }
-        const glm::uvec3 size = volume ? glm::uvec3(32) : glm::uvec3(128, 128, 1);
+        const glm::uvec3 size = volume ? glm::uvec3(40) : glm::uvec3(192, 192, 1);
         auto state = CreateScope<State>(context, size);
         auto& s = *state;
         Detail::SNetworkGraph graph;
@@ -204,6 +206,8 @@ namespace Elixir::Nedo
         s.Parameters.Physics =
             volume ? glm::vec4(.52f, .72f, .92f, .976f) : glm::vec4(.72f, .85f, .55f, .994f);
         s.Parameters.Is3D = volume ? 1 : 0;
+        s.Parameters.Resolution.x = volume ? 1.25f : 1.5f;
+        s.Parameters.Physics.z *= s.Parameters.Resolution.x;
         s.Parameters.Obstacle = {.5f, .48f, .5f, volume ? .125f : .082f};
         s.Parameters.Brush = {.5f, .5f, .5f, 0};
         s.Parameters.Impulse = {0, 0, 0, volume ? .11f : .052f};

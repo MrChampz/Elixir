@@ -246,7 +246,7 @@ namespace
 }
 
 /**
- * @brief Exports the thirteen presets from the pinned tinyNeDO native scene builder.
+ * @brief Exports denser versions of the thirteen pinned tinyNeDO native presets.
  * @param argc Argument count; exactly one output directory is required.
  * @param argv Executable path followed by the output directory.
  */
@@ -275,12 +275,15 @@ int main(int argc, char** argv)
           "stress"})
     {
         auto scene = tn_scene::buildPresetScene(id);
+        // Use the browser demo's default learned-iteration budget for denser topology.
+        scene.defaultIters = 6;
         if (scene.isRlFold)
         {
             // The browser actor folds along Z; native's scripted demo pins an X edge.
             std::fill(scene.pinned.begin(), scene.pinned.end(), 0.0f);
             scene.rlGripV0 = 0;
-            scene.rlGripV1 = 15 * 16;
+            const auto side = uint32_t(std::lround(std::sqrt(double(scene.N))));
+            scene.rlGripV1 = (side - 1) * side;
             scene.pinned[scene.rlGripV0] = scene.pinned[scene.rlGripV1] = 1;
         }
         if (!WriteScene(output / (std::string(id) + ".nedoscene"), scene))

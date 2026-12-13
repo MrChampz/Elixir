@@ -8,6 +8,7 @@ struct Params
     float4 Obstacle;
     float4 Brush;
     float4 Impulse;
+    float4 Resolution;
 };
 [[vk::binding(0, 0)]] ConstantBuffer<Params> sp;
 [[vk::binding(1, 0)]] RWStructuredBuffer<uint> flags;
@@ -101,10 +102,10 @@ void advect(uint3 id)
         fld =
             min(sp.Is3D ? float2(1.55, 1.65) : float2(2.2, 2),
                 fld + g * (sp.Is3D ? float2(.28, .38) : float2(.42, .52)));
-        v.y += g * (sp.Is3D ? .92 : 1.45);
-        v.x += g * (sp.Is3D ? .24 : .16) * cos(sp.Time * 2.7 + p.y * 8);
+        v.y += g * (sp.Is3D ? .92 : 1.45) * sp.Resolution.x;
+        v.x += g * (sp.Is3D ? .24 : .16) * cos(sp.Time * 2.7 + p.y * 8) * sp.Resolution.x;
         if (sp.Is3D)
-            v.z += g * .22 * sin(sp.Time * 2.3 + p.x * 8);
+            v.z += g * .22 * sin(sp.Time * 2.3 + p.x * 8) * sp.Resolution.x;
     }
     if (sp.Brush.w > .5)
     {
@@ -114,14 +115,14 @@ void advect(uint3 id)
         if (gb > .005)
         {
             fld = min(float2(2.4, 2.2), fld + gb * float2(.65, .75));
-            v += gb * sp.Impulse.xyz;
+            v += gb * sp.Impulse.xyz * sp.Resolution.x;
         }
     }
-    v.y += dt * (sp.Physics.y * fld.y - .08 * fld.x);
-    v.x += dt * sp.Wind * .18;
+    v.y += dt * (sp.Physics.y * fld.y - .08 * fld.x) * sp.Resolution.x;
+    v.x += dt * sp.Wind * .18 * sp.Resolution.x;
     if (!sp.Is3D)
         v.z = 0;
-    float speed = length(v), cap = sp.Is3D ? 2.2 : 3.5;
+    float speed = length(v), cap = (sp.Is3D ? 2.2 : 3.5) * sp.Resolution.x;
     if (speed > cap)
         v *= cap / speed;
     velB[i] = float4(v, 0);

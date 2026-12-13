@@ -3,84 +3,96 @@
   "version": 1,
   "upstream": "https://github.com/wrong-nebula/tinyNeDO",
   "revision": "f75915d6b3a58e9aceff3924bcd55795c2e20c84",
+  "iterations": 6,
+  "density": {
+    "clothIntervals": 2,
+    "stressSide": 193,
+    "jellySide": 13,
+    "trampolineSolidSide": 9,
+    "hairStrands": 192,
+    "hairNodes": 32,
+    "sdfSide": 96,
+    "obstacleSegments": 256,
+    "obstacleRings": 32
+  },
   "scenes": [
     {
       "id": "abd_box",
       "file": "abd_box.nedoscene",
-      "bytes": 737596,
-      "sha256": "e9357185161341089d31568254c1671aec74beec57e93482a44e456524124c93"
+      "bytes": 2908036,
+      "sha256": "46730b1b94fcd38515f8ecb20cf9cba99eec607dd20c48d82221501561fb0d33"
     },
     {
       "id": "cape",
       "file": "cape.nedoscene",
-      "bytes": 651689,
-      "sha256": "97ce69d1fafb4ce4650d5dccd1798af6dfb0c59afa6f82cba66397ad6ba7fc80"
+      "bytes": 2576845,
+      "sha256": "ebb82b6c738cc569eb24176d27602643145d8db5098c4c761e088e0ae410b996"
     },
     {
       "id": "curtain",
       "file": "curtain.nedoscene",
-      "bytes": 651540,
-      "sha256": "5ed0459bd5b8e2159101bcead3a5a984d90ecb02b0bb2cebc881b9077397c95b"
+      "bytes": 2576696,
+      "sha256": "6fb3ec1add0f47de3e68b73e9f5adb9b033cf9f52b7f652ffe294d15ec787807"
     },
     {
       "id": "hair_rods",
       "file": "hair_rods.nedoscene",
-      "bytes": 370426,
-      "sha256": "342b2b81d26f00ac1204e71f507e806fd5500b5442968138fed64728b9ed3c19"
+      "bytes": 1195642,
+      "sha256": "43dcf4be10e7ff490418ef8a7446989069691f70b6503f3ee620c5a180a9846f"
     },
     {
       "id": "hammock2way",
       "file": "hammock2way.nedoscene",
-      "bytes": 432332,
-      "sha256": "a51aefc0fc91cf980c8b287b2550136ded04cf091da92ba242f3d608d8b018d8"
+      "bytes": 1705408,
+      "sha256": "20aa4116972cf264ba2a310a88ab72efce6ceb2ee8c4a74f1703a9d31f463e62"
     },
     {
       "id": "jelly",
       "file": "jelly.nedoscene",
-      "bytes": 348245,
-      "sha256": "3bd4f9f89d457ac579d4258e1020c75c5c3ca779614a8dd0cd4df7454f217efe"
+      "bytes": 1444853,
+      "sha256": "30da6376cbc840fdadcab0cba7e34bd92d6fe78527327f7cd73b02876d235bad"
     },
     {
       "id": "pull",
       "file": "pull.nedoscene",
-      "bytes": 822449,
-      "sha256": "05eba7eb0824161b43a94cbd5ca0080749e0ba0763c54990db2adc3cceacd54e"
+      "bytes": 3257209,
+      "sha256": "3df51a22b63e5621718b0fb9c2e1f151b8611f09b54a4b154c85095ac7a06027"
     },
     {
       "id": "rl_fold",
       "file": "rl_fold.nedoscene",
-      "bytes": 147202,
-      "sha256": "6016f4224eff6c4e90ef6f0355544592139d7dca0426ef4767a98a8dd63ba2f6"
+      "bytes": 573210,
+      "sha256": "0204fad0489f2e1353f3ed79fd241d35ce436a5d23d45aeebee7126a4ea555db"
     },
     {
       "id": "sphere3",
       "file": "sphere3.nedoscene",
-      "bytes": 1293947,
-      "sha256": "89d636604d99ae71f9873d315a626501bb98ddf86ff672807d3e4247fe8afb0d"
+      "bytes": 5113175,
+      "sha256": "47888ea061bfd9de26f6d41612098c1acf04faee7a8853d74fc0c6b049c31d63"
     },
     {
       "id": "stress",
       "file": "stress.nedoscene",
-      "bytes": 10091262,
-      "sha256": "94edb3eacd567d1c6e04da6a53d6053f6635f217da61eb38216da36b471bd298"
+      "bytes": 23029006,
+      "sha256": "b4e5b327be949dc2e2bac5f169cb5f2020986554dd679af5efede1edccf7de12"
     },
     {
       "id": "tear",
       "file": "tear.nedoscene",
-      "bytes": 573207,
-      "sha256": "108480649cdf815e01a8fdc919b165f50b98d9f909e8a27afddc5e451369cd77"
+      "bytes": 2266279,
+      "sha256": "abfd646f111be7df8c4d5109947ec78fd0de4334b3fa527872ccb87d60f9765f"
     },
     {
       "id": "torusknot",
       "file": "torusknot.nedoscene",
-      "bytes": 3117341,
-      "sha256": "4b7841c394910c65cdfc30a86e637540d996e74b83d24f70a5fd84e6b574720a"
+      "bytes": 10834241,
+      "sha256": "90fd0b2308082a2afbcb4fe6481e8a0cb0b78044d877f970a329ef8c4401cef2"
     },
     {
       "id": "trampoline",
       "file": "trampoline.nedoscene",
-      "bytes": 517741,
-      "sha256": "071e594d141c14bdf2349d60ad998d94535b1cf6c18f710760d6b5fa4d7973de"
+      "bytes": 1947049,
+      "sha256": "eb2d07b8a2ee622f6e89293de17afe7bb6dbdc0483e6c5fd53f91eeddbd11f5b"
     }
   ],
   "smoke": {

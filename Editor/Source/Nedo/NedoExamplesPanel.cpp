@@ -146,8 +146,10 @@ void NedoExamplesPanel::OnUpdate(Timestep)
     else if (m_Loaded != index)
         status += " | Loading...";
     else
-        status += " | " + std::to_string(m_Vertices.load()) + " vertices";
-    status += " | " + std::to_string(m_FPS.load()) + " FPS";
+        status += " | " + std::to_string(m_Vertices.load()) +
+            (catalog[index].Fluid ? " cells" : " vertices");
+    const auto fps = m_FPS.load();
+    status += fps == 0 ? " | Measuring FPS" : " | " + std::to_string(fps) + " FPS";
     status += m_Paused ? " | Paused" : " | Playing";
     status += m_Wind ? " | Wind on" : " | Wind off";
     status += catalog[index].Fluid ? " | Shift + drag: inject smoke" : " | Shift + drag: pull";
@@ -166,7 +168,9 @@ Extent3D NedoExamplesPanel::GetPreviewExtent() const
     if (!m_Preview)
         return {960, 540, 1};
     auto size = m_Preview->GetGeometry().Size * m_Context.GetDPIScale();
-    size *= std::min(1.0f, 2048.0f / std::max({size.x, size.y, 1.0f}));
+    // Volume ray marching needs fewer screen samples than the surrounding Editor UI.
+    const float limit = Nedo::GetExampleCatalog()[m_Requested].Volume ? 1536.0f : 2048.0f;
+    size *= std::min(1.0f, limit / std::max({size.x, size.y, 1.0f}));
     return {uint32_t(std::max(size.x, 1.0f)), uint32_t(std::max(size.y, 1.0f)), 1};
 }
 
@@ -271,6 +275,7 @@ bool NedoExamplesPanel::Load(uint32_t index, const Ref<Image>& color, const Ref<
     const auto dims = m_Smoke ? m_Smoke->GetDimensions() : glm::uvec3(1);
     m_Vertices = m_Smoke ? dims.x * dims.y * dims.z : m_Solver->GetAsset().GetVertexCount();
     m_FrameCount = m_StepCount = 0;
+    m_FPS = 0;
     m_PreviousFrame = m_MeasurementStart = std::chrono::steady_clock::now();
     m_FrameTimes.clear();
     m_Accumulator = 0;
@@ -489,8 +494,14 @@ void NedoExamplesPanel::Render(
         m_Accumulator = std::min(m_Accumulator + frameTime.GetSeconds(), .05f);
         if (m_Accumulator >= dt)
         {
-            const bool stepped = m_Smoke ? m_Smoke->RecordStep(command, m_Wind ? .3f : 0)
-                                         : m_Solver->RecordStep(command, dt, m_Wind);
+            bool stepped = false;
+            if (m_Smoke)
+            {
+                const uint32_t iterations = m_Smoke->GetDimensions().z > 1 ? 4 : 6;
+                stepped = m_Smoke->RecordStep(command, m_Wind ? .3f : 0, iterations);
+            }
+            else
+                stepped = m_Solver->RecordStep(command, dt, m_Wind);
             if (!stepped)
                 m_Failed = true;
             else
@@ -569,7 +580,7 @@ void NedoExamplesPanel::Render(
     p.B.w = frame.Seconds * 2.6f;
     p.Modes.w = m_Solver->GetAsset().HasFeature(Nedo::EExampleFeature::SpinningSphere) ? 1 : 0;
     if (frame.Sphere.w > 0)
-        draw(1, 32 * 16 * 6);
+        draw(1, 64 * 32 * 6);
     p.Modes.w = 0;
     p.A.x = frame.Floor;
     draw(2, 6);
@@ -577,7 +588,7 @@ void NedoExamplesPanel::Render(
     {
         p.A = frame.CapsuleEndpoints[i];
         p.B = frame.CapsuleEndpoints[i + 1];
-        draw(5, 32 * 17 * 6);
+        draw(5, 64 * 33 * 6);
     }
     if (frame.Box.w > 0)
     {
@@ -590,7 +601,7 @@ void NedoExamplesPanel::Render(
     for (uint32_t i = 0; i < surface.RigidBodyCount; ++i)
     {
         p.Modes.y = i;
-        draw(4, 32 * 16 * 6);
+        draw(4, 64 * 32 * 6);
     }
     if (surface.ObstacleVertexCount)
         draw(6, surface.ObstacleVertexCount);
@@ -599,7 +610,7 @@ void NedoExamplesPanel::Render(
         {
             p.A = glm::vec4(grip, .018f);
             p.Color = {.9f, .7f, .1f, 1};
-            draw(1, 32 * 16 * 6);
+            draw(1, 64 * 32 * 6);
         }
     command->EndRendering();
     command->End();

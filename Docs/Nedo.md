@@ -213,9 +213,9 @@ releasing the previous scene.
 | `tear` | Falling sphere, plastic deformation, torn faces and disabled hinges |
 | `rl_fold` | Published PPO actor controlling two grippers, then holding and restarting |
 | `hair_rods` | Stretch and bend rod energies, animated roots, wind, camera-facing ribbons |
-| `stress` | 128-by-128 physical cloth with a subdivided render surface |
-| `smoke2d` | 128-by-128 Eulerian smoke with a movable circular obstacle |
-| `smoke3d` | 32-cubed Eulerian smoke with a movable sphere and volumetric rendering |
+| `stress` | 193-by-193 physical cloth with a subdivided render surface |
+| `smoke2d` | 192-by-192 Eulerian smoke with a movable circular obstacle |
+| `smoke3d` | 40-cubed Eulerian smoke with a movable sphere and volumetric rendering |
 
 Use **Pause / Play**, **Reset**, and **Wind** for playback. **Change tool** cycles
 between orbit, pull/smoke injection, and collider dragging; the status shows the
@@ -239,12 +239,22 @@ trained `18 -> 64 -> 64 -> 6` tanh policy instead of the native demo's scripted 
 Its gripper IDs are adapted to the cloth's negative-Z edge. Policy evaluation
 matches independently exported JavaScript outputs; no training framework is needed.
 
+The dense preset export doubles cloth edge intervals, increases soft solids to
+9-cubed (trampoline) and 13-cubed (jelly), and uses 192 hair strands with 32 nodes
+each. The stress scene has 37,249 physical vertices and 294,912 render triangles.
+Cloth masses and hair mass/length are preserved as sampling increases; pinned
+regions keep their physical width. Analytic spheres use 64-by-32 tessellation,
+capsules use 64 sides, and the torus obstacle uses a 96-cubed SDF with a denser mesh.
+
 `SmokeSolver` ports the browser's RK2 semi-Lagrangian advection, plume emitter,
 buoyancy, vorticity confinement, boundary masks, Poisson residual, learned pressure
 updates, and velocity projection. It reuses the same FP32 neural V-cycle with the
 published joint smoke checkpoint. Rendering uses a lit 2D density field or a
-44-step volume march with three light-shadow samples, matching the browser's
-sampling counts. The Editor applies its shared HDR tone mapper.
+53-step volume march with three light-shadow samples at the 40-cubed grid.
+The ray sample count follows the grid width. The Editor uses six pressure iterations
+for 2D smoke and four for 3D smoke, within the upstream supported range. Grid-scaled
+forces preserve world-space plume speed as cell density increases. The Editor applies
+its shared HDR tone mapper.
 
 Regenerate the examples, actor, actor goldens, smoke weights, and checksum manifest
 from the pinned tinyNeDO checkout:
@@ -262,13 +272,15 @@ Validation includes 120 frames for every native preset, finite motion, exact res
 animated hair roots and bounded segment stretch, supported rigid bodies, tearing
 under pull and face restoration, actor gripper motion and episode restart, smoke
 emission and reset, collider holding/throwing, and synchronous/recorded trajectory
-agreement. All 935 CPU tests and twelve NeDO Vulkan tests passed locally, including
+agreement. All 936 CPU tests and twelve NeDO Vulkan tests passed locally, including
 the six original cloth/network tests, with synchronization validation enabled and
 no NeDO Vulkan validation errors.
 
-A short, 180-frame-per-example Debug sweep on Apple M5 at a maximum 2048-pixel preview
-edge measured approximately 58–60 FPS and matching simulation steps per second for
-all fifteen examples. These measurements include presentation and Editor rendering;
+A short, 180-frame-per-example Debug sweep on Apple M5 measured approximately
+56 FPS for the dense three-layer scene and 59–60 FPS for the other examples,
+including smoke, with matching simulation steps per second. Preview edges are
+capped at 2048 pixels, or 1536 pixels for volume ray marching. These measurements
+include presentation and Editor rendering;
 they are not a hardware-independent frame-rate guarantee. Enable
 `ELIXIR_NEDO_BENCHMARK=1` for logs and `ELIXIR_NEDO_EXAMPLE_SWEEP=1` to cycle through
 the catalog after each measurement window.
@@ -277,8 +289,8 @@ the catalog after each measurement window.
 
 Runtime mesh import from the asset browser, training, FP16/cooperative-matrix
 acceleration, and full trajectory parity with upstream are outside this integration.
-The examples use upstream preset iteration counts; the earlier dense-cloth tab uses
-its existing bounded strain-projection settings. Broadphase pair buffers use the
+The denser mesh examples use six learned iterations, the browser demo's default
+budget. The earlier dense-cloth tab uses its existing bounded strain-projection settings. Broadphase pair buffers use the
 native initial-capacity policy, bounded by the device storage-buffer limit.
 
 Public out-of-line engine APIs use `ELIXIR_API`. The GLSL/HLSL kernels use baseline

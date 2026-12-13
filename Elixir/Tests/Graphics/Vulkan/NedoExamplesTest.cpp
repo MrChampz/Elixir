@@ -187,7 +187,7 @@ TEST(VulkanShaderTest, NedoSmokeEmitsAdvectsAndResetsBothDimensions)
                 const auto size = solver->GetDimensions();
                 fields.resize(size_t(size.x) * size.y * size.z);
                 for (uint32_t i = 0; i < 60; ++i)
-                    EXPECT_TRUE(solver->Step());
+                    EXPECT_TRUE(solver->Step(0, volume ? 4 : 6));
                 EXPECT_TRUE(solver->ReadFields(fields));
             }
         ));
@@ -233,7 +233,7 @@ TEST(VulkanShaderTest, NedoTearsUnderPullAndResetRestoresFaces)
                 directory / "tiny_nedo_v3_w32.f32.bin"
             );
             ASSERT_TRUE(solver);
-            solver->SetPull(480, {0, 1.8f, 0});
+            solver->SetPull(solver->GetAsset().GetVertexCount() / 2, {0, 1.8f, 0});
             for (uint32_t i = 0; i < 180; ++i)
                 ASSERT_TRUE(solver->Step(1.0f / 60));
             const auto areas = ReadFloats(
@@ -290,7 +290,7 @@ TEST(VulkanShaderTest, NedoFoldingActorMovesPinsAndRestartsItsEpisode)
                 1e-5f
             );
             EXPECT_NEAR(
-                glm::distance(glm::vec3(positions[240]), solver->GetFrame().Grippers[1]),
+                glm::distance(glm::vec3(positions[930]), solver->GetFrame().Grippers[1]),
                 0,
                 1e-5f
             );

@@ -137,10 +137,11 @@ float4 main(Input input) : SV_Target0
     float trans = 1;
     if (exit > enter)
     {
-        float ds = (exit - enter) / 44;
+        uint samples = max(44u, pc.Grid.x * 4u / 3u);
+        float ds = (exit - enter) / samples;
         float jitter = frac(sin(dot(input.Position.xy, float2(127.1, 311.7))) * 43758.5453123);
         float phase = .65 + .5 * pow(saturate(dot(rd, light) * .5 + .5), 2.5);
-        for (uint s = 0; s < 44; ++s)
+        for (uint s = 0; s < samples; ++s)
         {
             if (trans < .02)
                 break;

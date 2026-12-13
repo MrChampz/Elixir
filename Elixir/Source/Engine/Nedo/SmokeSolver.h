@@ -13,7 +13,7 @@ namespace Elixir::Nedo
     {
       public:
         /**
-         * @brief Allocates the upstream 128-square or 32-cubed smoke simulation.
+         * @brief Allocates a detailed 192-square or 40-cubed smoke simulation.
          * @param context Initialized graphics context on its rendering thread.
          * @param loader Shader loader belonging to the context.
          * @param volume Selects the 3D example instead of the 2D example.
@@ -40,7 +40,7 @@ namespace Elixir::Nedo
         bool RecordStep(
             const Ref<CommandBuffer>& command,
             float wind,
-            uint32_t iterations = 8
+            uint32_t iterations = 6
         );
         /**
          * @brief Clears all density, temperature, and velocity fields.
@@ -52,7 +52,7 @@ namespace Elixir::Nedo
          * @param wind Horizontal wind intensity.
          * @param iterations Learned pressure iteration count.
          */
-        bool Step(float wind = 0, uint32_t iterations = 8);
+        bool Step(float wind = 0, uint32_t iterations = 6);
         /**
          * @brief Configures the smoke injection brush.
          * @param position Normalized brush center in [0, 1] cubed.
