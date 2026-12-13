@@ -3,6 +3,8 @@
 #include <Engine/Nedo/ExampleSolver.h>
 #include <Engine/Nedo/SmokeSolver.h>
 #include <cmath>
+#include <array>
+#include <Engine/Graphics/Pipeline/Pipeline.h>
 #include <cstring>
 #include <numeric>
 #include <glm/gtc/quaternion.hpp>
@@ -595,6 +597,7 @@ TEST(VulkanShaderTest, NedoRigidFinalPoseDoesNotPierceClothOrItsRefinedTriangles
                 ASSERT_TRUE(solver->Step(1.0f / 60));
                 if (frame % 30 != 0)
                     continue;
+                SCOPED_TRACE(frame);
                 const auto body = ReadFloats(*context, solver->GetSurface().RigidBodies, 20);
                 ASSERT_EQ(body.size(), 20u);
                 const glm::vec3 center{body[0], body[1], body[2]},
@@ -635,11 +638,18 @@ TEST(VulkanShaderTest, NedoRigidFinalPoseDoesNotPierceClothOrItsRefinedTriangles
                 // Original IDs let us measure the visible contact gap independently of the
                 // larger numerical collision envelope used by the solver.
                 ASSERT_GE(vertices.size(), physical.size());
+                uint32_t bottomContacts = 0;
                 for (size_t vertex = 0; vertex < physical.size(); ++vertex)
                 {
                     if (gap(glm::vec3(physical[vertex])) >= .011f)
                         continue;
                     ++contactSamples;
+                    const auto local =
+                        glm::inverse(rotation) * (glm::vec3(vertices[vertex]) - center);
+                    const auto nearest = glm::clamp(local, -half, half);
+                    const auto outward = rotation * (local - nearest);
+                    if (outward.y < -.25f * glm::length(outward))
+                        ++bottomContacts;
                     maximumVisibleGap = std::max(
                         maximumVisibleGap,
                         gap(glm::vec3(vertices[vertex]))
@@ -649,6 +659,8 @@ TEST(VulkanShaderTest, NedoRigidFinalPoseDoesNotPierceClothOrItsRefinedTriangles
                         glm::distance(glm::vec3(vertices[vertex]), glm::vec3(physical[vertex]))
                     );
                 }
+                if (frame >= 180)
+                    EXPECT_GT(bottomContacts, 0u);
                 const auto raw =
                     ReadFloats(*context, surface.TriangleVertices, surface.IndexCount);
                 std::vector<uint32_t> indices(raw.size());
@@ -743,4 +755,104 @@ TEST(VulkanShaderTest, NedoLayeredClothRemainsStableWithSurfaceRecordedEveryFram
             }
         ));
     }
+}
+
+TEST(VulkanShaderTest, NedoRigidFloorUsesTheFinalOrientedBoxExtent)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ShaderLoader loader(context);
+    ASSERT_TRUE(context->RunRenderTaskAndWait(
+        [&]
+        {
+            /** Matches the shader's 48-byte rigid-body uniform block. */
+            struct SRigidParameters
+            {
+                uint32_t Vertices = 0, Bodies = 1;
+                float DeltaSeconds = 1.0f / 120, Gravity = 9.81f;
+                float ContactRadius = .011f, Stiffness = 8500, Friction = 0, Floor = 0;
+                float Restitution = 0, LinearDamping = 0, AngularDamping = 0, ImpulseGain = 1;
+            } parameters;
+            static_assert(sizeof(SRigidParameters) == 48);
+            const auto uniforms =
+                UniformBuffer::Create(context, sizeof(parameters), &parameters);
+            std::array<uint32_t, 32> zeros{};
+            const auto scratch =
+                DynamicStorageBuffer::Create(context, sizeof(zeros), zeros.data());
+            ASSERT_TRUE(uniforms && uniforms->IsValid());
+            ASSERT_TRUE(scratch && scratch->IsValid());
+            const auto shader = loader.LoadShader(
+                "./Shaders/Nedo/Examples",
+                "rigid_couple",
+                EShaderStage::Compute
+            );
+            ASSERT_TRUE(shader);
+            shader->BindConstantBuffer("rp", uniforms);
+            for (const auto* name :
+                 {"RigidAccBuf", "PosCurrBuf", "CandidateBuf", "VelCurrBuf", "GradAccBuf"})
+                shader->BindStorageBuffer(name, scratch);
+            const auto pipeline = ComputePipeline::Create(context, {.Shader = shader});
+            ASSERT_TRUE(pipeline);
+            const glm::vec3 half{.14f, .095f, .14f};
+            for (const auto rotation :
+                 {glm::quat(1, 0, 0, 0),
+                  glm::normalize(glm::quat(.95f, .14f, .24f, -.09f)),
+                  glm::angleAxis(glm::radians(70.0f), glm::vec3(1, 0, 0))})
+            {
+                const std::array<glm::vec4, 5> body{
+                    glm::vec4(0, 2, 0, 1),
+                    glm::vec4(0, 0, 0, .14f),
+                    glm::vec4(rotation.x, rotation.y, rotation.z, rotation.w),
+                    glm::vec4(0, 0, 0, 1),
+                    glm::vec4(half, 2)
+                };
+                auto info = DynamicStorageBuffer::CreateBufferInfo(sizeof(body), body.data());
+                info.Usage |= EBufferUsage::TransferSrc;
+                const auto bodies = DynamicStorageBuffer::Create(context, info);
+                ASSERT_TRUE(bodies && bodies->IsValid());
+                shader->BindStorageBuffer("RigidBodyBuf", bodies);
+                const auto command = context->GetUploadCommandBuffer();
+                command->Begin();
+                bodies->Barrier(
+                    command,
+                    EPipelineStage::ComputeShader,
+                    EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite
+                );
+                scratch->Barrier(
+                    command,
+                    EPipelineStage::ComputeShader,
+                    EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite
+                );
+                pipeline->Bind(command);
+                glm::uvec4 operation{3, 0, 0, 0};
+                shader->SetPushConstant(command, "pc", &operation, sizeof(operation));
+                for (uint32_t step = 0; step < 480; ++step)
+                {
+                    command->Dispatch(1);
+                    command->MemoryBarrier(
+                        EPipelineStage::ComputeShader,
+                        EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite,
+                        EPipelineStage::ComputeShader,
+                        EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite
+                    );
+                }
+                command->Flush();
+                const auto values = ReadFloats(*context, bodies, 20);
+                ASSERT_EQ(values.size(), 20u);
+                const glm::vec3 center{values[0], values[1], values[2]};
+                const glm::quat finalRotation(values[11], values[8], values[9], values[10]);
+                float lowest = INFINITY;
+                for (uint32_t corner = 0; corner < 8; ++corner)
+                {
+                    const glm::vec3 sign{
+                        corner & 1 ? 1.0f : -1.0f,
+                        corner & 2 ? 1.0f : -1.0f,
+                        corner & 4 ? 1.0f : -1.0f
+                    };
+                    lowest = std::min(lowest, (center + finalRotation * (sign * half)).y);
+                }
+                EXPECT_NEAR(lowest, 0.0f, .00001f);
+                EXPECT_NEAR(values[5], 0.0f, .00001f);
+            }
+        }
+    ));
 }

@@ -253,8 +253,11 @@ capsules use 64 sides, and the torus obstacle uses a 96-cubed SDF with a denser 
 Cloth contact correction runs before committing each substep's positions and velocity.
 Layered scenes also project cloth against the preceding layer after learned updates, using
 ray-triangle contacts along the support normal to preserve separation near shared
-obstacles without alternating corrections from folded face normals. Rigid-body projection uses the body's final integrated pose. Colored edge constraints
-bound stretch in layered cloth without shared-vertex writes inside a dispatch.
+obstacles without alternating corrections from folded face normals. Rigid-body projection
+uses the body's final integrated pose. Floor support uses the box's actual oriented
+extent in that pose, so an approximate bounding radius cannot hold it above the cloth.
+Colored edge constraints bound stretch in layered cloth without shared-vertex writes
+inside a dispatch.
 
 Render refinement bounds smoothing displacement and projects generated vertices
 against current analytic and rigid colliders. Analytic box scenes use one extra edge
@@ -296,9 +299,13 @@ emission and reset, collider holding/throwing, and synchronous/recorded trajecto
 agreement. Contact regressions check physical and rendered layer separation over
 20 seconds and sample rigid contact at triangle vertices, edge midpoints, and centers
 over 10 seconds. That regression also limits the visible rigid contact gap to 1.2 mm
-and checks bounded cloth motion. A recorded-frame regression generates the render surface every frame
-while checking bounded cloth stretch. All 937 CPU tests and fifteen NeDO Vulkan tests
-passed locally with synchronization validation enabled and no NeDO validation errors.
+and checks bounded cloth motion and contact below the box after settling. A separate
+rigid-only floor regression drops aligned and rotated boxes, checking all eight corners
+against the floor. A recorded-frame regression generates the render surface every frame
+while checking bounded cloth stretch. The earlier validation passed all 937 CPU tests
+and fifteen NeDO Vulkan tests locally.
+The floor-support fix also passes its rigid-only regression and the coupled rigid-cloth
+and recorded/synchronous regressions with synchronization validation enabled.
 
 Debug runs on Apple M5 with the contact fixes measured 57–59 FPS for ABD Box + Cloth
 and about 21 FPS for the 209-by-209 coupled rigid-body hammock with the thin contact

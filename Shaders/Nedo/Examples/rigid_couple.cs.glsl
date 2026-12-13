@@ -190,14 +190,6 @@ void main() {
         w = clamp(w, vec3(-10.0), vec3(10.0));
 
         vec3 pos = b.pos_invm.xyz + rp.dt * v;
-        float min_y = (b.half_kind.w >= 1.5) ? (length(b.half_kind.xyz) * 0.65) : b.vel_rad.w;
-        if (pos.y < rp.floor_y + min_y) {
-            pos.y = rp.floor_y + min_y;
-            if (v.y < 0.0) v.y = -v.y * rp.restitution;
-            v.x *= 0.92; v.z *= 0.92;
-            w *= 0.94;
-        }
-
         vec4 q = b.quat;
         vec4 dq = 0.5 * rp.dt * vec4(
              w.x * q.w + w.y * q.z - w.z * q.y,
@@ -206,6 +198,19 @@ void main() {
             -w.x * q.x - w.y * q.y - w.z * q.z
         );
         b.quat = normalize(q + dq);
+        // Use the actual support height in the final orientation. A bounding-radius
+        // approximation leaves a resting box floating above both floor and cloth.
+        float min_y = b.vel_rad.w;
+        if (b.half_kind.w >= 1.5) {
+            vec3 local_up = quat_inv_rot(b.quat, vec3(0.0, 1.0, 0.0));
+            min_y = dot(abs(local_up), b.half_kind.xyz);
+        }
+        if (pos.y < rp.floor_y + min_y) {
+            pos.y = rp.floor_y + min_y;
+            if (v.y < 0.0) v.y = -v.y * rp.restitution;
+            v.x *= 0.92; v.z *= 0.92;
+            w *= 0.94;
+        }
         b.pos_invm = vec4(pos, b.pos_invm.w);
         b.vel_rad = vec4(v, b.vel_rad.w);
         b.omega_invi = vec4(w, b.omega_invi.w);
