@@ -65,11 +65,13 @@ namespace Elixir::Nedo
          */
         void Animate(float seconds);
         /**
-         * @brief Writes frame-slot uniform and pin-target buffers and binds that slot.
+         * @brief Prepares frame uniforms and optionally uploads the retired physics slots.
          * @param seconds Duration of the recorded simulation step.
          * @param wind Whether preset wind is enabled.
+         * @param uploadPhysics Updates retired physics slots when true; otherwise only
+         * caches contacts.
          */
-        void UniformsForStep(float seconds, bool wind);
+        void UniformsForStep(float seconds, bool wind, bool uploadPhysics = true);
         /**
          * @brief Creates render streams and gather-based normal pipelines.
          * @param loader Shader loader for Context.
@@ -98,6 +100,21 @@ namespace Elixir::Nedo
         std::unordered_map<std::string, Ref<ComputePipeline>> SurfaceStages;
         std::vector<std::unordered_map<std::string, Ref<UniformBuffer>>> UniformSlots;
         std::vector<Ref<DynamicStorageBuffer>> PinSlots;
+        /** Separate retired slots prevent paused surface draws from aliasing physics uniforms.
+         */
+        std::vector<std::array<Ref<UniformBuffer>, 2>> SurfaceUniformSlots;
+        std::array<uint32_t, 32> SurfaceDat{};
+        std::array<uint32_t, 388> SurfaceCaps{};
+        /**
+         * @brief Adds contact-aware tessellation around boxes and coupled rigid bodies.
+         * @param loader Shader loader for the owning context.
+         * @param shaders Example shader directory.
+         */
+        bool InitializeCollisionSurface(
+            const ShaderLoader& loader,
+            const std::filesystem::path& shaders
+        );
+        uint32_t BaseSurfaceVertexCount = 0;
         Ref<Image> VoxelImage;
         Ref<Sampler> VoxelSampler;
         std::optional<FoldingPolicy> Policy;
@@ -106,6 +123,9 @@ namespace Elixir::Nedo
         uint32_t HashSize = 1024, ScanStride = 1, MaxVtPairs = 0, MaxEePairs = 0;
         uint32_t Substeps = 2, Iterations = 8, EpisodeStep = 0;
         uint32_t PullVertex = UINT32_MAX;
+        uint32_t ClothLayers = 1;
+        /** Start and count for each set of vertex-disjoint strain edges. */
+        std::vector<glm::uvec2> StrainRanges;
         glm::vec3 PullTarget{}, SphereVelocity{}, BoxVelocity{};
         /** CPU actor pin targets are copied only into the retired current frame slot. */
         std::vector<glm::vec4> PinTargets;

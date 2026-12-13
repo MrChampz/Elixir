@@ -4,6 +4,8 @@
 #include <Engine/Nedo/SmokeSolver.h>
 #include <cmath>
 #include <cstring>
+#include <numeric>
+#include <glm/gtc/quaternion.hpp>
 
 using namespace Elixir;
 using namespace Elixir::Nedo;
@@ -382,4 +384,319 @@ TEST(VulkanShaderTest, NedoAnalyticColliderCanBeHeldThrownAndReset)
             EXPECT_EQ(solver->GetFrame().Sphere, original);
         }
     ));
+}
+
+namespace
+{
+    /** Samples signed separation of disconnected cloth layers above the box roof. */
+    struct SRoofSeparation
+    {
+        uint32_t Samples = 0;
+        /** Minimum signed upper-to-lower separation in meters. */
+        float Gap = INFINITY;
+    };
+
+    /**
+     * @brief Measures upper-to-lower cloth gaps without relying on matching vertex grids.
+     * @param positions Current world-space render or physical positions.
+     * @param indices Triangle vertices for both disconnected cloth layers.
+     * @param frame Current animated box pose.
+     */
+    SRoofSeparation RoofSeparation(
+        std::span<const glm::vec4> positions,
+        std::span<const uint32_t> indices,
+        const SExampleFrame& frame
+    )
+    {
+        std::vector<uint32_t> parent(positions.size());
+        std::iota(parent.begin(), parent.end(), 0);
+        const auto root = [&](uint32_t i)
+        {
+            while (parent[i] != i)
+            {
+                parent[i] = parent[parent[i]];
+                i = parent[i];
+            }
+            return i;
+        };
+        for (size_t i = 0; i < indices.size(); i += 3)
+            for (uint32_t k = 1; k < 3; ++k)
+            {
+                const auto a = root(indices[i]), b = root(indices[i + k]);
+                parent[std::max(a, b)] = std::min(a, b);
+            }
+        const auto lower = root(0);
+        std::vector<glm::vec3> local;
+        for (const auto& p : positions)
+            local.push_back(
+                glm::transpose(frame.BoxRotation) * (glm::vec3(p) - glm::vec3(frame.Box))
+            );
+        std::vector<glm::uvec3> roof;
+        for (size_t i = 0; i < indices.size(); i += 3)
+        {
+            const glm::uvec3 ids{indices[i], indices[i + 1], indices[i + 2]};
+            if (root(ids.x) == lower &&
+                std::max({local[ids.x].y, local[ids.y].y, local[ids.z].y}) >
+                    frame.BoxHalf.y * .7f)
+                roof.push_back(ids);
+        }
+        SRoofSeparation result;
+        const auto cross = [](glm::vec2 a, glm::vec2 b)
+        {
+            return a.x * b.y - a.y * b.x;
+        };
+        for (uint32_t i = 0; i < positions.size(); i += 3)
+        {
+            const auto p = local[i];
+            if (root(i) == lower || std::abs(p.x) > frame.BoxHalf.x * .65f ||
+                std::abs(p.z) > frame.BoxHalf.z * .65f || p.y < frame.BoxHalf.y * .7f)
+                continue;
+            for (const auto ids : roof)
+            {
+                const auto a = local[ids.x], b = local[ids.y], c = local[ids.z];
+                if (p.x < std::min({a.x, b.x, c.x}) || p.x > std::max({a.x, b.x, c.x}) ||
+                    p.z < std::min({a.z, b.z, c.z}) || p.z > std::max({a.z, b.z, c.z}))
+                    continue;
+                const glm::vec2 ab{b.x - a.x, b.z - a.z}, ac{c.x - a.x, c.z - a.z},
+                    ap{p.x - a.x, p.z - a.z};
+                const float determinant = cross(ab, ac);
+                if (std::abs(determinant) < 1e-10f)
+                    continue;
+                const float v = cross(ap, ac) / determinant, w = cross(ab, ap) / determinant;
+                const float u = 1 - v - w;
+                if (std::min({u, v, w}) < -1e-5f)
+                    continue;
+                result.Gap = std::min(result.Gap, p.y - (u * a.y + v * b.y + w * c.y));
+                ++result.Samples;
+            }
+        }
+        return result;
+    }
+
+    /**
+     * @brief Measures the largest cloth edge length relative to its rest length.
+     * @param positions Current physical vertices.
+     * @param asset Original mesh topology and rest positions.
+     */
+    float MaximumClothStretch(std::span<const glm::vec4> positions, const ExampleAsset& asset)
+    {
+        const auto rest = asset.GetPositions();
+        const auto triangles = asset.GetIndices();
+        float maximum = 0;
+        for (size_t corner = 0; corner < triangles.size(); ++corner)
+        {
+            const uint32_t a = triangles[corner];
+            const uint32_t b = triangles[corner / 3 * 3 + (corner + 1) % 3];
+            const glm::vec3 first{rest[a * 4], rest[a * 4 + 1], rest[a * 4 + 2]};
+            const glm::vec3 second{rest[b * 4], rest[b * 4 + 1], rest[b * 4 + 2]};
+            const float stretch = glm::length(glm::vec3(positions[a] - positions[b])) /
+                                  glm::length(first - second);
+            if (!std::isfinite(stretch))
+                return INFINITY;
+            maximum = std::max(maximum, stretch);
+        }
+        return maximum;
+    }
+
+    /**
+     * @brief Reads the refined surface as float4 points.
+     * @param context Owning graphics context on its rendering thread.
+     * @param surface Current generated surface.
+     */
+    std::vector<glm::vec4> ReadSurface(
+        const GraphicsContext& context,
+        const SExampleSurface& surface
+    )
+    {
+        const auto values =
+            ReadFloats(context, surface.Positions, size_t(surface.VertexCount) * 4);
+        std::vector<glm::vec4> result(values.size() / 4);
+        std::memcpy(result.data(), values.data(), values.size() * sizeof(float));
+        return result;
+    }
+}
+
+TEST(VulkanShaderTest, NedoAnimatedBoxPreservesPhysicalAndRenderedLayerOrder)
+{
+    const auto directory =
+        std::filesystem::path(__FILE__).parent_path() / "../../../../Assets/Nedo";
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ShaderLoader loader(context);
+    ASSERT_TRUE(context->RunRenderTaskAndWait(
+        [&]
+        {
+            const auto solver = ExampleSolver::Create(
+                *context,
+                loader,
+                directory / "Examples/abd_box.nedoscene",
+                directory / "tiny_nedo_v3_w32.f32.bin"
+            );
+            ASSERT_TRUE(solver);
+            std::vector<glm::vec4> physical(solver->GetAsset().GetVertexCount());
+            uint32_t physicalSamples = 0, surfaceSamples = 0;
+            for (uint32_t frame = 1; frame <= 1200; ++frame)
+            {
+                ASSERT_TRUE(solver->Step(1.0f / 60));
+                if (frame % 60 != 0)
+                    continue;
+                SCOPED_TRACE(frame);
+                ASSERT_TRUE(solver->ReadPositions(physical));
+                EXPECT_LT(MaximumClothStretch(physical, solver->GetAsset()), 2.0f);
+                const auto coarse = RoofSeparation(
+                    physical,
+                    solver->GetAsset().GetIndices(),
+                    solver->GetFrame()
+                );
+                physicalSamples += coarse.Samples;
+                EXPECT_GT(coarse.Gap, .00025f);
+                const auto command = context->GetUploadCommandBuffer();
+                command->Begin();
+                solver->RecordSurface(command, {0, 1, 2});
+                command->Flush();
+                const auto& surface = solver->GetSurface();
+                const auto vertices = ReadSurface(*context, surface);
+                const auto raw =
+                    ReadFloats(*context, surface.TriangleVertices, surface.IndexCount);
+                std::vector<uint32_t> indices(raw.size());
+                std::memcpy(indices.data(), raw.data(), raw.size() * 4);
+                const auto fine = RoofSeparation(vertices, indices, solver->GetFrame());
+                surfaceSamples += fine.Samples;
+                EXPECT_GT(fine.Gap, .00025f);
+            }
+            EXPECT_GT(physicalSamples, 20u);
+            EXPECT_GT(surfaceSamples, 50u);
+        }
+    ));
+}
+
+TEST(VulkanShaderTest, NedoRigidFinalPoseDoesNotPierceClothOrItsRefinedTriangles)
+{
+    const auto directory =
+        std::filesystem::path(__FILE__).parent_path() / "../../../../Assets/Nedo";
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ShaderLoader loader(context);
+    ASSERT_TRUE(context->RunRenderTaskAndWait(
+        [&]
+        {
+            const auto solver = ExampleSolver::Create(
+                *context,
+                loader,
+                directory / "Examples/hammock2way.nedoscene",
+                directory / "tiny_nedo_v3_w32.f32.bin"
+            );
+            ASSERT_TRUE(solver);
+            std::vector<glm::vec4> physical(solver->GetAsset().GetVertexCount());
+            float minimumCoarse = INFINITY, minimumFine = INFINITY;
+            float minVertex = INFINITY, longestEdge = 0;
+            for (uint32_t frame = 1; frame <= 600; ++frame)
+            {
+                ASSERT_TRUE(solver->Step(1.0f / 60));
+                if (frame % 30 != 0)
+                    continue;
+                const auto body = ReadFloats(*context, solver->GetSurface().RigidBodies, 20);
+                ASSERT_EQ(body.size(), 20u);
+                const glm::vec3 center{body[0], body[1], body[2]},
+                    half{body[16], body[17], body[18]};
+                const glm::quat rotation(body[11], body[8], body[9], body[10]);
+                const auto gap = [&](glm::vec3 p)
+                {
+                    const auto q = glm::abs(glm::inverse(rotation) * (p - center)) - half;
+                    return glm::length(glm::max(q, glm::vec3(0))) +
+                           std::min(std::max({q.x, q.y, q.z}), 0.0f);
+                };
+                ASSERT_TRUE(solver->ReadPositions(physical));
+                for (const auto& p : physical)
+                    minimumCoarse = std::min(minimumCoarse, gap(glm::vec3(p)));
+                const auto command = context->GetUploadCommandBuffer();
+                command->Begin();
+                solver->RecordSurface(command, {0, 1, 2});
+                command->Flush();
+                const auto& surface = solver->GetSurface();
+                const auto vertices = ReadSurface(*context, surface);
+                const auto raw =
+                    ReadFloats(*context, surface.TriangleVertices, surface.IndexCount);
+                std::vector<uint32_t> indices(raw.size());
+                std::memcpy(indices.data(), raw.data(), raw.size() * 4);
+                for (size_t i = 0; i < indices.size(); i += 3)
+                {
+                    const glm::vec3 a(vertices[indices[i]]), b(vertices[indices[i + 1]]),
+                        c(vertices[indices[i + 2]]);
+                    minVertex = std::min({minVertex, gap(a), gap(b), gap(c)});
+                    longestEdge = std::max(
+                        {longestEdge,
+                         glm::distance(a, b),
+                         glm::distance(b, c),
+                         glm::distance(a, c)}
+                    );
+                    for (const auto p :
+                         {a,
+                          b,
+                          c,
+                          (a + b) * .5f,
+                          (b + c) * .5f,
+                          (a + c) * .5f,
+                          (a + b + c) / 3.0f})
+                        minimumFine = std::min(minimumFine, gap(p));
+                }
+            }
+            EE_CORE_INFO(
+                "Cloth contact diagnostic: coarse {}, fine vertices {}, face samples {}, "
+                "longest edge {}.",
+                minimumCoarse,
+                minVertex,
+                minimumFine,
+                longestEdge
+            );
+            EXPECT_GT(minimumCoarse, .001f);
+            EXPECT_GT(minimumFine, -.0001f);
+        }
+    ));
+}
+
+TEST(VulkanShaderTest, NedoLayeredClothRemainsStableWithSurfaceRecordedEveryFrame)
+{
+    const auto directory =
+        std::filesystem::path(__FILE__).parent_path() / "../../../../Assets/Nedo";
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ShaderLoader loader(context);
+    Scope<ExampleSolver> solver;
+    std::vector<glm::vec4> positions;
+    ASSERT_TRUE(context->RunRenderTaskAndWait(
+        [&]
+        {
+            solver = ExampleSolver::Create(
+                *context,
+                loader,
+                directory / "Examples/abd_box.nedoscene",
+                directory / "tiny_nedo_v3_w32.f32.bin"
+            );
+            ASSERT_TRUE(solver);
+            positions.resize(solver->GetAsset().GetVertexCount());
+        }
+    ));
+    ASSERT_TRUE(solver);
+    for (uint32_t frame = 1; frame <= 600; ++frame)
+    {
+        context->RenderFrame(
+            [&]
+            {
+                const auto command = context->GetSecondaryCommandBuffer();
+                command->Begin();
+                EXPECT_TRUE(solver->RecordStep(command, 1.0f / 60));
+                solver->RecordSurface(command, {0, 1, 2});
+                command->End();
+                context->EnqueueSecondaryCommandBuffer(command);
+            }
+        );
+        if (frame % 60 != 0)
+            continue;
+        SCOPED_TRACE(frame);
+        ASSERT_TRUE(context->RunRenderTaskAndWait(
+            [&]
+            {
+                ASSERT_TRUE(solver->ReadPositions(positions));
+                EXPECT_LT(MaximumClothStretch(positions, solver->GetAsset()), 2.0f);
+            }
+        ));
+    }
 }

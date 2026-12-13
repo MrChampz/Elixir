@@ -221,7 +221,6 @@ namespace Elixir::Nedo
                 s.Run(command, "dat_ops", vertices, &accept, sizeof(accept));
                 project();
             }
-            s.Run(command, "finish_step", vertices);
             if (bodies)
                 s.Run(
                     command,
@@ -230,6 +229,47 @@ namespace Elixir::Nedo
                     &rigidIntegrate,
                     sizeof(rigidIntegrate)
                 );
+            // Contacts must use the rigid body's final pose, before committing cloth velocity.
+            uint32_t analyticProject = 4;
+            s.Run(command, "dat_ops", vertices, &analyticProject, sizeof(analyticProject));
+            project();
+            if (s.ClothLayers > 1)
+            {
+                for (uint32_t sweep = 0; sweep < 8; ++sweep)
+                {
+                    for (auto range : s.StrainRanges)
+                    {
+                        s.Run(
+                            command,
+                            "strain_project",
+                            (range.y + 63) / 64,
+                            &range,
+                            sizeof(range)
+                        );
+                    }
+                    s.Run(
+                        command,
+                        "dat_ops",
+                        vertices,
+                        &analyticProject,
+                        sizeof(analyticProject)
+                    );
+                    if (sweep % 2 == 0)
+                        continue;
+                    for (uint32_t layer = 1; layer < s.ClothLayers; ++layer)
+                    {
+                        glm::uvec4 contact{14, layer, 0, 0};
+                        s.Run(
+                            command,
+                            "broadphase_contact",
+                            vertices,
+                            &contact,
+                            sizeof(contact)
+                        );
+                    }
+                }
+            }
+            s.Run(command, "finish_step", vertices);
             if (s.Asset.HasFeature(EExampleFeature::Tearing) ||
                 s.Asset.HasFeature(EExampleFeature::Plasticity))
             {

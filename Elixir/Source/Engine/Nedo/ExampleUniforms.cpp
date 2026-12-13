@@ -169,7 +169,7 @@ namespace Elixir::Nedo
         }
     }
 
-    void ExampleSolver::State::UniformsForStep(float seconds, bool wind)
+    void ExampleSolver::State::UniformsForStep(float seconds, bool wind, bool uploadPhysics)
     {
         const auto& counts = Asset.m_Counts;
         const auto& material = Asset.m_Floats.find("material")->second;
@@ -231,6 +231,8 @@ namespace Elixir::Nedo
         Vector(dat, 12, Frame.Box);
         for (uint32_t i = 0; i < 16; ++i)
             dat[16 + i] = sim[36 + i];
+        // DatParams does not use the pull radius. Reserve that word for contact clearance.
+        Float(dat, 19, counts[1] > 0 ? material[8] * 0.5f : 0.0f);
         std::array<uint32_t, 388> caps{};
         caps[0] = capsuleCount;
         for (size_t i = 0; i < capsules.size(); ++i)
@@ -271,6 +273,10 @@ namespace Elixir::Nedo
         rod[0] = uint32_t(Asset.m_Unsigned.find("rodSegs")->second.size() / 2);
         rod[1] = uint32_t(Asset.m_Unsigned.find("rodBends")->second.size() / 4);
         Vector(rod, 4, glm::vec4(velocity, wind ? material[15] : 0));
+        SurfaceDat = dat;
+        SurfaceCaps = caps;
+        if (!uploadPhysics)
+            return;
         const auto slot = Context.GetFrameIndex();
         auto& uniforms = UniformSlots[slot];
         uniforms.find("sim")->second->UpdateData(sim.data(), sizeof(sim));

@@ -173,6 +173,42 @@ namespace Elixir::Nedo
         Buffers.emplace("HingeWeightBuf", Buffers.find("HingeWBuf")->second);
         const auto& initial = Asset.m_Floats.find("positions")->second;
         const auto& pins = Asset.m_Floats.find("pinned")->second;
+        if (counts[4] == 0 && !Asset.HasFeature(EExampleFeature::Rods))
+        {
+            const auto& rest = Asset.m_Floats.find("restPos")->second;
+            for (size_t i = 3; i < rest.size(); i += 4)
+                ClothLayers =
+                    std::max(ClothLayers, uint32_t(std::clamp(rest[i], 0.0f, 7.0f)) + 1);
+        }
+        std::vector<glm::uvec2> strainEdges;
+        if (ClothLayers > 1)
+        {
+            std::vector<uint32_t> colors(n, 0);
+            std::array<std::vector<glm::uvec2>, 32> groups;
+            const auto& edges = Asset.m_Unsigned.find("edges")->second;
+            for (size_t i = 0; i < edges.size(); i += 2)
+            {
+                const uint32_t a = edges[i], b = edges[i + 1];
+                const auto color = std::countr_one(colors[a] | colors[b]);
+                if (color >= 32)
+                {
+                    EE_CORE_ERROR("NeDO cloth exceeds the supported edge coloring degree.");
+                    return false;
+                }
+                colors[a] |= 1u << color;
+                colors[b] |= 1u << color;
+                groups[color].push_back({a, b});
+            }
+            for (const auto& group : groups)
+                if (!group.empty())
+                {
+                    StrainRanges.push_back(
+                        {uint32_t(strainEdges.size()), uint32_t(group.size())}
+                    );
+                    strainEdges.insert(strainEdges.end(), group.begin(), group.end());
+                }
+        }
+        upload("StrainEdges", strainEdges);
         std::vector<glm::vec4> velocity(n, glm::vec4(0)), candidate(n);
         for (uint32_t i = 0; i < n; ++i)
         {
@@ -294,7 +330,8 @@ namespace Elixir::Nedo
               "voxel_sdf",
               "tear_plastic",
               "rod_grad",
-              "reset_example"})
+              "reset_example",
+              "strain_project"})
         {
             const auto shader =
                 loader.LoadShader(shaders / "Examples", name, EShaderStage::Compute);
@@ -347,7 +384,10 @@ namespace Elixir::Nedo
             );
         }
         Animate(0);
-        return InitializeSurface(loader, shaders / "Examples");
+        const bool ready = InitializeSurface(loader, shaders / "Examples");
+        if (ready)
+            UniformsForStep(1.0f / 60, true);
+        return ready;
     }
 
     const ExampleAsset& ExampleSolver::GetAsset() const

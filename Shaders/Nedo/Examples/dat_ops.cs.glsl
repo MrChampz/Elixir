@@ -51,16 +51,17 @@ layout(push_constant) uniform ModePC {
 
 vec3 project_sdf(vec3 p_in) {
     vec3 prop = p_in;
-    prop.y = max(prop.y, dat.floor_y);
+    float skin = dat.box_half.w;
+    prop.y = max(prop.y, dat.floor_y + skin);
     if (dat.sphere_r > 0.0) {
         vec3 rel = prop - dat.sphere_pos.xyz;
         float d = max(length(rel), 1.0e-6);
-        if (d < dat.sphere_r) prop = dat.sphere_pos.xyz + rel * (dat.sphere_r / d);
+        if (d < dat.sphere_r + skin) prop = dat.sphere_pos.xyz + rel * ((dat.sphere_r + skin) / d);
     }
     if (dat.box_pos.w > 0.5) {
         vec3 rel = prop - dat.box_pos.xyz;
         vec3 lp = vec3(dot(rel, dat.box_rot0.xyz), dot(rel, dat.box_rot1.xyz), dot(rel, dat.box_rot2.xyz));
-        vec3 q = abs(lp) - dat.box_half.xyz;
+        vec3 q = abs(lp) - (dat.box_half.xyz + vec3(skin));
         if (q.x < 0.0 && q.y < 0.0 && q.z < 0.0) {
             vec3 sgn = vec3(lp.x >= 0.0 ? 1.0 : -1.0, lp.y >= 0.0 ? 1.0 : -1.0, lp.z >= 0.0 ? 1.0 : -1.0);
             vec3 push_l = vec3(0.0);
@@ -73,7 +74,7 @@ vec3 project_sdf(vec3 p_in) {
     uint ncap = min(dat.num_capsules, 32u);
     for (uint ci = 0u; ci < ncap; ++ci) {
         Capsule cap = cap_set.caps[ci];
-        float r = cap.p0_r.w;
+        float r = cap.p0_r.w + skin;
         if (r > 0.0) {
             vec3 ab = cap.p1_pad.xyz - cap.p0_r.xyz;
             float ab2 = dot(ab, ab);
@@ -91,7 +92,9 @@ void main() {
     uint i = gl_GlobalInvocationID.x;
     if (i >= dat.num_verts) return;
 
-    if (pc.op_mode == 0u) {
+    if (pc.op_mode == 4u) {
+        if (candidate[i].w < 0.5) candidate[i].xyz = project_sdf(candidate[i].xyz);
+    } else if (pc.op_mode == 0u) {
         // apply_pred (with Planar-DAT truncation fraction)
         vec3 cur = pos_curr[i].xyz;
         bool pinned = vel_curr[i].w > 0.5;

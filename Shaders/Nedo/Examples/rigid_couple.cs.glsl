@@ -165,7 +165,7 @@ void main() {
             RigidBody b = bodies[bi];
             if (b.half_kind.w < 0.5) continue;
             vec4 sdf = eval_rigid_sdf(b, p);
-            if (sdf.w < 0.0) p -= sdf.w * sdf.xyz;
+            if (sdf.w < rp.contact_r * 0.5) p += (rp.contact_r * 0.5 - sdf.w) * sdf.xyz;
         }
         candidate[i] = vec4(p, candidate[i].w);
         return;

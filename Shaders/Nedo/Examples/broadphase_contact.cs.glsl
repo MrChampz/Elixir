@@ -81,7 +81,7 @@ layout(set = 0, binding = 1, std430) readonly buffer FacesBuf     { uvec4 faces[
 layout(set = 0, binding = 2, std430) readonly buffer EdgesBuf     { uvec2 edges[]; };
 layout(set = 0, binding = 3, std430) readonly buffer RestPosBuf   { vec4 rest_pos[]; };
 layout(set = 0, binding = 4, std430) readonly buffer PosCurrBuf   { vec4 pos_curr[]; };
-layout(set = 0, binding = 5, std430) readonly buffer CandidateBuf { vec4 candidate[]; };
+layout(set = 0, binding = 5, std430) buffer CandidateBuf { vec4 candidate[]; };
 layout(set = 0, binding = 6, std430) buffer GradAccBuf            { uint grad_acc[]; };    // 8 per vertex
 layout(set = 0, binding = 7, std430) buffer VtTableBuf            { uint vt_table[]; };    // starts, counts, state
 layout(set = 0, binding = 8, std430) buffer VtCellsBuf            { uvec4 vt_cells[]; };   // box records, bucket order
@@ -653,6 +653,83 @@ void op_ee_grad(uint gid) {
     add_grad_vec3(eb.y, -t * force);
 }
 
+// Preserve the material-side ordering of stacked cloth layers. SDF projection
+// can bypass Planar-DAT; unsigned penalty forces alone cannot restore a crossed layer.
+void op_layer_project(uint v_id) {
+    if (v_id >= sim.num_verts || candidate[v_id].w > 0.5) return;
+    float layer = rest_pos[v_id].w;
+    if (abs(layer - float(pc.a)) > 0.25) return;
+    vec3 p = candidate[v_id].xyz;
+    float radius = 2.0 * sim.query_radius;
+    // Resolve stacked cloth along the shared support's outward direction. Using
+    // folded triangle normals here can introduce alternating corrections and wrinkles.
+    vec3 outward = vec3(0.0);
+    if (sim.sphere_pos.w > 0.0 &&
+        abs(length(p - sim.sphere_pos.xyz) - sim.sphere_pos.w) < 4.0 * sim.query_radius)
+        outward = normalize(p - sim.sphere_pos.xyz);
+    if (sim.box_pos.w > 0.5) {
+        vec3 rel = p - sim.box_pos.xyz;
+        vec3 lp = vec3(dot(rel, sim.box_rot0.xyz), dot(rel, sim.box_rot1.xyz), dot(rel, sim.box_rot2.xyz));
+        vec3 q = abs(lp) - sim.box_half.xyz;
+        float d = length(max(q, vec3(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+        if (abs(d) < 4.0 * sim.query_radius) {
+            vec3 n = vec3(0.0);
+            if (q.x >= q.y && q.x >= q.z) n.x = lp.x >= 0.0 ? 1.0 : -1.0;
+            else if (q.y >= q.z) n.y = lp.y >= 0.0 ? 1.0 : -1.0;
+            else n.z = lp.z >= 0.0 ? 1.0 : -1.0;
+            outward = n.x * sim.box_rot0.xyz + n.y * sim.box_rot1.xyz + n.z * sim.box_rot2.xyz;
+        }
+    }
+    if (dot(outward, outward) < 0.5) return;
+    float best_violation = 0.0;
+    uint best_face = 0xffffffffu;
+    vec3 correction = vec3(0.0);
+    uint T = sim.hash_table_mask + 1u;
+    float cell_size = bp_cell_size(0u);
+    ivec3 c0 = bp_cell(p - vec3(cell_size + sim.query_radius), cell_size);
+    ivec3 c1 = c0 + bp_window(c0, bp_cell(p + vec3(cell_size + sim.query_radius), cell_size));
+    for (int z = c0.z; z <= c1.z; ++z)
+    for (int y = c0.y; y <= c1.y; ++y)
+    for (int x = c0.x; x <= c1.x; ++x) {
+        ivec3 cell = ivec3(x, y, z);
+        uint key = cell_key(cell), bucket = cell_bucket(cell);
+        uint begin = min(vt_table[bucket], sim.num_faces);
+        uint end = min(begin + vt_table[T + bucket], sim.num_faces);
+        for (uint i = begin; i < end; ++i) {
+            uvec4 r1 = vt_cells[2u * i + 1u];
+            if (r1.w != key) continue;
+            uvec4 bounds = vt_cells[2u * i];
+            vec3 gap = max(max(uintBitsToFloat(bounds.xyz) - p,
+                p - uintBitsToFloat(r1.xyz)), vec3(0.0));
+            // The hash predates the bounded learned updates in this substep.
+            if (dot(gap, gap) > 4.0 * radius * radius) continue;
+            uint face_id = bounds.w;
+            uvec4 f = faces[face_id];
+            if (f.w != 0u || abs(rest_pos[f.x].w - (layer - 1.0)) > 0.25) continue;
+            vec3 a = candidate[f.x].xyz, b = candidate[f.y].xyz, c = candidate[f.z].xyz;
+            vec3 normal = cross(b - a, c - a);
+            float normal_length = length(normal);
+            float denominator = dot(normal, outward);
+            if (normal_length < 1.0e-10 || abs(denominator) < 0.2 * normal_length) continue;
+            float travel = dot(a - p, normal) / denominator;
+            if (abs(travel) >= radius) continue;
+            vec3 hit = p + outward * travel;
+            vec3 bary = tri_closest_bary(a, b, c, hit);
+            vec3 closest = bary.x * a + bary.y * b + bary.z * c;
+            if (dot(hit - closest, hit - closest) > 1.0e-10) continue;
+            float violation = sim.contact_r + travel;
+            if (violation > best_violation || (violation == best_violation && violation > 0.0 && face_id < best_face)) {
+                best_face = face_id;
+                best_violation = violation;
+                correction = outward * violation;
+            }
+        }
+    }
+    float distance = length(correction);
+    if (distance > 0.425 * sim.query_radius) correction *= (0.425 * sim.query_radius) / distance;
+    candidate[v_id].xyz = p + correction;
+}
+
 void main() {
     uint gid = gl_GlobalInvocationID.x;
     uint li = gl_LocalInvocationIndex;
@@ -697,6 +774,8 @@ void main() {
         if (gid == 0u) op_indirect();
     } else if (op == VT_GRAD) {
         op_vt_grad(gid);
+    } else if (op == 14u) {
+        op_layer_project(gid);
     } else if (op == EE_GRAD) {
         op_ee_grad(gid);
     }

@@ -246,6 +246,18 @@ Cloth masses and hair mass/length are preserved as sampling increases; pinned
 regions keep their physical width. Analytic spheres use 64-by-32 tessellation,
 capsules use 64 sides, and the torus obstacle uses a 96-cubed SDF with a denser mesh.
 
+Cloth contact correction runs before committing each substep's positions and velocity.
+Layered scenes also project cloth against the preceding layer after learned updates, using
+ray-triangle contacts along the support normal to preserve separation near shared
+obstacles without alternating corrections from folded face normals. Rigid-body projection uses the body's final integrated pose. Colored edge constraints
+bound stretch in layered cloth without shared-vertex writes inside a dispatch.
+
+Render refinement bounds smoothing displacement and projects generated vertices
+against current analytic and rigid colliders. Cloth around boxes or supporting coupled rigid bodies
+uses one additional edge subdivision and a conservative contact skin so triangle
+interiors follow box corners. Surface collider uniforms have their own retired-frame
+slots, including when the simulation is paused or reset.
+
 `SmokeSolver` ports the browser's RK2 semi-Lagrangian advection, plume emitter,
 buoyancy, vorticity confinement, boundary masks, Poisson residual, learned pressure
 updates, and velocity projection. It reuses the same FP32 neural V-cycle with the
@@ -272,13 +284,15 @@ Validation includes 120 frames for every native preset, finite motion, exact res
 animated hair roots and bounded segment stretch, supported rigid bodies, tearing
 under pull and face restoration, actor gripper motion and episode restart, smoke
 emission and reset, collider holding/throwing, and synchronous/recorded trajectory
-agreement. All 936 CPU tests and twelve NeDO Vulkan tests passed locally, including
-the six original cloth/network tests, with synchronization validation enabled and
-no NeDO Vulkan validation errors.
+agreement. Contact regressions check physical and rendered layer separation over
+20 seconds and sample rigid contact at triangle vertices, edge midpoints, and centers
+over 10 seconds. A recorded-frame regression generates the render surface every frame
+while checking bounded cloth stretch. All 936 CPU tests and fifteen NeDO Vulkan tests
+passed locally with synchronization validation enabled and no NeDO validation errors.
 
-A short, 180-frame-per-example Debug sweep on Apple M5 measured approximately
-56 FPS for the dense three-layer scene and 59–60 FPS for the other examples,
-including smoke, with matching simulation steps per second. Preview edges are
+Debug runs on Apple M5 with the contact fixes measured 57–59 FPS for ABD Box + Cloth
+and 60 FPS for the coupled rigid-body hammock, with matching simulation steps per
+second. Preview edges are
 capped at 2048 pixels, or 1536 pixels for volume ray marching. These measurements
 include presentation and Editor rendering;
 they are not a hardware-independent frame-rate guarantee. Enable
