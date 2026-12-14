@@ -282,8 +282,6 @@ int main(int argc, char** argv)
         auto scene = tn_scene::buildPresetScene(id);
         // Use the browser demo's default learned-iteration budget for denser topology.
         scene.defaultIters = 6;
-        if (scene.id == "sphere3")
-            scene.defaultIters = 3;
         if (scene.id == "hammock2way")
         {
             scene.defaultSubsteps = 2;

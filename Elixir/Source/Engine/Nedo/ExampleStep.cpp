@@ -235,8 +235,6 @@ namespace Elixir::Nedo
             project();
             if (!s.StrainRanges.empty())
             {
-                // Sphere layers keep their order with one final contact sweep per substep.
-                const uint32_t layerInterval = s.Asset.GetId() == "sphere3" ? 8u : 2u;
                 for (uint32_t sweep = 0; sweep < 8; ++sweep)
                 {
                     for (auto range : s.StrainRanges)
@@ -256,7 +254,7 @@ namespace Elixir::Nedo
                         &analyticProject,
                         sizeof(analyticProject)
                     );
-                    if ((sweep + 1) % layerInterval != 0)
+                    if (sweep % 2 == 0)
                         continue;
                     for (uint32_t layer = 1; layer < s.ClothLayers; ++layer)
                     {

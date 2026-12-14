@@ -112,10 +112,7 @@ try {
   writeFileSync(join(output, 'manifest.json'), JSON.stringify({
     format: 'TNEX', version: 1, upstream: 'https://github.com/wrong-nebula/tinyNeDO',
     revision, iterations: 6,
-    stepOverrides: {
-      sphere3: { substeps: 2, iterations: 3 },
-      hammock2way: { substeps: 2, iterations: 4 },
-    },
+    stepOverrides: { hammock2way: { substeps: 2, iterations: 4 } },
     density: { clothIntervals: 2, hammockSide: 105, stressSide: 193, jellySide: 13,
       trampolineSolidSide: 9, hairStrands: 192, hairNodes: 32,
       sdfSide: 96, obstacleSegments: 256, obstacleRings: 32 },
