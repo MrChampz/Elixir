@@ -119,8 +119,8 @@ namespace Elixir::Nedo
          * @param command Recording command buffer receiving the surface commands.
          * @param camera World-space camera position for ribbon facing.
          * @param fullResolutionNormals Gathers final-mesh normals when true. When false,
-         * collision-refined surfaces interpolate normals from their base mesh. Other surfaces
-         * still gather final-mesh normals.
+         * refined surfaces interpolate normals from a coarser mesh. Unrefined surfaces still
+         * gather final-mesh normals.
          */
         void RecordSurface(
             const Ref<CommandBuffer>& command,

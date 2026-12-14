@@ -77,9 +77,30 @@ TEST(VulkanShaderTest, NedoAllPresetsCreateAdvanceAndGenerateSurfaces)
                     completed &= solver->Step(1.0f / 60);
                 const auto command = context->GetUploadCommandBuffer();
                 command->Begin();
-                solver->RecordSurface(command, {0, 1, 2});
+                solver->RecordSurface(command, {0, 1, 2}, false);
                 command->Flush();
                 completed &= solver->ReadPositions(positions);
+                const auto& surface = solver->GetSurface();
+                const auto normals =
+                    ReadFloats(*context, surface.Normals, size_t(surface.VertexCount) * 4);
+                ASSERT_EQ(normals.size(), size_t(surface.VertexCount) * 4);
+                float minimumNormalLength = INFINITY, maximumNormalLength = 0;
+                for (size_t vertex = 0; vertex < surface.VertexCount; ++vertex)
+                {
+                    const size_t offset = vertex * 4;
+                    const glm::vec3 normal{
+                        normals[offset],
+                        normals[offset + 1],
+                        normals[offset + 2]
+                    };
+                    ASSERT_TRUE(std::isfinite(normal.x) && std::isfinite(normal.y) &&
+                                std::isfinite(normal.z));
+                    minimumNormalLength = std::min(minimumNormalLength, glm::length(normal));
+                    maximumNormalLength = std::max(maximumNormalLength, glm::length(normal));
+                    ASSERT_EQ(normals[offset + 3], 0.0f);
+                }
+                EXPECT_NEAR(minimumNormalLength, 1.0f, .0001f);
+                EXPECT_NEAR(maximumNormalLength, 1.0f, .0001f);
                 if (solver->GetSurface().RigidBodyCount)
                 {
                     const auto bodies = ReadFloats(

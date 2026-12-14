@@ -509,11 +509,8 @@ void NedoExamplesPanel::Render(
             m_Accumulator = std::min(m_Accumulator - dt, dt);
         }
     }
-    const bool interpolateNormals =
-        m_Solver && !m_Solver->GetSurface().Tearing &&
-        m_Solver->GetSurface().VertexCount >= 1'000'000;
     if (m_Solver)
-        m_Solver->RecordSurface(command, camera, !interpolateNormals);
+        m_Solver->RecordSurface(command, camera, false);
     if (m_Smoke)
     {
         m_Smoke->GetFields()

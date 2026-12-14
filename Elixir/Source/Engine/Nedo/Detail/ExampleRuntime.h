@@ -114,6 +114,24 @@ namespace Elixir::Nedo
             const ShaderLoader& loader,
             const std::filesystem::path& shaders
         );
+        /**
+         * @brief Creates physical-mesh normals for surfaces without contact subdivisions.
+         * @param loader Shader loader for the owning context.
+         * @param shaders Example shader directory.
+         */
+        bool InitializePhysicalNormals(
+            const ShaderLoader& loader,
+            const std::filesystem::path& shaders
+        );
+        /**
+         * @brief Gathers smooth normals on the selected source mesh.
+         * @param command Recording command buffer on the render thread.
+         * @param positions World-space positions of the selected source mesh.
+         */
+        void RecordSmoothNormals(
+            const Ref<CommandBuffer>& command,
+            const Ref<Buffer>& positions
+        );
         /** One ordered refinement pass and its output vertex stream. */
         struct SCollisionSurfaceStage
         {
@@ -125,9 +143,12 @@ namespace Elixir::Nedo
         };
         std::vector<SCollisionSurfaceStage> CollisionSurfaceStages;
         uint32_t BaseSurfaceVertexCount = 0;
-        /** Computes smooth normals before contact subdivisions. */
+        /** Gathers source-mesh normals before surface refinement. */
         Ref<ComputePipeline> SmoothNormalPipeline;
         Ref<DynamicStorageBuffer> BaseSurfaceNormals;
+        uint32_t NormalSourceVertexCount = 0;
+        /** Selects normal gathering before the first render subdivision. */
+        bool NormalsBeforeRefinement = false;
         /**
          * Base triangle and CSR streams plus face areas, retained for normal gathering.
          */

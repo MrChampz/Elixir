@@ -282,13 +282,17 @@ Legacy assets without that record retain their existing surface behavior. Surfac
 uniforms have their own retired-frame slots, including when the simulation is paused or reset.
 
 Non-tearing surfaces use indexed drawing so shared vertices can reuse vertex shading.
-Tearing retains the triangle-pulling path and per-face visibility. For collision-refined
-surfaces with at least one million vertices, the Editor gathers area-weighted smooth
-normals on the base render mesh and interpolates them through the contact subdivisions.
-Normal interpolation shares the position-refinement dispatches. The dense hammock
-therefore gathers normals at 43,681 base vertices instead of 2,772,225 final vertices,
-while retaining smooth per-vertex lighting on the full visual mesh. The geometry and
-contact projection are unchanged. Other surfaces retain full-resolution smooth normals.
+Tearing retains the triangle-pulling path and per-face visibility. All deformable mesh
+examples request interpolated smooth normals. Cloth and soft solids without extra
+contact subdivisions gather area-weighted normals on their physical surface and
+interpolate them with the render mesh's existing binding weights. Meshes with contact
+subdivisions gather normals on the first render mesh, then interpolate them through
+each contact subdivision. Both paths share the position-refinement dispatches.
+The dense hammock gathers normals at 43,681 base vertices instead of 2,772,225 final
+vertices, while retaining smooth per-vertex lighting on the full visual mesh. Geometry,
+simulation, and contact projection are unchanged. Tearing and unrefined meshes retain
+full-resolution normals, and hair retains its camera-facing ribbon normals. Smoke uses
+its separate volume renderer.
 The three-argument `RecordSurface` overload selects full-resolution or interpolated
 normals; the original two-argument overload retains full-resolution generation.
 
@@ -334,8 +338,9 @@ The real-time smooth-normal configuration passed all 25 NeDO tests locally, incl
 17 Vulkan tests with synchronization validation enabled and no validation errors.
 The coupled-contact regression also checks the physical budget, full visual density,
 bounded edge stretch, and alternating full-resolution and interpolated smooth normals.
-The interpolated normals are checked for finite components, unit length, and variation
-across the bent cloth. The final
+All thirteen mesh presets check finite unit normals through the same rendering path
+used by the Editor, including solids with unused interior vertices. The coupled cloth
+also checks normal variation across its bends. The final
 600-step contact regression retains the 1.2 mm gap limit and 0.1 mm face-penetration
 tolerance.
 

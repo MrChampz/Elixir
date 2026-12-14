@@ -84,6 +84,8 @@ namespace Elixir::Nedo
         else
             Buffers.emplace("SurfacePositions", Buffers.find("PosCurrBuf")->second);
         Buffers.emplace("SourcePositions", Buffers.find("PosCurrBuf")->second);
+        if (FineSurface && !Allocate("SourceNormals", size_t(Asset.GetVertexCount()) * 16))
+            return false;
         std::vector<std::vector<uint32_t>> incidence(Surface.VertexCount);
         for (uint32_t face = 0; face < indices.size() / 3; ++face)
             for (uint32_t corner = 0; corner < 3; ++corner)
@@ -133,7 +135,11 @@ namespace Elixir::Nedo
             SurfaceStages.emplace(name, pipeline);
         }
         BaseSurfaceVertexCount = Surface.VertexCount;
-        return InitializeCollisionSurface(loader, shaders);
+        if (!InitializeCollisionSurface(loader, shaders))
+            return false;
+        if (FineSurface && !SmoothNormalPipeline)
+            return InitializePhysicalNormals(loader, shaders);
+        return true;
     }
 
     bool ExampleSolver::State::InitializeCollisionSurface(
@@ -148,6 +154,7 @@ namespace Elixir::Nedo
         Buffers.emplace("BaseSurfacePositions", source);
         auto sourceNormals = Buffers.find("SurfaceNormals")->second;
         BaseSurfaceNormals = sourceNormals;
+        NormalSourceVertexCount = BaseSurfaceVertexCount;
         const auto smooth =
             loader.LoadShader(shaders, "surface_normals", EShaderStage::Compute);
         if (!smooth)
@@ -297,6 +304,84 @@ namespace Elixir::Nedo
         return Surface.Indices && Surface.Indices->IsValid();
     }
 
+    bool ExampleSolver::State::InitializePhysicalNormals(
+        const ShaderLoader& loader,
+        const std::filesystem::path& shaders
+    )
+    {
+        const auto count = Asset.GetVertexCount();
+        const auto& triangles = Asset.m_Unsigned.find("triIndices")->second;
+        std::vector<std::vector<uint32_t>> incident(count);
+        for (uint32_t corner = 0; corner < triangles.size(); ++corner)
+            incident[triangles[corner]].push_back(corner / 3);
+        std::vector<uint32_t> rows, faces;
+        for (const auto& list : incident)
+        {
+            rows.push_back(uint32_t(faces.size()));
+            faces.insert(faces.end(), list.begin(), list.end());
+        }
+        rows.push_back(uint32_t(faces.size()));
+        if (!Allocate("NormalTriangles", triangles.size() * 4, triangles.data()) ||
+            !Allocate("NormalRows", rows.size() * 4, rows.data()) ||
+            !Allocate("NormalFaces", faces.size() * 4, faces.data()))
+            return false;
+        BaseNormalInputs = {
+            Buffers.find("NormalTriangles")->second,
+            Buffers.find("NormalRows")->second,
+            Buffers.find("NormalFaces")->second,
+            Buffers.find("FaceAreaBuf")->second
+        };
+        BaseSurfaceNormals = Buffers.find("SourceNormals")->second;
+        const auto normal =
+            loader.LoadShader(shaders, "surface_normals", EShaderStage::Compute);
+        if (!normal)
+            return false;
+        normal->BindStorageBuffer("SurfacePositions", Buffers.find("PosCurrBuf")->second);
+        normal->BindStorageBuffer("SurfaceTriangles", BaseNormalInputs[0]);
+        normal->BindStorageBuffer("SurfaceRows", BaseNormalInputs[1]);
+        normal->BindStorageBuffer("SurfaceFaces", BaseNormalInputs[2]);
+        normal->BindStorageBuffer("FaceAreaBuf", BaseNormalInputs[3]);
+        normal->BindStorageBuffer("SurfaceNormals", BaseSurfaceNormals);
+        SmoothNormalPipeline = ComputePipeline::Create(&Context, {.Shader = normal});
+        if (!SmoothNormalPipeline)
+            return false;
+        NormalSourceVertexCount = count;
+        NormalsBeforeRefinement = true;
+        return true;
+    }
+
+    void ExampleSolver::State::RecordSmoothNormals(
+        const Ref<CommandBuffer>& command,
+        const Ref<Buffer>& positions
+    )
+    {
+        positions->Barrier(
+            command,
+            EPipelineStage::ComputeShader,
+            EPipelineAccess::ShaderRead
+        );
+        for (const auto& buffer : BaseNormalInputs)
+            buffer->Barrier(
+                command,
+                EPipelineStage::ComputeShader,
+                EPipelineAccess::ShaderRead
+            );
+        BaseSurfaceNormals->Barrier(
+            command,
+            EPipelineStage::ComputeShader,
+            EPipelineAccess::ShaderWrite
+        );
+        auto parameters = glm::uvec4(NormalSourceVertexCount, 0, 0, 0);
+        SmoothNormalPipeline->Bind(command);
+        SmoothNormalPipeline->GetShader()->SetPushConstant(
+            command,
+            "pc",
+            &parameters,
+            sizeof(parameters)
+        );
+        command->Dispatch((NormalSourceVertexCount + 63) / 64);
+    }
+
     void ExampleSolver::RecordSurface(
         const Ref<CommandBuffer>& command,
         const glm::vec3& camera
@@ -352,6 +437,7 @@ namespace Elixir::Nedo
         else
         {
             glm::uvec4 parameters{s.Surface.VertexCount, s.Surface.Tearing ? 1u : 0u, 0, 0};
+            const bool interpolateNormals = !fullResolutionNormals && s.SmoothNormalPipeline;
             if (s.FineSurface)
             {
                 s.Buffers.find("PosCurrBuf")
@@ -360,6 +446,20 @@ namespace Elixir::Nedo
                         EPipelineStage::ComputeShader,
                         EPipelineAccess::ShaderRead
                     );
+                if (interpolateNormals && s.NormalsBeforeRefinement)
+                    s.RecordSmoothNormals(command, s.Buffers.find("PosCurrBuf")->second);
+                s.Buffers.find("SourceNormals")->second->Barrier(
+                    command,
+                    EPipelineStage::ComputeShader,
+                    EPipelineAccess::ShaderRead
+                );
+                Ref<Buffer> fineNormals = s.NormalsBeforeRefinement ? s.Surface.Normals
+                                                                  : s.BaseSurfaceNormals;
+                fineNormals->Barrier(
+                    command,
+                    EPipelineStage::ComputeShader,
+                    EPipelineAccess::ShaderWrite
+                );
                 Ref<Buffer> base = !s.CollisionSurfaceStages.empty()
                                        ? s.Buffers.find("BaseSurfacePositions")->second
                                        : s.Surface.Positions;
@@ -385,39 +485,12 @@ namespace Elixir::Nedo
                 refinement.x = s.BaseSurfaceVertexCount;
                 refinement.y = s.Surface.RigidBodyCount;
                 refinement.z = s.ClothLayers;
+                refinement.w = interpolateNormals && s.NormalsBeforeRefinement ? 1u : 0u;
                 pipeline->GetShader()
                     ->SetPushConstant(command, "pc", &refinement, sizeof(refinement));
                 command->Dispatch((s.BaseSurfaceVertexCount + 63) / 64);
-                const bool interpolateNormals =
-                    !fullResolutionNormals && s.SmoothNormalPipeline;
-                if (interpolateNormals)
-                {
-                    base->Barrier(
-                        command,
-                        EPipelineStage::ComputeShader,
-                        EPipelineAccess::ShaderRead
-                    );
-                    for (const auto& buffer : s.BaseNormalInputs)
-                        buffer->Barrier(
-                            command,
-                            EPipelineStage::ComputeShader,
-                            EPipelineAccess::ShaderRead
-                        );
-                    s.BaseSurfaceNormals->Barrier(
-                        command,
-                        EPipelineStage::ComputeShader,
-                        EPipelineAccess::ShaderWrite
-                    );
-                    auto normalParameters = glm::uvec4(s.BaseSurfaceVertexCount, 0, 0, 0);
-                    s.SmoothNormalPipeline->Bind(command);
-                    s.SmoothNormalPipeline->GetShader()->SetPushConstant(
-                        command,
-                        "pc",
-                        &normalParameters,
-                        sizeof(normalParameters)
-                    );
-                    command->Dispatch((s.BaseSurfaceVertexCount + 63) / 64);
-                }
+                if (interpolateNormals && !s.NormalsBeforeRefinement)
+                    s.RecordSmoothNormals(command, base);
                 Ref<Buffer> sourceNormals = s.BaseSurfaceNormals;
                 for (const auto& stage : s.CollisionSurfaceStages)
                 {
