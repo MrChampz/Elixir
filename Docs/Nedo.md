@@ -335,8 +335,8 @@ The floor-support fix also passes its rigid-only regression and the coupled rigi
 and recorded/synchronous regressions with synchronization validation enabled.
 The normalization regression also checks strided reduction parts, an incomplete final
 block, fixed vertices, zero gradients, and gradient scales from 1e-20 to 1e20.
-The real-time smooth-normal configuration passed all 25 NeDO tests locally, including
-17 Vulkan tests with synchronization validation enabled and no validation errors.
+The real-time configurations passed all 27 NeDO tests locally, including
+19 Vulkan tests with synchronization validation enabled and no validation errors.
 The coupled-contact regression also checks the physical budget, full visual density,
 bounded edge stretch, and alternating full-resolution and interpolated smooth normals.
 All thirteen mesh presets check finite unit normals through the same rendering path
@@ -352,6 +352,20 @@ window size. Median frame intervals were about 16.6 ms, with p95 about 17–18 m
 The interpolated smooth-normal path also retained 60 FPS in a closer inspection view.
 These measurements retain the original visual mesh density, use the 105-by-105
 physical cage, and use two substeps with four learned iterations each.
+
+The three-layer sphere retains all 8,427 physical vertices and 33,075 render vertices
+(64,896 triangles). It uses two substeps and three learned iterations per substep.
+Its eight strain sweeps remain enabled. Ordered layer projection runs once, after the
+last strain sweep, rather than four times per substep. Other presets retain their
+existing layer-projection frequency. VT and EE self-contact remain enabled.
+
+On the same Debug Editor setup, this raised the three-layer sphere from about 33 FPS
+to 58–60 FPS, with median frame intervals near 16.7 ms in the 60 FPS windows. A
+600-frame regression checks the original mesh counts, finite positions, sphere
+clearance, bounded local edge stretch, and at least 6 mm of ordered layer separation
+across rays above the sphere after settling. Lower iteration counts change the exact
+wrinkle trajectories. The spinning sphere can eventually slide the cloth off in both
+the original and optimized configurations.
 
 Earlier contact-fix measurements recorded 57–59 FPS for ABD Box + Cloth and 26–27 FPS
 for the 209-by-209 coupled hammock after neural scheduling optimizations. The
@@ -380,7 +394,8 @@ the catalog after each measurement window.
 Runtime mesh import from the asset browser, training, FP16/cooperative-matrix
 acceleration, and full trajectory parity with upstream are outside this integration.
 The mesh examples use six learned iterations, the browser demo's default budget,
-except for the coupled hammock's four-iteration real-time budget. The earlier dense-cloth
+except for the coupled hammock's four-iteration budget and the three-layer sphere's
+three-iteration budget. The earlier dense-cloth
 tab uses its existing bounded strain-projection settings. Broadphase pair buffers use the
 native initial-capacity policy, bounded by the device storage-buffer limit.
 

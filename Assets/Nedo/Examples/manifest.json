@@ -5,6 +5,10 @@
   "revision": "f75915d6b3a58e9aceff3924bcd55795c2e20c84",
   "iterations": 6,
   "stepOverrides": {
+    "sphere3": {
+      "substeps": 2,
+      "iterations": 3
+    },
     "hammock2way": {
       "substeps": 2,
       "iterations": 4
@@ -75,7 +79,7 @@
       "id": "sphere3",
       "file": "sphere3.nedoscene",
       "bytes": 5113175,
-      "sha256": "47888ea061bfd9de26f6d41612098c1acf04faee7a8853d74fc0c6b049c31d63"
+      "sha256": "725cfda93c6cc58b319886295f22582a7e72012a2ba11fb6f2874adfce753e07"
     },
     {
       "id": "stress",
