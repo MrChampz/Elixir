@@ -233,7 +233,7 @@ namespace Elixir::Nedo
             uint32_t analyticProject = 4;
             s.Run(command, "dat_ops", vertices, &analyticProject, sizeof(analyticProject));
             project();
-            if (s.ClothLayers > 1)
+            if (!s.StrainRanges.empty())
             {
                 for (uint32_t sweep = 0; sweep < 8; ++sweep)
                 {

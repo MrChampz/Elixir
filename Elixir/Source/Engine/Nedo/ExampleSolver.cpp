@@ -185,7 +185,8 @@ namespace Elixir::Nedo
                     std::max(ClothLayers, uint32_t(std::clamp(rest[i], 0.0f, 7.0f)) + 1);
         }
         std::vector<glm::uvec2> strainEdges;
-        if (ClothLayers > 1)
+        // Repeated sphere contacts also need strain control around the curtain pins.
+        if (ClothLayers > 1 || Asset.HasFeature(EExampleFeature::SwingingSphere))
         {
             std::vector<uint32_t> colors(n, 0);
             std::array<std::vector<glm::uvec2>, 32> groups;

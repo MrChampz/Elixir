@@ -376,6 +376,86 @@ TEST(VulkanShaderTest, NedoRecordedExamplesMatchSynchronousSteps)
         EXPECT_LT(glm::distance(actual[i], expected[i]), 1e-5f);
 }
 
+TEST(VulkanShaderTest, NedoCurtainRemainsStableThroughSphereReturn)
+{
+    const auto directory =
+        std::filesystem::path(__FILE__).parent_path() / "../../../../Assets/Nedo";
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ShaderLoader loader(context);
+    ASSERT_TRUE(context->RunRenderTaskAndWait(
+        [&]
+        {
+            const auto solver = ExampleSolver::Create(
+                *context,
+                loader,
+                directory / "Examples/curtain.nedoscene",
+                directory / "tiny_nedo_v3_w32.f32.bin"
+            );
+            ASSERT_TRUE(solver);
+            const auto rest = solver->GetAsset().GetPositions();
+            const auto indices = solver->GetAsset().GetIndices();
+            std::vector<glm::vec4> positions(rest.size() / 4);
+            for (uint32_t frame = 0; frame < 720; ++frame)
+            {
+                ASSERT_TRUE(solver->Step(1.0f / 60));
+                SCOPED_TRACE(frame);
+                ASSERT_TRUE(solver->ReadPositions(positions));
+                float maximumStretch = 0;
+                float minimumGap = INFINITY;
+                for (size_t i = 0; i < indices.size(); i += 3)
+                    for (uint32_t edge = 0; edge < 3; ++edge)
+                    {
+                        const uint32_t a = indices[i + edge];
+                        const uint32_t b = indices[i + (edge + 1) % 3];
+                        const glm::vec3 ra{rest[a * 4], rest[a * 4 + 1], rest[a * 4 + 2]};
+                        const glm::vec3 rb{rest[b * 4], rest[b * 4 + 1], rest[b * 4 + 2]};
+                        maximumStretch = std::max(
+                            maximumStretch,
+                            glm::distance(glm::vec3(positions[a]), glm::vec3(positions[b])) /
+                                glm::distance(ra, rb)
+                        );
+                    }
+                for (const auto& position : positions)
+                {
+                    ASSERT_TRUE(std::isfinite(position.x) && std::isfinite(position.y) &&
+                                std::isfinite(position.z));
+                    minimumGap = std::min(
+                        minimumGap,
+                        glm::distance(
+                            glm::vec3(position),
+                            glm::vec3(solver->GetFrame().Sphere)
+                        ) - solver->GetFrame().Sphere.w
+                    );
+                }
+                ASSERT_LT(maximumStretch, 2.5f);
+                ASSERT_GE(minimumGap, .0041f);
+                if (frame % 30 != 29)
+                    continue;
+                const auto command = context->GetUploadCommandBuffer();
+                command->Begin();
+                solver->RecordSurface(command, {0, 1, 2}, false);
+                command->Flush();
+                const auto& surface = solver->GetSurface();
+                const auto normals =
+                    ReadFloats(*context, surface.Normals, size_t(surface.VertexCount) * 4);
+                ASSERT_EQ(normals.size(), size_t(surface.VertexCount) * 4);
+                for (size_t vertex = 0; vertex < surface.VertexCount; ++vertex)
+                {
+                    const size_t offset = vertex * 4;
+                    const glm::vec3 normal{
+                        normals[offset],
+                        normals[offset + 1],
+                        normals[offset + 2]
+                    };
+                    ASSERT_TRUE(std::isfinite(normal.x) && std::isfinite(normal.y) &&
+                                std::isfinite(normal.z));
+                    ASSERT_NEAR(glm::length(normal), 1.0f, .0001f);
+                }
+            }
+        }
+    ));
+}
+
 TEST(VulkanShaderTest, NedoAnalyticColliderCanBeHeldThrownAndReset)
 {
     const auto directory =

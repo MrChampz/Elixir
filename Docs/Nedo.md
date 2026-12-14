@@ -265,8 +265,9 @@ ray-triangle contacts along the support normal to preserve separation near share
 obstacles without alternating corrections from folded face normals. Rigid-body projection
 uses the body's final integrated pose. Floor support uses the box's actual oriented
 extent in that pose, so an approximate bounding radius cannot hold it above the cloth.
-Colored edge constraints bound stretch in layered cloth without shared-vertex writes
-inside a dispatch.
+Colored edge constraints bound stretch in layered cloth and the swinging-sphere curtain
+without shared-vertex writes inside a dispatch. The curtain uses the same eight projection
+sweeps per substep to prevent repeated sphere contacts from stretching its pinned edges.
 
 Render refinement bounds smoothing displacement and projects generated vertices
 against current analytic and rigid colliders. Analytic box scenes use one extra edge
@@ -342,7 +343,8 @@ All thirteen mesh presets check finite unit normals through the same rendering p
 used by the Editor, including solids with unused interior vertices. The coupled cloth
 also checks normal variation across its bends. The final
 600-step contact regression retains the 1.2 mm gap limit and 0.1 mm face-penetration
-tolerance.
+tolerance. A 720-frame curtain regression covers repeated sphere returns, bounds physical
+edge lengths, preserves sphere clearance, and checks finite unit render normals.
 
 The final coupled-hammock check sustained 60 FPS and 60 fixed simulation steps per
 second in the Debug Editor on Apple M5/macOS/MoltenVK, at its default camera and
