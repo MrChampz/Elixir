@@ -115,16 +115,17 @@ namespace Elixir::Nedo
          */
         void RecordSurface(const Ref<CommandBuffer>& command, const glm::vec3& camera);
         /**
-         * @brief Records surface geometry with optional smooth-normal generation.
+         * @brief Records surface geometry with full or interpolated smooth normals.
          * @param command Recording command buffer receiving the surface commands.
          * @param camera World-space camera position for ribbon facing.
-         * @param generateNormals Rebuilds smooth normals; disable when the renderer derives
-         * them from the generated geometry.
+         * @param fullResolutionNormals Gathers final-mesh normals when true. When false,
+         * collision-refined surfaces interpolate normals from their base mesh. Other surfaces
+         * still gather final-mesh normals.
          */
         void RecordSurface(
             const Ref<CommandBuffer>& command,
             const glm::vec3& camera,
-            bool generateNormals
+            bool fullResolutionNormals
         );
         /**
          * @brief Reads current simulation positions and masses for diagnostics or picking.

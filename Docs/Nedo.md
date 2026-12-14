@@ -282,12 +282,15 @@ Legacy assets without that record retain their existing surface behavior. Surfac
 uniforms have their own retired-frame slots, including when the simulation is paused or reset.
 
 Non-tearing surfaces use indexed drawing so shared vertices can reuse vertex shading.
-Tearing retains the triangle-pulling path and per-face visibility. For surfaces with
-at least one million vertices, the Editor derives face normals from world-position
-pixel derivatives. This removes the full-resolution normal-gather pass without
-reducing the rendered mesh. Other surfaces retain smooth vertex normals. The
-three-argument `RecordSurface` overload can omit smooth normals for renderers that
-derive them; the original two-argument overload still generates them.
+Tearing retains the triangle-pulling path and per-face visibility. For collision-refined
+surfaces with at least one million vertices, the Editor gathers area-weighted smooth
+normals on the base render mesh and interpolates them through the contact subdivisions.
+Normal interpolation shares the position-refinement dispatches. The dense hammock
+therefore gathers normals at 43,681 base vertices instead of 2,772,225 final vertices,
+while retaining smooth per-vertex lighting on the full visual mesh. The geometry and
+contact projection are unchanged. Other surfaces retain full-resolution smooth normals.
+The three-argument `RecordSurface` overload selects full-resolution or interpolated
+normals; the original two-argument overload retains full-resolution generation.
 
 `SmokeSolver` ports the browser's RK2 semi-Lagrangian advection, plume emitter,
 buoyancy, vorticity confinement, boundary masks, Poisson residual, learned pressure
@@ -327,16 +330,19 @@ The floor-support fix also passes its rigid-only regression and the coupled rigi
 and recorded/synchronous regressions with synchronization validation enabled.
 The normalization regression also checks strided reduction parts, an incomplete final
 block, fixed vertices, zero gradients, and gradient scales from 1e-20 to 1e20.
-After the neural scheduling changes, all 25 NeDO tests passed locally, including
+The real-time smooth-normal configuration passed all 25 NeDO tests locally, including
 17 Vulkan tests with synchronization validation enabled and no validation errors.
 The coupled-contact regression also checks the physical budget, full visual density,
-bounded edge stretch, and alternating surface generation with and without smooth normals. The final
+bounded edge stretch, and alternating full-resolution and interpolated smooth normals.
+The interpolated normals are checked for finite components, unit length, and variation
+across the bent cloth. The final
 600-step contact regression retains the 1.2 mm gap limit and 0.1 mm face-penetration
 tolerance.
 
 The final coupled-hammock check sustained 60 FPS and 60 fixed simulation steps per
 second in the Debug Editor on Apple M5/macOS/MoltenVK, at its default camera and
-window size. Median frame intervals were about 16.6 ms, with p95 about 17.1 ms.
+window size. Median frame intervals were about 16.6 ms, with p95 about 17–18 ms.
+The interpolated smooth-normal path also retained 60 FPS in a closer inspection view.
 These measurements retain the original visual mesh density, use the 105-by-105
 physical cage, and use two substeps with four learned iterations each.
 

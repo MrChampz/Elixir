@@ -119,10 +119,19 @@ namespace Elixir::Nedo
         {
             Ref<ComputePipeline> Pipeline;
             Ref<DynamicStorageBuffer> Positions;
+            /** Unit world-space normals interpolated from the preceding level. */
+            Ref<DynamicStorageBuffer> Normals;
             uint32_t VertexCount = 0;
         };
         std::vector<SCollisionSurfaceStage> CollisionSurfaceStages;
         uint32_t BaseSurfaceVertexCount = 0;
+        /** Computes smooth normals before contact subdivisions. */
+        Ref<ComputePipeline> SmoothNormalPipeline;
+        Ref<DynamicStorageBuffer> BaseSurfaceNormals;
+        /**
+         * Base triangle and CSR streams plus face areas, retained for normal gathering.
+         */
+        std::array<Ref<DynamicStorageBuffer>, 4> BaseNormalInputs;
         Ref<Image> VoxelImage;
         Ref<Sampler> VoxelSampler;
         std::optional<FoldingPolicy> Policy;

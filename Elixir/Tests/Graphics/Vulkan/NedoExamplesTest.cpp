@@ -642,6 +642,37 @@ TEST(VulkanShaderTest, NedoRigidFinalPoseDoesNotPierceClothOrItsRefinedTriangles
                 command->Flush();
                 const auto& surface = solver->GetSurface();
                 const auto vertices = ReadSurface(*context, surface);
+                if (frame == 30)
+                {
+                    const auto normals = ReadFloats(
+                        *context,
+                        surface.Normals,
+                        size_t(surface.VertexCount) * 4
+                    );
+                    ASSERT_EQ(normals.size(), size_t(surface.VertexCount) * 4);
+                    float minimumLength = INFINITY, maximumLength = 0, maximumTilt = 0;
+                    for (size_t vertex = 0; vertex < surface.VertexCount; ++vertex)
+                    {
+                        const size_t offset = vertex * 4;
+                        const glm::vec3 normal{
+                            normals[offset],
+                            normals[offset + 1],
+                            normals[offset + 2]
+                        };
+                        ASSERT_TRUE(std::isfinite(normal.x) && std::isfinite(normal.y) &&
+                                    std::isfinite(normal.z));
+                        minimumLength = std::min(minimumLength, glm::length(normal));
+                        maximumLength = std::max(maximumLength, glm::length(normal));
+                        maximumTilt = std::max(
+                            maximumTilt,
+                            normal.x * normal.x + normal.z * normal.z
+                        );
+                        ASSERT_EQ(normals[offset + 3], 0.0f);
+                    }
+                    EXPECT_NEAR(minimumLength, 1.0f, .0001f);
+                    EXPECT_NEAR(maximumLength, 1.0f, .0001f);
+                    EXPECT_GT(maximumTilt, .1f);
+                }
                 // Original IDs let us measure the visible contact gap independently of the
                 // larger numerical collision envelope used by the solver.
                 ASSERT_GE(vertices.size(), physical.size());

@@ -22,12 +22,6 @@ float4 main(Input input) : SV_Target0
     if (input.Mode == 0 && pc.Modes.z != 0 && faceAreas[input.Face] <= 0)
         discard;
     float3 n = normalize(input.Normal);
-    if (input.Mode == 0 && (pc.Modes.w & 2) != 0)
-    {
-        float3 geometric = cross(ddx(input.World), ddy(input.World));
-        if (dot(geometric, geometric) > 1e-20)
-            n = normalize(geometric);
-    }
     float light = .28 + .72 * abs(dot(n, normalize(float3(.3, .85, .4))));
     float3 color = input.Color;
     if (input.Mode == 1 && pc.Modes.w != 0)
