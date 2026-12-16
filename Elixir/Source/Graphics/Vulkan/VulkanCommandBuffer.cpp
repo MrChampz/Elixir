@@ -101,6 +101,28 @@ namespace Elixir::Vulkan
         vkCmdDispatch(m_CommandBuffer, groupCountX, groupCountY, groupCountZ);
     }
 
+    void VulkanCommandBuffer::DispatchIndirect(
+        const Ref<Buffer>& commands,
+        const uint32_t offset
+    )
+    {
+        if (!commands || !commands->IsValid() ||
+            !HasAnyFlags(commands->GetUsage(), EBufferUsage::IndirectBuffer) ||
+            offset % 4 != 0 || commands->GetSize() < sizeof(VkDispatchIndirectCommand) ||
+            offset > commands->GetSize() - sizeof(VkDispatchIndirectCommand))
+        {
+            EE_CORE_ERROR("Indirect dispatch requires a valid, aligned command buffer range.");
+            return;
+        }
+        const auto buffer = TryToGetVulkanBuffer(commands.get());
+        if (buffer == VK_NULL_HANDLE)
+        {
+            EE_CORE_ERROR("Indirect dispatch could not resolve its Vulkan buffer.");
+            return;
+        }
+        vkCmdDispatchIndirect(m_CommandBuffer, buffer, offset);
+    }
+
     void VulkanCommandBuffer::BeginRendering(const SRenderingInfo& info)
     {
         EE_PROFILE_ZONE_SCOPED()
@@ -143,6 +165,25 @@ namespace Elixir::Vulkan
     {
         EE_PROFILE_ZONE_SCOPED()
         vkCmdDraw(m_CommandBuffer, vertexCount, instanceCount, firstVertex, firstInstance);
+    }
+
+    void VulkanCommandBuffer::DrawIndirect(const Ref<Buffer>& commands, const uint32_t offset)
+    {
+        if (!commands || !commands->IsValid() ||
+            !HasAnyFlags(commands->GetUsage(), EBufferUsage::IndirectBuffer) ||
+            offset % 4 != 0 || commands->GetSize() < sizeof(VkDrawIndirectCommand) ||
+            offset > commands->GetSize() - sizeof(VkDrawIndirectCommand))
+        {
+            EE_CORE_ERROR("Indirect drawing requires a valid, aligned command buffer range.");
+            return;
+        }
+        const auto buffer = TryToGetVulkanBuffer(commands.get());
+        if (buffer == VK_NULL_HANDLE)
+        {
+            EE_CORE_ERROR("Indirect drawing could not resolve its Vulkan buffer.");
+            return;
+        }
+        vkCmdDrawIndirect(m_CommandBuffer, buffer, offset, 1, sizeof(VkDrawIndirectCommand));
     }
 
     void VulkanCommandBuffer::DrawIndexed(

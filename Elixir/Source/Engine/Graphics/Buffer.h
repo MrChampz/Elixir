@@ -394,6 +394,15 @@ namespace Elixir
             const void* data = nullptr
         );
 
+        /**
+         * @brief Create a host-visible storage buffer with explicit transfer usage flags.
+         * @param context Graphics context that owns the buffer.
+         * @param info Storage usage and required host-visible, coherent memory properties.
+         * @return An empty reference if storage or required memory flags are missing.
+         */
+        static Ref<DynamicStorageBuffer>
+        Create(const GraphicsContext* context, const SBufferCreateInfo& info);
+
         static SBufferCreateInfo CreateBufferInfo(size_t size, const void* data);
 
     protected:

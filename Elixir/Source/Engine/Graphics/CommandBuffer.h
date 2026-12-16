@@ -39,6 +39,14 @@ namespace Elixir
             uint32_t groupCountZ = 1
         ) = 0;
 
+        /**
+         * @brief Dispatch compute work from one three-uint indirect command.
+         * @param commands Buffer with IndirectBuffer usage and published dispatch counts.
+         * @param offset Four-byte-aligned offset of the command in bytes.
+         * @pre Record outside a rendering scope after publishing indirect writes.
+         */
+        virtual void DispatchIndirect(const Ref<Buffer>& commands, uint32_t offset = 0);
+
         /** Drawing methods **/
 
         virtual void BeginRendering(const SRenderingInfo& info) = 0;
@@ -58,6 +66,14 @@ namespace Elixir
             uint32_t vertexOffset = 0,
             uint32_t firstInstance = 0
         ) = 0;
+
+        /**
+         * @brief Draw from one four-uint non-indexed indirect command.
+         * @param commands Buffer with IndirectBuffer usage, visible to DrawIndirect reads.
+         * @param offset Byte offset of the command; must be aligned to four bytes.
+         * @pre Record inside a rendering scope after publishing indirect writes.
+         */
+        virtual void DrawIndirect(const Ref<Buffer>& commands, uint32_t offset = 0);
 
         /** Set methods **/
 

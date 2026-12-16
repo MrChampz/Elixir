@@ -32,6 +32,13 @@ namespace Elixir::Vulkan
             uint32_t groupCountZ
         ) override;
 
+        /**
+         * @brief Dispatch compute work from one validated Vulkan indirect command.
+         * @param commands Buffer with IndirectBuffer usage and published counts.
+         * @param offset Four-byte-aligned command offset in bytes.
+         */
+        void DispatchIndirect(const Ref<Buffer>& commands, uint32_t offset = 0) override;
+
         /** Drawing methods **/
 
         void BeginRendering(const SRenderingInfo& info) override;
@@ -51,6 +58,13 @@ namespace Elixir::Vulkan
             uint32_t vertexOffset,
             uint32_t firstInstance
         ) override;
+
+        /**
+         * @brief Draw from one validated Vulkan indirect command.
+         * @param commands Buffer with IndirectBuffer usage and a published command.
+         * @param offset Four-byte-aligned byte offset of the command.
+         */
+        void DrawIndirect(const Ref<Buffer>& commands, uint32_t offset = 0) override;
 
         /** Set methods **/
 

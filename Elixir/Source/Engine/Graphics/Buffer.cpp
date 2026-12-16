@@ -552,6 +552,25 @@ namespace Elixir
         }
     }
 
+    Ref<DynamicStorageBuffer>
+    DynamicStorageBuffer::Create(const GraphicsContext* context, const SBufferCreateInfo& info)
+    {
+        if (!context || info.Buffer.Size == 0 ||
+            !HasAnyFlags(info.Usage, EBufferUsage::StorageBuffer) ||
+            !HasAnyFlags(info.AllocationInfo.RequiredFlags, EMemoryProperty::HostVisible) ||
+            !HasAnyFlags(info.AllocationInfo.RequiredFlags, EMemoryProperty::HostCoherent))
+        {
+            EE_CORE_ERROR("Dynamic storage requires storage usage and coherent host memory.");
+            return nullptr;
+        }
+        if (context->GetAPI() != EGraphicsAPI::Vulkan)
+        {
+            EE_CORE_ERROR("Dynamic storage does not support the requested graphics API.");
+            return nullptr;
+        }
+        return CreateRef<Vulkan::VulkanDynamicStorageBuffer>(context, info);
+    }
+
     SBufferCreateInfo DynamicStorageBuffer::CreateBufferInfo(const size_t size, const void* data)
     {
         return {
