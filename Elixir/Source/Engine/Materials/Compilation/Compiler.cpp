@@ -23,9 +23,30 @@ namespace Elixir::Materials::Compilation
 
                 const fs::path bin = fs::path(sdk) / "bin" / "dxc";
                 if (fs::exists(bin)) return bin;
+
+                const fs::path windows = fs::path(sdk) / "Bin" / "dxc.exe";
+                if (fs::exists(windows)) return windows;
             }
 
             return "dxc"; // rely on PATH
+        }
+
+        /**
+         * @brief Run a shell command and wait for it to finish.
+         *
+         * On Windows, cmd.exe removes the outermost quotes of the command line. An extra pair
+         * keeps the quotes around the program and file paths intact.
+         *
+         * @param command Command line with its paths already quoted.
+         * @return True when the command exits with code zero.
+         */
+        bool RunCommand(const std::string& command)
+        {
+#ifdef _WIN32
+            return std::system(("\"" + command + "\"").c_str()) == 0;
+#else
+            return std::system(command.c_str()) == 0;
+#endif
         }
 
         std::string ReadFile(const fs::path& path)
@@ -211,7 +232,7 @@ namespace Elixir::Materials::Compilation
                 "\"" + dxc.string() + "\" -spirv -T " + std::string(profile) + " -E main \""
                 + sourcePath.string() + "\" -Fo \"" + spvPath.string() + "\"";
 
-            return std::system(cmd.c_str()) == 0 && fs::exists(spvPath);
+            return RunCommand(cmd) && fs::exists(spvPath);
         };
 
         if (!compileStage(
@@ -306,7 +327,7 @@ namespace Elixir::Materials::Compilation
                 "\"" + dxc.string() + "\" -spirv -T " + std::string(profile) + " -E main \""
                 + sourcePath.string() + "\" -Fo \"" + spvPath.string() + "\"";
 
-            return std::system(cmd.c_str()) == 0 && fs::exists(spvPath);
+            return RunCommand(cmd) && fs::exists(spvPath);
         };
 
         if (!compileStage(
@@ -408,7 +429,7 @@ namespace Elixir::Materials::Compilation
                 "\"" + dxc.string() + "\" -spirv -T " + std::string(profile) + " -E main \""
                 + sourcePath.string() + "\" -Fo \"" + spvPath.string() + "\"";
 
-            return std::system(cmd.c_str()) == 0 && fs::exists(spvPath);
+            return RunCommand(cmd) && fs::exists(spvPath);
         };
 
         if (!compileStage(
@@ -509,7 +530,7 @@ namespace Elixir::Materials::Compilation
                 "\"" + dxc.string() + "\" -spirv -T " + std::string(profile) + " -E main \""
                 + sourcePath.string() + "\" -Fo \"" + spvPath.string() + "\"";
 
-            return std::system(cmd.c_str()) == 0 && fs::exists(spvPath);
+            return RunCommand(cmd) && fs::exists(spvPath);
         };
 
         if (!compileStage(
