@@ -843,13 +843,16 @@ namespace Elixir
             // Append one triangle section and its skin attributes.
             bool LoadPrimitive(const fastgltf::Primitive& primitive, const bool skinned)
             {
-                if (!primitive.targets.empty() ||
-                    primitive.findAttribute("JOINTS_1") != primitive.attributes.end() ||
+                if (primitive.findAttribute("JOINTS_1") != primitive.attributes.end() ||
                     primitive.findAttribute("WEIGHTS_1") != primitive.attributes.end())
                 {
-                    ReportError("Morph targets and additional influence sets are not supported.");
+                    ReportError("Additional influence sets are not supported.");
                     return false;
                 }
+
+                // Morph targets are not animated yet, so the base shape is used without them.
+                if (!primitive.targets.empty())
+                    EE_CORE_WARN("glTF mesh import ignores {} morph targets.", primitive.targets.size())
 
                 SPrimitiveData surface;
                 if (!ReadPrimitive(primitive, surface)) return false;
