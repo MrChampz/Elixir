@@ -133,9 +133,14 @@ namespace Elixir::Renderer
      * tracks hazards and removes passes that do not contribute to marked outputs or
      * NeverCull passes. Execution preserves declaration order for retained passes.
      *
-     * Use this object on one thread. Callbacks record and submit commands using existing
-     * graphics APIs and must provide all GPU barriers and transitions. The graph retains
-     * imports until destruction; callers must retain them until GPU work has completed.
+     * Callbacks record and submit commands using existing graphics APIs and must provide
+     * all GPU barriers and transitions. The graph retains imports until destruction;
+     * callers must retain them until GPU work has completed.
+     *
+     * Invalid use logs one error and fails the graph; a failed graph ignores later calls
+     * and never invokes callbacks.
+     *
+     * @thread_safety Use this object on one thread.
      */
     class ELIXIR_API RenderGraph final
     {
@@ -177,16 +182,14 @@ namespace Elixir::Renderer
         /**
          * @brief Preserves the final written version of an image.
          * @param handle Image whose final contents are observable after execution.
-         * @return True when the handle was accepted.
          */
-        bool MarkExternalOutput(RGImageHandle handle);
+        void MarkExternalOutput(RGImageHandle handle);
 
         /**
          * @brief Preserves the final written version of a buffer.
          * @param handle Buffer whose final contents are observable after execution.
-         * @return True when the handle was accepted.
          */
-        bool MarkExternalOutput(RGBufferHandle handle);
+        void MarkExternalOutput(RGBufferHandle handle);
 
         /**
          * @brief Adds a deferred callback and its explicit resource accesses.
@@ -205,15 +208,13 @@ namespace Elixir::Renderer
 
         /**
          * @brief Validates all passes and computes dependencies and pass culling.
-         * @return True when the graph is ready; no callback is invoked on failure.
+         *
+         * A failed graph never invokes callbacks.
          */
-        bool Compile();
+        void Compile();
 
-        /**
-         * @brief Compiles if needed and invokes each retained callback once, sequentially.
-         * @return False on validation, callback failure, reentry, or repeated execution.
-         */
-        bool Execute();
+        /** @brief Compiles if needed and invokes each retained callback once, sequentially. */
+        void Execute();
 
         /**
          * @brief Returns pass information in declaration order.
@@ -221,34 +222,13 @@ namespace Elixir::Renderer
          */
         std::span<const SRGPassInfo> GetPasses() const { return m_PassInfos; }
 
-        /** @brief Returns the first graph error, or an empty view on success. */
-        std::string_view GetError() const { return m_Error; }
-
         /** @brief Reports whether a compiled plan is available before execution. */
         bool IsCompiled() const { return m_State == EState::Compiled; }
 
-        /**
-         * @brief Prevents copies from sharing graph-local handle identities.
-         * @param source Graph that cannot be copied.
-         */
         RenderGraph(const RenderGraph& source) = delete;
-
-        /**
-         * @brief Prevents assignment from replacing a graph's handle identity.
-         * @param source Graph that cannot be copied.
-         */
         RenderGraph& operator=(const RenderGraph& source) = delete;
 
-        /**
-         * @brief Keeps callback contexts associated with a stable graph object.
-         * @param source Graph that cannot be moved.
-         */
         RenderGraph(RenderGraph&& source) = delete;
-
-        /**
-         * @brief Keeps callback contexts associated with a stable graph object.
-         * @param source Graph that cannot be moved.
-         */
         RenderGraph& operator=(RenderGraph&& source) = delete;
 
     private:
@@ -285,7 +265,7 @@ namespace Elixir::Renderer
         /**
          * @brief Rejects changes after setup has finished.
          * @return True while the graph accepts declarations; otherwise false after
-         * recording a graph error.
+         * failing the graph.
          */
         bool EnsureBuilding();
 
@@ -299,19 +279,7 @@ namespace Elixir::Renderer
          */
         template <typename T>
         requires (std::same_as<T, SRGImageTag> || std::same_as<T, SRGBufferTag>)
-        bool ValidateHandle(SHandle<T> handle)
-        {
-            constexpr auto type = std::same_as<T, SRGImageTag>
-                ? EResourceType::Image
-                : EResourceType::Buffer;
-
-            if (handle.Generation != m_Generation ||
-                handle.Index >= m_Resources.size() ||
-                m_Resources[handle.Index].Type != type)
-                return Fail("Resource handle is invalid, foreign, or has the wrong type.");
-
-            return true;
-        }
+        bool ValidateHandle(SHandle<T> handle);
 
         /**
          * @brief Checks whether an imported GPU resource remains available.
@@ -326,11 +294,22 @@ namespace Elixir::Renderer
         bool ValidatePassResources(uint32_t passIndex);
 
         /**
-         * @brief Records the first failure and disables graph execution.
+         * @brief Resolves a resource declared by the active pass.
+         * @tparam T Tag that identifies an image or buffer handle.
+         * @param passIndex Pass whose callback requests the resource.
+         * @param handle Typed resource handle declared by that pass.
+         * @return The resource record, or null after failing the graph.
+         */
+        template <typename T>
+        requires (std::same_as<T, SRGImageTag> || std::same_as<T, SRGBufferTag>)
+        const SResource* ResolvePassResource(uint32_t passIndex, SHandle<T> handle);
+
+        /**
+         * @brief Logs the first failure and disables graph execution.
          * @param message Diagnostic failure description.
          * @return False for use by validating operations.
          */
-        bool Fail(std::string message);
+        bool Fail(std::string_view message);
 
         uint32_t m_Generation = 0;
         EState m_State = EState::Building;
@@ -338,7 +317,5 @@ namespace Elixir::Renderer
         std::vector<SResource> m_Resources;
         std::vector<SPass> m_Passes;
         std::vector<SRGPassInfo> m_PassInfos;
-
-        std::string m_Error;
     };
 }

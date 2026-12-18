@@ -8,6 +8,14 @@ namespace Elixir::Renderer
 {
     namespace
     {
+#ifdef EE_DEBUG
+        /** Enables checks that detect misuse but are not needed to prevent crashes. */
+        constexpr bool FullValidation = true;
+#else
+        /** Enables checks that detect misuse but are not needed to prevent crashes. */
+        constexpr bool FullValidation = false;
+#endif
+
         std::atomic<uint64_t> NextGraphGeneration{ 1 };
 
         /**
@@ -39,48 +47,18 @@ namespace Elixir::Renderer
 
     Ref<Image> RenderGraphPassContext::GetImage(const RGImageHandle handle) const
     {
-        if (m_Graph.m_State != RenderGraph::EState::Executing ||
-            m_Graph.m_ActivePass != m_PassIndex)
-        {
-            m_Graph.Fail("Graph resources can only be resolved inside the active callback.");
-            return nullptr;
-        }
+        const auto* resource = m_Graph.ResolvePassResource(m_PassIndex, handle);
+        if (!resource) return nullptr;
 
-        if (!m_Graph.ValidateHandle(handle) ||
-            !m_Graph.ValidateResource(m_Graph.m_Resources[handle.Index]))
-            return nullptr;
-
-        for (const auto& access : m_Graph.m_Passes[m_PassIndex].Parameters.Images)
-        {
-            if (access.Image.Index == handle.Index)
-                return m_Graph.m_Resources[handle.Index].Image;
-        }
-
-        m_Graph.Fail("Pass tried to resolve an undeclared image.");
-        return nullptr;
+        return resource->Image;
     }
 
     Ref<Buffer> RenderGraphPassContext::GetBuffer(const RGBufferHandle handle) const
     {
-        if (m_Graph.m_State != RenderGraph::EState::Executing ||
-            m_Graph.m_ActivePass != m_PassIndex)
-        {
-            m_Graph.Fail("Graph resources can only be resolved inside the active callback.");
-            return nullptr;
-        }
+        const auto* resource = m_Graph.ResolvePassResource(m_PassIndex, handle);
+        if (!resource) return nullptr;
 
-        if (!m_Graph.ValidateHandle(handle) ||
-            !m_Graph.ValidateResource(m_Graph.m_Resources[handle.Index]))
-            return nullptr;
-
-        for (const auto& access : m_Graph.m_Passes[m_PassIndex].Parameters.Buffers)
-        {
-            if (access.Buffer.Index == handle.Index)
-                return m_Graph.m_Resources[handle.Index].Buffer;
-        }
-
-        m_Graph.Fail("Pass tried to resolve an undeclared buffer.");
-        return nullptr;
+        return resource->Buffer;
     }
 
     RenderGraphPassContext::RenderGraphPassContext(
@@ -125,7 +103,7 @@ namespace Elixir::Renderer
             if (m_Resources[index].Image != image)
                 continue;
 
-            if (m_Resources[index].Contents != contents)
+            if (FullValidation && m_Resources[index].Contents != contents)
             {
                 Fail("Repeated image imports must agree on their initial contents.");
                 return {};
@@ -162,9 +140,15 @@ namespace Elixir::Renderer
         if (!EnsureBuilding())
             return {};
 
-        if (!buffer || !buffer->IsValid() || buffer->GetSize() == 0)
+        if (!buffer || !buffer->IsValid())
         {
-            Fail("ImportBuffer requires a valid nonempty buffer.");
+            Fail("ImportBuffer requires a valid buffer.");
+            return {};
+        }
+
+        if (FullValidation && buffer->GetSize() == 0)
+        {
+            Fail("ImportBuffer requires a nonempty buffer.");
             return {};
         }
 
@@ -173,7 +157,7 @@ namespace Elixir::Renderer
             if (m_Resources[index].Buffer != buffer)
                 continue;
 
-            if (m_Resources[index].Contents != contents)
+            if (FullValidation && m_Resources[index].Contents != contents)
             {
                 Fail("Repeated buffer imports must agree on their initial contents.");
                 return {};
@@ -201,33 +185,33 @@ namespace Elixir::Renderer
         return { index, m_Generation };
     }
 
-    bool RenderGraph::MarkExternalOutput(const RGImageHandle handle)
+    void RenderGraph::MarkExternalOutput(const RGImageHandle handle)
     {
-        if (!EnsureBuilding() ||
-            !ValidateHandle(handle) ||
-            !ValidateResource(m_Resources[handle.Index]))
-            return false;
+        if (!EnsureBuilding() || !ValidateHandle(handle))
+            return;
+
+        if (FullValidation && !ValidateResource(m_Resources[handle.Index]))
+            return;
 
         m_Resources[handle.Index].ExternalOutput = true;
-        return true;
     }
 
-    bool RenderGraph::MarkExternalOutput(const RGBufferHandle handle)
+    void RenderGraph::MarkExternalOutput(const RGBufferHandle handle)
     {
-        if (!EnsureBuilding() ||
-            !ValidateHandle(handle) ||
-            !ValidateResource(m_Resources[handle.Index]))
-            return false;
+        if (!EnsureBuilding() || !ValidateHandle(handle))
+            return;
+
+        if (FullValidation && !ValidateResource(m_Resources[handle.Index]))
+            return;
 
         m_Resources[handle.Index].ExternalOutput = true;
-        return true;
     }
 
     RGPassHandle RenderGraph::AddPass(
         std::string name,
         SRGPassParameters parameters,
         RGExecutionFunc execute,
-        ERGPassFlags flags
+        const ERGPassFlags flags
     )
     {
         if (!EnsureBuilding())
@@ -243,7 +227,13 @@ namespace Elixir::Renderer
 
         const auto validate = [this, &declared](auto handle, const ERGAccess access)
         {
-            if (!ValidateHandle(handle) || !ValidateResource(m_Resources[handle.Index]))
+            if (!ValidateHandle(handle))
+                return false;
+
+            if constexpr (!FullValidation)
+                return true;
+
+            if (!ValidateResource(m_Resources[handle.Index]))
                 return false;
 
             if (access != ERGAccess::Read &&
@@ -289,12 +279,12 @@ namespace Elixir::Renderer
         return { index, m_Generation };
     }
 
-    bool RenderGraph::Compile()
+    void RenderGraph::Compile()
     {
 
     }
 
-    bool RenderGraph::Execute()
+    void RenderGraph::Execute()
     {
 
     }
@@ -305,6 +295,23 @@ namespace Elixir::Renderer
             return true;
 
         return Fail("Graph declarations cannot change after compilation or failure.");
+    }
+
+    template <typename T>
+    requires (std::same_as<T, SRGImageTag> || std::same_as<T, SRGBufferTag>)
+    bool RenderGraph::ValidateHandle(const SHandle<T> handle)
+    {
+        constexpr auto type = std::same_as<T, SRGImageTag>
+            ? EResourceType::Image
+            : EResourceType::Buffer;
+
+        if (handle.Index >= m_Resources.size() || m_Resources[handle.Index].Type != type)
+            return Fail("Resource handle is invalid or has the wrong type.");
+
+        if (FullValidation && handle.Generation != m_Generation)
+            return Fail("Resource handle belongs to another graph.");
+
+        return true;
     }
 
     bool RenderGraph::ValidateImports()
@@ -351,13 +358,57 @@ namespace Elixir::Renderer
         return true;
     }
 
-    bool RenderGraph::Fail(std::string message)
+    template <typename T>
+    requires (std::same_as<T, SRGImageTag> || std::same_as<T, SRGBufferTag>)
+    const RenderGraph::SResource* RenderGraph::ResolvePassResource(
+        const uint32_t passIndex,
+        const SHandle<T> handle
+    )
     {
-        if (m_Error.empty())
+        if (m_State != EState::Executing || m_ActivePass != passIndex)
         {
-            m_Error = std::move(message);
-            EE_CORE_ERROR("Render graph: {}", m_Error)
+            Fail("Graph resources can only be resolved inside the active callback.");
+            return nullptr;
         }
+
+        if (!ValidateHandle(handle) || !ValidateResource(m_Resources[handle.Index]))
+            return nullptr;
+
+        const auto* resource = &m_Resources[handle.Index];
+
+        if constexpr (!FullValidation)
+            return resource;
+
+        const auto& parameters = m_Passes[passIndex].Parameters;
+
+        if constexpr (std::same_as<T, SRGImageTag>)
+        {
+            for (const auto& access : parameters.Images)
+            {
+                if (access.Image.Index == handle.Index)
+                    return resource;
+            }
+
+            Fail("Pass tried to resolve an undeclared image.");
+        }
+        else
+        {
+            for (const auto& access : parameters.Buffers)
+            {
+                if (access.Buffer.Index == handle.Index)
+                    return resource;
+            }
+
+            Fail("Pass tried to resolve an undeclared buffer.");
+        }
+
+        return nullptr;
+    }
+
+    bool RenderGraph::Fail(const std::string_view message)
+    {
+        if (m_State != EState::Failed)
+            EE_CORE_ERROR("Render graph: {}", message)
 
         m_State = EState::Failed;
         return false;
