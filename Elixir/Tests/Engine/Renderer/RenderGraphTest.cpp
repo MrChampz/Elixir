@@ -411,11 +411,7 @@ TEST(RenderGraphTest, RejectsConflictingInitialContentsWithValidation)
     const auto image = CreateImage();
     EXPECT_TRUE(builder.RegisterExternalImage("Image", image).IsValid());
 
-    const auto alias = builder.RegisterExternalImage(
-        "Alias",
-        image,
-        ERGInitialContents::None
-    );
+    const auto alias = builder.RegisterExternalImage("Alias", image, ERGInitialContents::None);
     EXPECT_FALSE(alias.IsValid());
     EXPECT_FALSE(std::move(builder).Build());
 }

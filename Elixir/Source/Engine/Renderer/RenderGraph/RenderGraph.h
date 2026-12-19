@@ -94,8 +94,18 @@ namespace Elixir::Renderer
         RenderGraph(const RenderGraph&) = delete;
         RenderGraph& operator=(const RenderGraph&) = delete;
 
-        RenderGraph(RenderGraph&&) noexcept = default;
-        RenderGraph& operator=(RenderGraph&&) noexcept = default;
+        /**
+         * @brief Takes the passes and resources of another graph.
+         * @param other Graph to move from. Do not use it afterwards.
+         */
+        RenderGraph(RenderGraph&& other) noexcept = default;
+
+        /**
+         * @brief Replaces the passes and resources with those of another graph.
+         * @param other Graph to move from. Do not use it afterwards.
+         * @return This graph.
+         */
+        RenderGraph& operator=(RenderGraph&& other) noexcept = default;
 
     private:
         /** Registered resource that owns exactly one image or buffer. */

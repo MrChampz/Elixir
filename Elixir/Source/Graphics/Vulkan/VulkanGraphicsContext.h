@@ -1,5 +1,7 @@
 #pragma once
 
+#include <mutex>
+
 #include <Engine/Core/Window.h>
 #include <Engine/Core/DeletionQueue.h>
 #include <Engine/Core/Executor/Executor.h>
@@ -45,7 +47,18 @@ namespace Elixir::Vulkan
         void DrainRenderQueue() override;
         bool EnqueueRenderTask(std::function<void()> task) const override;
         bool RunRenderTaskAndWait(std::function<void()> task) const override;
+
+        /**
+         * @brief Runs a resource-release task after submitted frames complete.
+         *
+         * During shutdown, the task waits until the rendering thread stops. After that, it runs
+         * immediately on the calling thread.
+         *
+         * @param task Resource-release task.
+         * @return False only when the task is empty.
+         */
         bool DeferResourceRelease(std::function<void()> task) const override;
+
         bool IsRenderThread() const override;
         bool IsFrameRecording() const override { return m_IsFrameRecording; }
         void WaitForSubmittedFrames() const override;
@@ -161,6 +174,14 @@ namespace Elixir::Vulkan
 
         Executor* m_Executor;
         std::atomic<bool> m_AcceptingFrames{true};
+
+        /** Protects render task admission and the releases held during shutdown. */
+        mutable std::mutex m_RenderQueueMutex;
+
+        /** Releases requested after the queue closed and before its last frame completed. */
+        mutable std::vector<std::function<void()>> m_HeldReleases;
+        bool m_IsRenderQueueDrained = false;
+
         std::counting_semaphore<2> m_FrameSemaphore{2};
     };
 }

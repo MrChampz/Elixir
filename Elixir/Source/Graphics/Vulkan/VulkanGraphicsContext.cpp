@@ -200,17 +200,35 @@ namespace Elixir
         if (!m_IsInitialized)
             return;
 
-        m_AcceptingFrames = false;
+        {
+            // Tasks accepted before this point are already queued, so the pool runs them.
+            std::scoped_lock lock(m_RenderQueueMutex);
+            m_AcceptingFrames = false;
+        }
 
         m_Executor->ShutdownRenderPool();
 
         WaitDeviceIdle();
         m_DeferredReleases.FlushAllFrames();
+
+        std::vector<std::function<void()>> releases;
+        {
+            std::scoped_lock lock(m_RenderQueueMutex);
+            m_IsRenderQueueDrained = true;
+            releases.swap(m_HeldReleases);
+        }
+
+        for (const auto& release : releases)
+            release();
     }
 
     bool VulkanGraphicsContext::EnqueueRenderTask(std::function<void()> task) const
     {
-        if (!task || !m_AcceptingFrames.load())
+        if (!task)
+            return false;
+
+        std::scoped_lock lock(m_RenderQueueMutex);
+        if (!m_AcceptingFrames.load())
             return false;
 
         m_Executor->Enqueue(EThreadName::Rendering, [this, task = std::move(task)]()
@@ -258,18 +276,30 @@ namespace Elixir
     {
         if (!task) return false;
 
-        if (!IsRenderThread())
+        if (IsRenderThread())
         {
-            const auto enqueued = EnqueueRenderTask([this, task]()
-            {
-                m_DeferredReleases.Release(task);
-            });
-
-            if (enqueued) return true;
+            m_DeferredReleases.Release(std::move(task));
+            return true;
         }
 
-        // The rendering queue rejects tasks during shutdown, after its frames complete.
-        m_DeferredReleases.Release(std::move(task));
+        const auto enqueued = EnqueueRenderTask([this, task]()
+        {
+            m_DeferredReleases.Release(task);
+        });
+
+        if (enqueued) return true;
+
+        // The queue closes before its last frames complete, so hold the task until they do.
+        {
+            std::scoped_lock lock(m_RenderQueueMutex);
+            if (!m_IsRenderQueueDrained)
+            {
+                m_HeldReleases.push_back(std::move(task));
+                return true;
+            }
+        }
+
+        task();
         return true;
     }
 

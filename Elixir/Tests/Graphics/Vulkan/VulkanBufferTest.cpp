@@ -1,3 +1,7 @@
+#include <atomic>
+#include <future>
+#include <thread>
+
 #include <gtest/gtest.h>
 using namespace testing;
 
@@ -420,6 +424,50 @@ TEST_F(VulkanBufferTest, BufferReleasedWhileRecordingOutlivesTheSubmittedFrame)
     EXPECT_GT(recorded, 0u);
     for (const auto& error : errors)
         ADD_FAILURE() << error;
+}
+
+TEST_F(VulkanBufferTest, ReleasesRequestedDuringShutdownWaitForTheRenderingThread)
+{
+    // Shutdown is permanent, so run it in a separate process.
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+
+    const auto shutDown = []()
+    {
+        std::promise<void> started;
+        std::atomic renderingStopped = false;
+        std::atomic releasedEarly = false;
+        std::atomic releases = 0u;
+
+        Context->EnqueueRenderTask([&]()
+        {
+            started.set_value();
+
+            // The queue closes while this task still occupies the rendering thread.
+            std::thread([&]()
+            {
+                while (Context->EnqueueRenderTask([]() {}))
+                    std::this_thread::yield();
+
+                Context->DeferResourceRelease([&]()
+                {
+                    releasedEarly = !renderingStopped;
+                    ++releases;
+                });
+            }).join();
+
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            renderingStopped = true;
+        });
+
+        started.get_future().wait();
+        Context->DrainRenderQueue();
+        const auto held = releases == 1u && !releasedEarly;
+
+        Context->DeferResourceRelease([&]() { ++releases; });
+        std::_Exit(held && releases == 2u ? 0 : 1);
+    };
+
+    EXPECT_EXIT(shutDown(), ExitedWithCode(0), "");
 }
 
 TEST_F(VulkanBufferTest, VulkanStagingBuffer_CopyConstructorIsDeleted)
