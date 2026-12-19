@@ -37,6 +37,8 @@
 
 #include <Engine/Graphics/GraphicsTypes.h>
 #include <Engine/Graphics/GraphicsContext.h>
+#include <Engine/Graphics/FrameSlotState.h>
+#include <Engine/Graphics/DeferredReleaseQueue.h>
 #include <Engine/Graphics/CommandBuffer.h>
 #include <Engine/Graphics/Memory.h>
 #include <Engine/Graphics/Buffer.h>
@@ -45,7 +47,6 @@
 #include <Engine/Graphics/Texture.h>
 #include <Engine/Graphics/ImageSet.h>
 #include <Engine/Graphics/TextureLoader.h>
-#include <Engine/Graphics/FrameSlotState.h>
 #include <Engine/Graphics/Pipeline/PipelineBuilder.h>
 #include <Engine/Graphics/Shader/ShaderLoader.h>
 #include <Engine/Graphics/RenderableSnapshot.h>

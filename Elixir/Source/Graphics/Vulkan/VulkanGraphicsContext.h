@@ -3,6 +3,7 @@
 #include <Engine/Core/Window.h>
 #include <Engine/Core/DeletionQueue.h>
 #include <Engine/Core/Executor/Executor.h>
+#include <Engine/Graphics/DeferredReleaseQueue.h>
 #include <Engine/Graphics/GraphicsContext.h>
 #include <Graphics/Vulkan/Converters.h>
 #include <Graphics/Vulkan/VulkanDescriptorPool.h>
@@ -18,25 +19,8 @@ namespace Elixir::Vulkan
 
     struct SFrameData
     {
-        VkSemaphore SwapchainSemaphore;
-        VkFence RenderFence;
-
-        SDeletionQueue DeletionQueue;
-
-        std::atomic<bool> InUseByRenderThread{false};
-
-        SFrameData() = default;
-        SFrameData(const SFrameData&) = delete;
-        SFrameData(SFrameData&& other) noexcept
-            : SwapchainSemaphore(other.SwapchainSemaphore), RenderFence(other.RenderFence),
-              DeletionQueue(std::move(other.DeletionQueue)),
-              InUseByRenderThread(other.InUseByRenderThread.load())
-        {
-            other.SwapchainSemaphore = VK_NULL_HANDLE;
-            other.RenderFence = VK_NULL_HANDLE;
-        }
-
-        SFrameData& operator=(const SFrameData&) = delete;
+        VkSemaphore SwapchainSemaphore = VK_NULL_HANDLE;
+        VkFence RenderFence = VK_NULL_HANDLE;
     };
 
     struct SSwapchainImage
@@ -75,20 +59,6 @@ namespace Elixir::Vulkan
         void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd) const override;
 
         void WaitDeviceIdle() const override;
-
-        /**
-         * @brief Defers native image destruction until every frame that can use it has
-         * completed.
-         */
-        void RetireImage(VkImageView imageView, VkImage image, VmaAllocation allocation) const;
-
-        /**
-         * @brief Defers native buffer destruction until every frame that can use it has
-         * completed.
-         * @param buffer Native buffer to destroy; a null handle is ignored.
-         * @param allocation Memory allocation owned by the buffer.
-         */
-        void RetireBuffer(VkBuffer buffer, VmaAllocation allocation) const;
 
         Extent3D GetSwapchainExtent() const override { return m_SwapchainExtent;}
 
@@ -143,20 +113,6 @@ namespace Elixir::Vulkan
         void ClearImage(const Ref<Image>& image) override;
         void CreateRenderTargets() override;
 
-        void ResetFrameUsageState();
-
-        /**
-         * @brief Releases a native resource after pending frames, even during shutdown.
-         * @param release Task that destroys the native resource.
-         */
-        void RetireResource(const std::function<void()>& release) const;
-
-        /**
-         * @brief Runs a release task once every frame currently in use has completed.
-         * @param release Task that releases a resource.
-         */
-        void ReleaseAfterPendingFrames(std::function<void()> release) const;
-
         bool Prepare();
         void Submit();
         void Present();
@@ -197,7 +153,8 @@ namespace Elixir::Vulkan
         Ref<VulkanCommandBuffer> m_MainCommandBuffer;
         bool m_IsFrameRecording = false;
 
-        mutable std::vector<SFrameData> m_Frames;
+        std::vector<SFrameData> m_Frames;
+        mutable DeferredReleaseQueue m_DeferredReleases{FRAMES};
         VkClearColorValue m_ClearColor;
 
         SDeletionQueue m_DeletionQueue;
