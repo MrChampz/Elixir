@@ -83,7 +83,7 @@ namespace Elixir::Renderer
 
     RenderGraph::~RenderGraph() = default;
 
-    RGImageHandle RenderGraph::ImportImage(
+    RGImageHandle RenderGraph::RegisterExternalImage(
         std::string name,
         Ref<Image> image,
         const ERGInitialContents contents
@@ -94,7 +94,7 @@ namespace Elixir::Renderer
 
         if (!image || !image->IsValid())
         {
-            Fail("ImportImage requires a valid image.");
+            Fail("RegisterExternalImage requires a valid image.");
             return {};
         }
 
@@ -105,7 +105,7 @@ namespace Elixir::Renderer
 
             if (FullValidation && m_Resources[index].Contents != contents)
             {
-                Fail("Repeated image imports must agree on their initial contents.");
+                Fail("Repeated image registrations must agree on their initial contents.");
                 return {};
             }
 
@@ -131,7 +131,7 @@ namespace Elixir::Renderer
         return { index, m_Generation };
     }
 
-    RGBufferHandle RenderGraph::ImportBuffer(
+    RGBufferHandle RenderGraph::RegisterExternalBuffer(
         std::string name,
         Ref<Buffer> buffer,
         const ERGInitialContents contents
@@ -142,13 +142,13 @@ namespace Elixir::Renderer
 
         if (!buffer || !buffer->IsValid())
         {
-            Fail("ImportBuffer requires a valid buffer.");
+            Fail("RegisterExternalBuffer requires a valid buffer.");
             return {};
         }
 
         if (FullValidation && buffer->GetSize() == 0)
         {
-            Fail("ImportBuffer requires a nonempty buffer.");
+            Fail("RegisterExternalBuffer requires a nonempty buffer.");
             return {};
         }
 
@@ -159,7 +159,7 @@ namespace Elixir::Renderer
 
             if (FullValidation && m_Resources[index].Contents != contents)
             {
-                Fail("Repeated buffer imports must agree on their initial contents.");
+                Fail("Repeated buffer registrations must agree on their initial contents.");
                 return {};
             }
 
@@ -185,7 +185,7 @@ namespace Elixir::Renderer
         return { index, m_Generation };
     }
 
-    void RenderGraph::MarkExternalOutput(const RGImageHandle handle)
+    void RenderGraph::MarkOutput(const RGImageHandle handle)
     {
         if (!EnsureBuilding() || !ValidateHandle(handle))
             return;
@@ -193,10 +193,10 @@ namespace Elixir::Renderer
         if (FullValidation && !ValidateResource(m_Resources[handle.Index]))
             return;
 
-        m_Resources[handle.Index].ExternalOutput = true;
+        m_Resources[handle.Index].Output = true;
     }
 
-    void RenderGraph::MarkExternalOutput(const RGBufferHandle handle)
+    void RenderGraph::MarkOutput(const RGBufferHandle handle)
     {
         if (!EnsureBuilding() || !ValidateHandle(handle))
             return;
@@ -204,7 +204,7 @@ namespace Elixir::Renderer
         if (FullValidation && !ValidateResource(m_Resources[handle.Index]))
             return;
 
-        m_Resources[handle.Index].ExternalOutput = true;
+        m_Resources[handle.Index].Output = true;
     }
 
     RGPassHandle RenderGraph::AddPass(
@@ -282,12 +282,12 @@ namespace Elixir::Renderer
     bool RenderGraph::Compile()
     {
         if (m_State == EState::Compiled)
-            return ValidateImports();
+            return ValidateResources();
 
         if (!EnsureBuilding())
             return false;
 
-        if (!ValidateImports())
+        if (!ValidateResources())
             return false;
 
         struct SResourceState
@@ -368,12 +368,12 @@ namespace Elixir::Renderer
         std::vector<uint32_t> pending;
         for (uint32_t index = 0; index < m_Resources.size(); ++index)
         {
-            if (!m_Resources[index].ExternalOutput)
+            if (!m_Resources[index].Output)
                 continue;
 
             if (states[index].Writer == UINT32_MAX &&
                 m_Resources[index].Contents == ERGInitialContents::Undefined)
-                return Fail("External output has neither initial contents nor a producer.");
+                return Fail("Output has neither initial contents nor a producer.");
 
             if (states[index].Writer != UINT32_MAX)
                 pending.push_back(states[index].Writer);
@@ -411,7 +411,7 @@ namespace Elixir::Renderer
         if (m_State != EState::Compiled)
             return Fail("Graph cannot execute twice, recursively, or after failure.");
 
-        if (!ValidateImports())
+        if (!ValidateResources())
             return false;
 
         m_State = EState::Executing;
@@ -445,7 +445,7 @@ namespace Elixir::Renderer
 
         for (const auto& resource : m_Resources)
         {
-            if (resource.ExternalOutput && !ValidateResource(resource))
+            if (resource.Output && !ValidateResource(resource))
                 return false;
         }
 
@@ -478,7 +478,7 @@ namespace Elixir::Renderer
         return true;
     }
 
-    bool RenderGraph::ValidateImports()
+    bool RenderGraph::ValidateResources()
     {
         for (const auto& resource : m_Resources)
         {
@@ -496,7 +496,7 @@ namespace Elixir::Renderer
             : resource.Buffer->IsValid();
 
         if (!valid)
-            return Fail("Imported resource has been destroyed.");
+            return Fail("External resource has been destroyed.");
 
         return true;
     }

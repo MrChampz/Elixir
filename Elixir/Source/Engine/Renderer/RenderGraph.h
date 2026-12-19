@@ -25,7 +25,7 @@ namespace Elixir::Renderer
     using RGBufferHandle = SHandle<SRGBufferTag>;
     using RGPassHandle = SHandle<SRGPassTag>;
 
-    /** @brief Describes whether an imported resource can be read before its first write. */
+    /** @brief Describes whether an external resource can be read before its first write. */
     enum class ERGInitialContents : uint8_t
     {
         Defined,
@@ -51,14 +51,14 @@ namespace Elixir::Renderer
         NeverCull
     };
 
-    /** @brief Declares how a pass uses an imported image. */
+    /** @brief Declares how a pass uses a registered image. */
     struct SRGImageAccess
     {
         RGImageHandle Image;
         ERGAccess Access = ERGAccess::Read;
     };
 
-    /** @brief Declares how a pass uses an imported buffer. */
+    /** @brief Declares how a pass uses a registered buffer. */
     struct SRGBufferAccess
     {
         RGBufferHandle Buffer;
@@ -128,13 +128,13 @@ namespace Elixir::Renderer
     /**
      * @brief Validates and executes a single-use graph of sequential rendering passes.
      *
-     * Reads consume the latest preceding write in declaration order, or defined imported
+     * Reads consume the latest preceding write in declaration order, or defined external
      * contents. Writes replace a resource; partial writes require ReadWrite. Compilation
      * tracks hazards and removes passes that do not contribute to marked outputs or
      * NeverCull passes. Execution preserves declaration order for retained passes.
      *
      * Callbacks record and submit commands using existing graphics APIs and must provide
-     * all GPU barriers and transitions. The graph retains imports until destruction;
+     * all GPU barriers and transitions. The graph retains resources until destruction;
      * callers must retain them until GPU work has completed.
      *
      * Invalid use logs one error and fails the graph; a failed graph ignores later calls
@@ -150,7 +150,7 @@ namespace Elixir::Renderer
         /** @brief Creates an empty graph with its own handle generation. */
         RenderGraph();
 
-        /** @brief Releases declarations, callbacks, and retained imports. */
+        /** @brief Releases declarations, callbacks, and retained resources. */
         ~RenderGraph();
 
         /**
@@ -160,7 +160,7 @@ namespace Elixir::Renderer
          * @param contents Availability of contents before the first graph write.
          * @return A graph-local handle, or an invalid handle on failure.
          */
-        RGImageHandle ImportImage(
+        RGImageHandle RegisterExternalImage(
             std::string name,
             Ref<Image> image,
             ERGInitialContents contents = ERGInitialContents::Defined
@@ -173,7 +173,7 @@ namespace Elixir::Renderer
          * @param contents Availability of contents before the first graph write.
          * @return A graph-local handle, or an invalid handle on failure.
          */
-        RGBufferHandle ImportBuffer(
+        RGBufferHandle RegisterExternalBuffer(
             std::string name,
             Ref<Buffer> buffer,
             ERGInitialContents contents = ERGInitialContents::Defined
@@ -183,13 +183,13 @@ namespace Elixir::Renderer
          * @brief Preserves the final written version of an image.
          * @param handle Image whose final contents are observable after execution.
          */
-        void MarkExternalOutput(RGImageHandle handle);
+        void MarkOutput(RGImageHandle handle);
 
         /**
          * @brief Preserves the final written version of a buffer.
          * @param handle Buffer whose final contents are observable after execution.
          */
-        void MarkExternalOutput(RGBufferHandle handle);
+        void MarkOutput(RGBufferHandle handle);
 
         /**
          * @brief Adds a deferred callback and its explicit resource accesses.
@@ -217,7 +217,7 @@ namespace Elixir::Renderer
 
         /**
          * @brief Compiles if needed and invokes each retained callback once, sequentially.
-         * @return True when every retained pass was recorded. On failure, external outputs
+         * @return True when every retained pass was recorded. On failure, outputs
          * may be unwritten or incomplete.
          */
         bool Execute();
@@ -255,7 +255,7 @@ namespace Elixir::Renderer
             Ref<Image> Image;
             Ref<Buffer> Buffer;
             ERGInitialContents Contents;
-            bool ExternalOutput = false;
+            bool Output = false;
         };
 
         struct SPass
@@ -275,8 +275,8 @@ namespace Elixir::Renderer
          */
         bool EnsureBuilding();
 
-        /** @brief Rejects imports destroyed before compilation or execution. */
-        bool ValidateImports();
+        /** @brief Rejects resources destroyed before compilation or execution. */
+        bool ValidateResources();
 
         /**
          * @brief Checks resource ownership, index, and type.
@@ -288,7 +288,7 @@ namespace Elixir::Renderer
         bool ValidateHandle(SHandle<T> handle);
 
         /**
-         * @brief Checks whether an imported GPU resource remains available.
+         * @brief Checks whether a registered GPU resource remains available.
          * @param resource Valid graph record whose underlying resource must still exist.
          */
         bool ValidateResource(const SResource& resource);
