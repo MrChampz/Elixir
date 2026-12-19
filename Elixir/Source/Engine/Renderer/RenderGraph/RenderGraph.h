@@ -67,8 +67,7 @@ namespace Elixir::Renderer
      * Execution preserves declaration order for retained passes.
      *
      * Callbacks record and submit commands using existing graphics APIs and must provide
-     * all GPU barriers and transitions. The graph retains resources until destruction;
-     * callers must retain them until GPU work has completed.
+     * all GPU barriers and transitions. The graph retains resources until destruction.
      *
      * @thread_safety Use this object on one thread.
      */

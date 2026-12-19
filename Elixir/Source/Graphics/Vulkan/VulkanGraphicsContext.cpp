@@ -9,12 +9,11 @@
 #include <Graphics/Vulkan/Utils.h>
 
 #include <VkBootstrap.h>
-#include <vulkan/vulkan.h>
 
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
 
-#include "GLFW/glfw3.h"
+#include <GLFW/glfw3.h>
 
 #include <fstream>
 #include <future>
@@ -27,15 +26,6 @@ namespace Elixir
 
     namespace
     {
-        struct SDeferredResourceRelease
-        {
-            explicit SDeferredResourceRelease(std::function<void()> task)
-              : Task(std::move(task)) {}
-
-            std::function<void()> Task;
-            std::atomic<uint32_t> PendingFrames = 0;
-        };
-
         thread_local const VulkanGraphicsContext* s_RenderThreadContext = nullptr;
 
         class SRenderThreadScope
@@ -56,23 +46,13 @@ namespace Elixir
             const VulkanGraphicsContext* m_PreviousContext;
         };
 
-        struct SRetiredImage
+        struct SDeferredResourceRelease
         {
-            VkDevice Device = VK_NULL_HANDLE;
-            VmaAllocator Allocator = VK_NULL_HANDLE;
-            VkImageView View = VK_NULL_HANDLE;
-            VkImage Image = VK_NULL_HANDLE;
-            VmaAllocation Allocation = VK_NULL_HANDLE;
+            explicit SDeferredResourceRelease(std::function<void()> task)
+              : Task(std::move(task)) {}
+
+            std::function<void()> Task;
             std::atomic<uint32_t> PendingFrames = 0;
-
-            void Release() const
-            {
-                if (View)
-                    vkDestroyImageView(Device, View, nullptr);
-
-                if (Image)
-                    vmaDestroyImage(Allocator, Image, Allocation);
-            }
         };
 
         template <typename T>
@@ -234,10 +214,12 @@ namespace Elixir
         m_Executor->ShutdownRenderPool();
 
         WaitDeviceIdle();
+
+        // Resources released by these deleters must not wait for frames that have completed.
+        ResetFrameUsageState();
+
         for (auto& frame : m_Frames)
             frame.DeletionQueue.Flush();
-
-        ResetFrameUsageState();
     }
 
     bool VulkanGraphicsContext::EnqueueRenderTask(std::function<void()> task) const
@@ -294,37 +276,11 @@ namespace Elixir
         {
             return EnqueueRenderTask([this, task = std::move(task)]() mutable
             {
-                DeferResourceRelease(std::move(task));
+                ReleaseAfterPendingFrames(std::move(task));
             });
         }
 
-        uint32_t pendingFrames = 0;
-        for (const auto& frame : m_Frames)
-        {
-            if (frame.InUseByRenderThread.load())
-                ++pendingFrames;
-        }
-
-        if (pendingFrames == 0)
-        {
-            task();
-            return true;
-        }
-
-        const auto deferred = CreateRef<SDeferredResourceRelease>(std::move(task));
-        deferred->PendingFrames = pendingFrames;
-        for (auto& frame : m_Frames)
-        {
-            if (!frame.InUseByRenderThread.load())
-                continue;
-
-            frame.DeletionQueue.Push([deferred]()
-            {
-                if (deferred->PendingFrames.fetch_sub(1) == 1)
-                    deferred->Task();
-            });
-        }
-
+        ReleaseAfterPendingFrames(std::move(task));
         return true;
     }
 
@@ -405,25 +361,41 @@ namespace Elixir
         if (!imageView && !image)
             return;
 
-        if (!IsRenderThread())
+        RetireResource([this, imageView, image, allocation]()
         {
-            const auto enqueued = EnqueueRenderTask([this, imageView, image, allocation]()
-            {
-                RetireImage(imageView, image, allocation);
-            });
+            if (imageView)
+                vkDestroyImageView(m_Device, imageView, nullptr);
 
-            if (enqueued) return;
-        }
+            if (image)
+                vmaDestroyImage(m_Allocator, image, allocation);
+        });
+    }
 
-        const auto retired = CreateRef<SRetiredImage>(
-            m_Device,
-            m_Allocator,
-            imageView,
-            image,
-            allocation
-        );
+    void VulkanGraphicsContext::RetireBuffer(
+        const VkBuffer buffer,
+        const VmaAllocation allocation
+    ) const
+    {
+        if (!buffer)
+            return;
 
+        RetireResource([this, buffer, allocation]()
+        {
+            vmaDestroyBuffer(m_Allocator, buffer, allocation);
+        });
+    }
+
+    void VulkanGraphicsContext::RetireResource(const std::function<void()>& release) const
+    {
+        // The rendering queue rejects tasks during shutdown, after its frames complete.
+        if (!DeferResourceRelease(release))
+            ReleaseAfterPendingFrames(release);
+    }
+
+    void VulkanGraphicsContext::ReleaseAfterPendingFrames(std::function<void()> release) const
+    {
         uint32_t pendingFrames = 0;
+
         for (const auto& frame : m_Frames)
         {
             if (frame.InUseByRenderThread.load())
@@ -432,20 +404,22 @@ namespace Elixir
 
         if (pendingFrames == 0)
         {
-            retired->Release();
+            release();
             return;
         }
 
-        retired->PendingFrames = pendingFrames;
+        const auto deferred = CreateRef<SDeferredResourceRelease>(std::move(release));
+        deferred->PendingFrames = pendingFrames;
+
         for (auto& frame : m_Frames)
         {
             if (!frame.InUseByRenderThread.load())
                 continue;
 
-            frame.DeletionQueue.Push([retired]()
+            frame.DeletionQueue.Push([deferred]()
             {
-                if (retired->PendingFrames.fetch_sub(1) == 1)
-                    retired->Release();
+                if (deferred->PendingFrames.fetch_sub(1) == 1)
+                    deferred->Task();
             });
         }
     }

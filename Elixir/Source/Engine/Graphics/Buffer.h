@@ -116,7 +116,10 @@ namespace Elixir
         Buffer(const Buffer&) = delete;
         Buffer(Buffer&&) = delete;
 
-        /** @brief Releases the GPU storage; repeated calls are safe. */
+        /**
+         * @brief Releases storage after all GPU work using the buffer has completed;
+         * repeated calls are safe.
+         */
         virtual void Destroy() = 0;
 
         UUID m_UUID;

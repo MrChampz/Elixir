@@ -3,7 +3,6 @@
 #include <Engine/Core/Window.h>
 #include <Engine/Core/DeletionQueue.h>
 #include <Engine/Core/Executor/Executor.h>
-#include <Engine/Event/WindowEvent.h>
 #include <Engine/Graphics/GraphicsContext.h>
 #include <Graphics/Vulkan/Converters.h>
 #include <Graphics/Vulkan/VulkanDescriptorPool.h>
@@ -83,6 +82,14 @@ namespace Elixir::Vulkan
          */
         void RetireImage(VkImageView imageView, VkImage image, VmaAllocation allocation) const;
 
+        /**
+         * @brief Defers native buffer destruction until every frame that can use it has
+         * completed.
+         * @param buffer Native buffer to destroy; a null handle is ignored.
+         * @param allocation Memory allocation owned by the buffer.
+         */
+        void RetireBuffer(VkBuffer buffer, VmaAllocation allocation) const;
+
         Extent3D GetSwapchainExtent() const override { return m_SwapchainExtent;}
 
         /** @brief Get the device limit for one storage-buffer descriptor range. */
@@ -137,6 +144,18 @@ namespace Elixir::Vulkan
         void CreateRenderTargets() override;
 
         void ResetFrameUsageState();
+
+        /**
+         * @brief Releases a native resource after pending frames, even during shutdown.
+         * @param release Task that destroys the native resource.
+         */
+        void RetireResource(const std::function<void()>& release) const;
+
+        /**
+         * @brief Runs a release task once every frame currently in use has completed.
+         * @param release Task that releases a resource.
+         */
+        void ReleaseAfterPendingFrames(std::function<void()> release) const;
 
         bool Prepare();
         void Submit();
