@@ -210,11 +210,17 @@ namespace Elixir::Renderer
          * @brief Validates all passes and computes dependencies and pass culling.
          *
          * A failed graph never invokes callbacks.
+         *
+         * @return True when the graph is ready to execute.
          */
-        void Compile();
+        bool Compile();
 
-        /** @brief Compiles if needed and invokes each retained callback once, sequentially. */
-        void Execute();
+        /**
+         * @brief Compiles if needed and invokes each retained callback once, sequentially.
+         * @return True when every retained pass was recorded. On failure, external outputs
+         * may be unwritten or incomplete.
+         */
+        bool Execute();
 
         /**
          * @brief Returns pass information in declaration order.

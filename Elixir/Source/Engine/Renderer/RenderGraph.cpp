@@ -279,14 +279,178 @@ namespace Elixir::Renderer
         return { index, m_Generation };
     }
 
-    void RenderGraph::Compile()
+    bool RenderGraph::Compile()
     {
+        if (m_State == EState::Compiled)
+            return ValidateImports();
 
+        if (!EnsureBuilding())
+            return false;
+
+        if (!ValidateImports())
+            return false;
+
+        struct SResourceState
+        {
+            uint32_t Writer = UINT32_MAX;
+            std::vector<uint32_t> Readers;
+        };
+
+        std::vector<SResourceState> states(m_Resources.size());
+        std::vector dataMembership(m_Passes.size(), UINT32_MAX);
+        std::vector hazardMembership(m_Passes.size(), UINT32_MAX);
+
+        for (uint32_t index = 0; index < m_Passes.size(); ++index)
+        {
+            auto& pass = m_Passes[index];
+            auto& info = m_PassInfos[index];
+
+            std::vector<uint32_t> hazards;
+
+            const auto visit = [&, this, index](uint32_t resourceIndex, ERGAccess access)
+            {
+                auto& state = states[resourceIndex];
+                const auto& resource = m_Resources[resourceIndex];
+
+                if (access != ERGAccess::Write)
+                {
+                    if (state.Writer == UINT32_MAX &&
+                        resource.Contents == ERGInitialContents::Undefined)
+                    {
+                        const auto message = std::format(
+                            "Pass '{}' reads '{}' before its first write.",
+                            info.Name,
+                            resource.Name
+                        );
+                        return Fail(message);
+                    }
+
+                    AppendUnique(pass.DataDependencies, dataMembership, index, state.Writer);
+                    AppendUnique(hazards, hazardMembership, index, state.Writer);
+                }
+
+                if (access != ERGAccess::Read)
+                {
+                    AppendUnique(hazards, hazardMembership, index, state.Writer);
+
+                    for (const auto reader : state.Readers)
+                        AppendUnique(hazards, hazardMembership, index, reader);
+
+                    state.Readers.clear();
+                    state.Writer = index;
+                }
+                else
+                {
+                    state.Readers.push_back(index);
+                }
+
+                return true;
+            };
+
+            for (const auto& access : pass.Parameters.Images)
+            {
+                if (!visit(access.Image.Index, access.Access))
+                    return false;
+            }
+
+            for (const auto& access : pass.Parameters.Buffers)
+            {
+                if (!visit(access.Buffer.Index, access.Access))
+                    return false;
+            }
+
+            for (const auto predecessor : hazards)
+                info.Dependencies.push_back({ predecessor, m_Generation });
+
+            info.Culled = true;
+        }
+
+        std::vector<uint32_t> pending;
+        for (uint32_t index = 0; index < m_Resources.size(); ++index)
+        {
+            if (!m_Resources[index].ExternalOutput)
+                continue;
+
+            if (states[index].Writer == UINT32_MAX &&
+                m_Resources[index].Contents == ERGInitialContents::Undefined)
+                return Fail("External output has neither initial contents nor a producer.");
+
+            if (states[index].Writer != UINT32_MAX)
+                pending.push_back(states[index].Writer);
+        }
+
+        for (uint32_t index = 0; index < m_Passes.size(); ++index)
+        {
+            if (m_Passes[index].Flags == ERGPassFlags::NeverCull)
+                pending.push_back(index);
+        }
+
+        while (!pending.empty())
+        {
+            const uint32_t index = pending.back();
+            pending.pop_back();
+
+            if (!m_PassInfos[index].Culled)
+                continue;
+
+            m_PassInfos[index].Culled = false;
+
+            for (const auto producer : m_Passes[index].DataDependencies)
+                pending.push_back(producer);
+        }
+
+        m_State = EState::Compiled;
+        return true;
     }
 
-    void RenderGraph::Execute()
+    bool RenderGraph::Execute()
     {
+        if (m_State == EState::Building && !Compile())
+            return false;
 
+        if (m_State != EState::Compiled)
+            return Fail("Graph cannot execute twice, recursively, or after failure.");
+
+        if (!ValidateImports())
+            return false;
+
+        m_State = EState::Executing;
+
+        for (uint32_t index = 0; index < m_Passes.size(); ++index)
+        {
+            if (m_PassInfos[index].Culled)
+                continue;
+
+            if (!ValidatePassResources(index))
+                return false;
+
+            m_ActivePass = index;
+
+            const RenderGraphPassContext context(*this, index);
+            const bool recorded = m_Passes[index].Execute(context);
+
+            m_ActivePass = UINT32_MAX;
+
+            if (!recorded || m_State != EState::Executing)
+            {
+                const auto message = std::format(
+                    "Pass '{}' failed to record.",
+                    m_PassInfos[index].Name
+                );
+                return Fail(message);
+            }
+
+            m_PassInfos[index].Executed = true;
+        }
+
+        for (const auto& resource : m_Resources)
+        {
+            if (resource.ExternalOutput && !ValidateResource(resource))
+                return false;
+        }
+
+        m_State = EState::Executed;
+        return true;
     }
 
     bool RenderGraph::EnsureBuilding()
