@@ -21,7 +21,11 @@ namespace Elixir::Renderer
     };
 
     /**
-     * @brief Resolves only the resources declared by the executing pass.
+     * @brief Resolves the resources declared by the executing pass.
+     *
+     * A pass must declare every resource that it resolves. The graph may otherwise cull the
+     * pass that writes the resource. RenderGraphValidator rejects undeclared resources; while
+     * it is disabled, this context returns them without an error.
      *
      * Valid only during its callback. Retrieved resources remain subject to their original
      * GPU usage and lifetime requirements. This context does not insert barriers.

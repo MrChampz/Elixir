@@ -481,11 +481,7 @@ TEST(RenderGraphTest, AcceptsMisuseThatCannotCrashWithoutValidation)
     RenderGraphBuilder builder;
     const auto image = CreateImage();
     const auto handle = builder.RegisterExternalImage("Image", image);
-    const auto alias = builder.RegisterExternalImage(
-        "Alias",
-        image,
-        ERGInitialContents::None
-    );
+    const auto alias = builder.RegisterExternalImage("Alias", image, ERGInitialContents::None);
     EXPECT_TRUE(alias.IsValid());
 
     const auto empty = CreateRef<NiceMock<GraphBuffer>>(0);
