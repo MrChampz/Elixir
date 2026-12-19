@@ -334,9 +334,6 @@ TEST_F(VulkanBufferTest, VulkanBuffer_CreationAndDestruction)
 
     EXPECT_EQ(buffer->GetSize(), 256);
     EXPECT_EQ(buffer->GetUsage(), EBufferUsage::TransferDst);
-
-    buffer->Destroy();
-    SUCCEED();
 }
 
 TEST_F(VulkanBufferTest, VulkanBuffer_DestroyAfterCopy)
@@ -354,29 +351,6 @@ TEST_F(VulkanBufferTest, VulkanBuffer_DestroyAfterCopy)
     staging->Copy(cmd, target);
     cmd->End();
     cmd->Flush();
-
-    staging->Destroy();
-    target->Destroy();
-
-    SUCCEED();
-}
-
-TEST_F(VulkanBufferTest, VulkanBuffer_DoubleDestroyIsSafe)
-{
-    SBufferCreateInfo info{};
-    info.Buffer = SBuffer(256);
-    info.Usage = EBufferUsage::TransferDst;
-    info.AllocationInfo = {};
-
-    const auto buffer = Buffer::Create(Context, info);
-
-    // First destroy
-    buffer->Destroy();
-
-    // Second destroy should be a no-op
-    buffer->Destroy();
-
-    SUCCEED();
 }
 
 TEST_F(VulkanBufferTest, VulkanStagingBuffer_CopyConstructorIsDeleted)
@@ -408,9 +382,6 @@ TEST_F(VulkanBufferTest, VulkanStagingBuffer_CreationAndMapping)
         << "Buffer contents do not match expected data.";
 
     buffer->Unmap();
-    buffer->Destroy();
-
-    EXPECT_FALSE(buffer->IsValid());
 }
 
 TEST_F(VulkanBufferTest, VulkanVertexBuffer_CopyConstructorIsDeleted)
@@ -434,10 +405,6 @@ TEST_F(VulkanBufferTest, VulkanVertexBuffer_CreationAndAddress)
 
     EXPECT_EQ(buffer->GetSize(), size);
     EXPECT_GT(buffer->GetAddress(), 0);
-
-    buffer->Destroy();
-
-    EXPECT_FALSE(buffer->IsValid());
 }
 
 TEST_F(VulkanBufferTest, VulkanIndexBuffer_CopyConstructorIsDeleted)
@@ -466,10 +433,6 @@ TEST_F(VulkanBufferTest, VulkanIndexBuffer_CreationAndIndexType)
 
     EXPECT_EQ(buffer->GetSize(), size);
     EXPECT_EQ(buffer->GetIndexType(), EIndexType::UInt32);
-
-    buffer->Destroy();
-
-    EXPECT_FALSE(buffer->IsValid());
 }
 
 TEST_F(VulkanBufferTest, VulkanUniformBuffer_CopyConstructorIsDeleted)
@@ -501,7 +464,4 @@ TEST_F(VulkanBufferTest, VulkanUniformBuffer_CreationAndMapping)
         << "Buffer contents do not match expected data.";
 
     buffer->Unmap();
-    buffer->Destroy();
-
-    EXPECT_FALSE(buffer->IsValid());
 }

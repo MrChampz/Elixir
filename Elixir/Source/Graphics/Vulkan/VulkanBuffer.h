@@ -23,8 +23,6 @@ namespace Elixir::Vulkan
             size_t size = 0
         ) override;
 
-        virtual void Destroy() override;
-
         using Buffer::Barrier;
         virtual void Barrier(
             const CommandBuffer* cmd,
@@ -57,6 +55,8 @@ namespace Elixir::Vulkan
         VulkanBaseBuffer(const GraphicsContext* context, const SBufferCreateInfo& info);
         VulkanBaseBuffer(const VulkanBaseBuffer&) = delete;
         VulkanBaseBuffer(VulkanBaseBuffer&&) = delete;
+
+        virtual void Destroy() override;
 
         virtual void CreateBuffer(const SBufferCreateInfo& info);
         virtual void InitBuffer(const SBuffer& buffer);

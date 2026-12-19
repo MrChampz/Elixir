@@ -11,13 +11,13 @@ namespace
     {
       public:
         explicit ImageMetadata(const SImageCreateInfo& info) : Image(nullptr, info) {}
-        void Destroy() override {}
         void Transition(const CommandBuffer*, EImageLayout) override {}
         void Barrier(const CommandBuffer*) override {}
         void CopyFrom(const CommandBuffer*, const Buffer*, std::span<SBufferImageCopy>) override {}
         bool IsValid() const override { return false; }
 
       private:
+        void Destroy() override {}
         void CreateResource(const SImageCreateInfo&) override {}
         void GenerateMipmaps(const CommandBuffer*, EImageLayout) override {}
         void CopyMip(const CommandBuffer*, Image*, const Extent3D&, const Extent3D&, uint32_t) override {}
