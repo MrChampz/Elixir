@@ -1,0 +1,83 @@
+#pragma once
+
+#include <Engine/Core/ValidationFlag.h>
+#include <Engine/Renderer/RenderGraph/RenderGraph.h>
+
+namespace Elixir::Renderer
+{
+    /**
+     * @brief Detects incorrect use of the render graph API.
+     *
+     * Each check logs the error it finds. A check returns true when it finds no error or when
+     * validation is disabled, so a true result does not prove that the use is correct. The
+     * graph and its builder perform the checks that prevent crashes.
+     *
+     * The flag "RenderGraph.Validation" controls these checks.
+     */
+    class ELIXIR_API RenderGraphValidator final
+    {
+    public:
+        RenderGraphValidator() = delete;
+
+        /** @brief Enables render graph validation. Has no effect in Dist. */
+        static void Enable();
+
+        /** @brief Disables render graph validation. */
+        static void Disable();
+
+        /** @brief Checks whether render graph validation is enabled. */
+        static bool IsEnabled();
+
+        /**
+         * @brief Checks that a buffer can hold contents.
+         * @param name Diagnostic resource name.
+         * @param buffer Buffer being registered.
+         * @return False when validation finds an error.
+         */
+        static bool ValidateBuffer(std::string_view name, const Buffer& buffer);
+
+        /**
+         * @brief Checks that repeated registrations agree on the initial contents.
+         * @param name Diagnostic resource name.
+         * @param registered Contents given by the first registration.
+         * @param requested Contents given by the repeated registration.
+         * @return False when validation finds an error.
+         */
+        static bool ValidateInitialContents(
+            std::string_view name,
+            ERGInitialContents registered,
+            ERGInitialContents requested
+        );
+
+        /**
+         * @brief Checks that a pass uses valid access modes and declares each resource once.
+         * @param name Diagnostic pass name.
+         * @param parameters Resources used by the pass.
+         * @return False when validation finds an error.
+         * @pre Every handle belongs to the same graph.
+         */
+        static bool ValidatePassParameters(
+            std::string_view name,
+            const SRGPassParameters& parameters
+        );
+
+        /**
+         * @brief Checks that a pass declared the image it is resolving.
+         * @param pass Executing pass.
+         * @param handle Image handle belonging to the same graph.
+         * @return False when validation finds an error.
+         */
+        static bool ValidateDeclaredImage(const SRGPass& pass, RGImageHandle handle);
+
+        /**
+         * @brief Checks that a pass declared the buffer it is resolving.
+         * @param pass Executing pass.
+         * @param handle Buffer handle belonging to the same graph.
+         * @return False when validation finds an error.
+         */
+        static bool ValidateDeclaredBuffer(const SRGPass& pass, RGBufferHandle handle);
+
+    private:
+        static ValidationFlag s_Flag;
+    };
+}

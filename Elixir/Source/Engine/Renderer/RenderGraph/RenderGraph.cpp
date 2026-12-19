@@ -3,20 +3,10 @@
 
 #include <Engine/Graphics/Buffer.h>
 #include <Engine/Graphics/Image.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphValidator.h>
 
 namespace Elixir::Renderer
 {
-    namespace
-    {
-#ifdef EE_DEBUG
-        /** Enables checks that detect misuse but are not needed to prevent crashes. */
-        constexpr bool FullValidation = true;
-#else
-        /** Enables checks that detect misuse but are not needed to prevent crashes. */
-        constexpr bool FullValidation = false;
-#endif
-    }
-
     /* RenderGraphPassContext */
 
     Ref<Image> RenderGraphPassContext::GetImage(const RGImageHandle handle) const
@@ -31,21 +21,8 @@ namespace Elixir::Renderer
             return nullptr;
         }
 
-        if constexpr (FullValidation)
-        {
-            const auto declared = std::ranges::any_of(
-                m_Pass.Parameters.Images,
-                [handle](const auto& access) { return access.Image.Index == handle.Index; }
-            );
-            if (!declared)
-            {
-                EE_CORE_ERROR(
-                    "Render graph: Pass '{}' tried to resolve an undeclared image.",
-                    m_Pass.Name
-                )
-                return nullptr;
-            }
-        }
+        if (!RenderGraphValidator::ValidateDeclaredImage(m_Pass, handle))
+            return nullptr;
 
         return resource->Image;
     }
@@ -62,21 +39,8 @@ namespace Elixir::Renderer
             return nullptr;
         }
 
-        if constexpr (FullValidation)
-        {
-            const auto declared = std::ranges::any_of(
-                m_Pass.Parameters.Buffers,
-                [handle](const auto& access) { return access.Buffer.Index == handle.Index; }
-            );
-            if (!declared)
-            {
-                EE_CORE_ERROR(
-                    "Render graph: Pass '{}' tried to resolve an undeclared buffer.",
-                    m_Pass.Name
-                )
-                return nullptr;
-            }
-        }
+        if (!RenderGraphValidator::ValidateDeclaredBuffer(m_Pass, handle))
+            return nullptr;
 
         return resource->Buffer;
     }
@@ -118,7 +82,7 @@ namespace Elixir::Renderer
         if (handle.Index >= Entries.size() || !Entries[handle.Index].Image)
             return nullptr;
 
-        if (FullValidation && handle.Generation != Generation)
+        if (handle.Generation != Generation)
             return nullptr;
 
         return &Entries[handle.Index];
@@ -131,7 +95,7 @@ namespace Elixir::Renderer
         if (handle.Index >= Entries.size() || !Entries[handle.Index].Buffer)
             return nullptr;
 
-        if (FullValidation && handle.Generation != Generation)
+        if (handle.Generation != Generation)
             return nullptr;
 
         return &Entries[handle.Index];

@@ -3,19 +3,12 @@
 
 #include <Engine/Graphics/Buffer.h>
 #include <Engine/Graphics/Image.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphValidator.h>
 
 namespace Elixir::Renderer
 {
     namespace
     {
-#ifdef EE_DEBUG
-        /** Enables checks that detect misuse but are not needed to prevent crashes. */
-        constexpr bool FullValidation = true;
-#else
-        /** Enables checks that detect misuse but are not needed to prevent crashes. */
-        constexpr bool FullValidation = false;
-#endif
-
         std::atomic<uint64_t> NextGraphGeneration{ 1 };
 
         /**
@@ -77,9 +70,14 @@ namespace Elixir::Renderer
             if (entries[index].Image != image)
                 continue;
 
-            if (FullValidation && entries[index].Contents != contents)
+            const auto& entry = entries[index];
+            if (!RenderGraphValidator::ValidateInitialContents(
+                entry.Name,
+                entry.Contents,
+                contents
+            ))
             {
-                Fail("Repeated image registrations must agree on their initial contents.");
+                m_Failed = true;
                 return {};
             }
 
@@ -119,9 +117,9 @@ namespace Elixir::Renderer
             return {};
         }
 
-        if (FullValidation && buffer->GetSize() == 0)
+        if (!RenderGraphValidator::ValidateBuffer(name, *buffer))
         {
-            Fail("RegisterExternalBuffer requires a nonempty buffer.");
+            m_Failed = true;
             return {};
         }
 
@@ -132,9 +130,14 @@ namespace Elixir::Renderer
             if (entries[index].Buffer != buffer)
                 continue;
 
-            if (FullValidation && entries[index].Contents != contents)
+            const auto& entry = entries[index];
+            if (!RenderGraphValidator::ValidateInitialContents(
+                entry.Name,
+                entry.Contents,
+                contents
+            ))
             {
-                Fail("Repeated buffer registrations must agree on their initial contents.");
+                m_Failed = true;
                 return {};
             }
 
@@ -185,40 +188,28 @@ namespace Elixir::Renderer
             return {};
         }
 
-        std::vector<uint32_t> declared;
-
-        const auto validate = [this, &declared](const auto handle, const ERGAccess access)
-        {
-            const auto* resource = m_Resources.Find(handle);
-            if (!resource)
-                return Fail("Resource handle is invalid, foreign, or has the wrong type.");
-
-            if constexpr (!FullValidation)
-                return true;
-
-            if (access != ERGAccess::Read &&
-                access != ERGAccess::Write &&
-                access != ERGAccess::ReadWrite)
-                return Fail("Pass resource access mode is invalid.");
-
-            const auto found = std::ranges::find(declared, handle.Index);
-            if (found != declared.end())
-                return Fail("Declare each resource once; use ReadWrite for combined access.");
-
-            declared.push_back(handle.Index);
-            return true;
-        };
-
         for (const auto& access : parameters.Images)
         {
-            if (!validate(access.Image, access.Access))
+            if (!m_Resources.Find(access.Image))
+            {
+                Fail("Resource handle is invalid, foreign, or has the wrong type.");
                 return {};
+            }
         }
 
         for (const auto& access : parameters.Buffers)
         {
-            if (!validate(access.Buffer, access.Access))
+            if (!m_Resources.Find(access.Buffer))
+            {
+                Fail("Resource handle is invalid, foreign, or has the wrong type.");
                 return {};
+            }
+        }
+
+        if (!RenderGraphValidator::ValidatePassParameters(name, parameters))
+        {
+            m_Failed = true;
+            return {};
         }
 
         if (m_Passes.size() >= UINT32_MAX)
