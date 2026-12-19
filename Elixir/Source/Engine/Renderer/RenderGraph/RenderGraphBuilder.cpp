@@ -287,12 +287,7 @@ namespace Elixir::Renderer
                         return Fail(message);
                     }
 
-                    AppendUnique(
-                        dataDependencies[index],
-                        dataMembership,
-                        index,
-                        state.Writer
-                    );
+                    AppendUnique(dataDependencies[index], dataMembership, index, state.Writer);
                     AppendUnique(hazards, hazardMembership, index, state.Writer);
                 }
 
