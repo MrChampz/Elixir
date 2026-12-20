@@ -314,6 +314,10 @@ namespace Elixir::Renderer
 
             RemoveDuplicates(pass.Dependencies);
 
+            // A pass that declares a resource twice would otherwise depend on itself.
+            if (!pass.Dependencies.empty() && pass.Dependencies.back().Index == index)
+                pass.Dependencies.pop_back();
+
             if (pass.Flags == ERGPassFlags::NeverCull)
                 roots.push_back(handle);
         }

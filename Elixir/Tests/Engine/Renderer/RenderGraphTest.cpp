@@ -512,6 +512,40 @@ TEST(RenderGraphTest, AcceptsMisuseThatCannotCrashWithoutValidation)
     EXPECT_TRUE(called);
 }
 
+TEST(RenderGraphTest, DuplicateAccessesNeverMakeAPassDependOnItself)
+{
+    const ScopedValidation validation(false);
+
+    RenderGraphBuilder builder;
+    const auto first = builder.RegisterExternalImage("First", CreateImage());
+    const auto second = builder.RegisterExternalImage("Second", CreateImage());
+
+    builder.AddPass(
+        "ReadThenWrite",
+        { .Images = {{ first, ERGAccess::Read }, { first, ERGAccess::Write }} },
+        Skip
+    );
+    builder.AddPass(
+        "WriteThenRead",
+        { .Images = {{ second, ERGAccess::Write }, { second, ERGAccess::Read }} },
+        Skip
+    );
+    builder.AddPass(
+        "EarlierWriter",
+        { .Images = {{ first, ERGAccess::Read }, { first, ERGAccess::Write }} },
+        Skip
+    );
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+
+    const auto passes = graph->GetPasses();
+    EXPECT_TRUE(passes[0].Dependencies.empty());
+    EXPECT_TRUE(passes[1].Dependencies.empty());
+    ASSERT_EQ(passes[2].Dependencies.size(), 1u);
+    EXPECT_EQ(passes[2].Dependencies[0].Index, 0u);
+}
+
 TEST(RenderGraphTest, FindsItsValidationFlagByName)
 {
     const ScopedValidation validation(false);
