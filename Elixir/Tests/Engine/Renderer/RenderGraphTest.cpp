@@ -728,7 +728,7 @@ TEST(RenderGraphTest, BuildsAndExecutesTwentyThousandIndependentRoots)
     EXPECT_EQ(executed, count);
 }
 
-TEST(RenderGraphTest, DeduplicatesWideDependenciesWithoutChangingFirstInsertionOrder)
+TEST(RenderGraphTest, DeduplicatesWideDependenciesInDeclarationOrder)
 {
     constexpr uint32_t readers = 2'048;
 
