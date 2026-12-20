@@ -470,6 +470,60 @@ TEST_F(VulkanBufferTest, ReleasesRequestedDuringShutdownWaitForTheRenderingThrea
     EXPECT_EXIT(shutDown(), ExitedWithCode(0), "");
 }
 
+TEST_F(VulkanBufferTest, ReleasesRequestedDuringShutdownNeverOverlap)
+{
+    // Shutdown is permanent, so run it in a separate process.
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+
+    const auto shutDown = []()
+    {
+        std::promise<void> started;
+        std::atomic firstCompleted = false;
+        std::atomic overlapped = false;
+        std::atomic releases = 0u;
+
+        const auto first = [&]()
+        {
+            // Request another release from a second thread while this one is still running.
+            std::thread([&]()
+            {
+                Context->DeferResourceRelease([&]()
+                {
+                    overlapped = !firstCompleted;
+                    ++releases;
+                });
+            }).join();
+
+            ++releases;
+            firstCompleted = true;
+        };
+
+        Context->EnqueueRenderTask([&]()
+        {
+            started.set_value();
+
+            std::thread([&]()
+            {
+                while (Context->EnqueueRenderTask([]() {}))
+                    std::this_thread::yield();
+
+                Context->DeferResourceRelease(first);
+            }).join();
+        });
+
+        started.get_future().wait();
+        Context->DrainRenderQueue();
+        const auto drained = releases == 2u && !overlapped;
+
+        // The same rule applies when a thread runs its own release after the drain.
+        firstCompleted = false;
+        Context->DeferResourceRelease(first);
+        std::_Exit(drained && releases == 4u && !overlapped ? 0 : 1);
+    };
+
+    EXPECT_EXIT(shutDown(), ExitedWithCode(0), "");
+}
+
 TEST_F(VulkanBufferTest, VulkanStagingBuffer_CopyConstructorIsDeleted)
 {
     EXPECT_FALSE(std::is_copy_constructible_v<VulkanStagingBuffer>);

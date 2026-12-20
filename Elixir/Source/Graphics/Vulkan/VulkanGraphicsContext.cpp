@@ -211,15 +211,37 @@ namespace Elixir
         WaitDeviceIdle();
         m_DeferredReleases.FlushAllFrames();
 
-        std::vector<std::function<void()>> releases;
         {
-            std::scoped_lock lock(m_RenderQueueMutex);
+            // Another thread can still be running releases when the queue is drained again.
+            std::unique_lock lock(m_RenderQueueMutex);
+            while (m_IsRunningReleases)
+                m_ReleasesCompleted.wait(lock);
+
             m_IsRenderQueueDrained = true;
-            releases.swap(m_HeldReleases);
+            m_IsRunningReleases = true;
         }
 
-        for (const auto& release : releases)
-            release();
+        RunHeldReleases();
+    }
+
+    void VulkanGraphicsContext::RunHeldReleases() const
+    {
+        std::unique_lock lock(m_RenderQueueMutex);
+        while (!m_HeldReleases.empty())
+        {
+            std::vector<std::function<void()>> releases;
+            releases.swap(m_HeldReleases);
+
+            // Releases can request other releases, so run and destroy them without the lock.
+            lock.unlock();
+            for (const auto& release : releases)
+                release();
+            releases.clear();
+            lock.lock();
+        }
+
+        m_IsRunningReleases = false;
+        m_ReleasesCompleted.notify_all();
     }
 
     bool VulkanGraphicsContext::EnqueueRenderTask(std::function<void()> task) const
@@ -289,17 +311,19 @@ namespace Elixir
 
         if (enqueued) return true;
 
-        // The queue closes before its last frames complete, so hold the task until they do.
         {
             std::scoped_lock lock(m_RenderQueueMutex);
-            if (!m_IsRenderQueueDrained)
-            {
-                m_HeldReleases.push_back(std::move(task));
+            m_HeldReleases.push_back(std::move(task));
+
+            // The queue closes before its last frames complete, so hold the task until then.
+            // Releases can share state, so only one thread runs them at a time.
+            if (!m_IsRenderQueueDrained || m_IsRunningReleases)
                 return true;
-            }
+
+            m_IsRunningReleases = true;
         }
 
-        task();
+        RunHeldReleases();
         return true;
     }
 

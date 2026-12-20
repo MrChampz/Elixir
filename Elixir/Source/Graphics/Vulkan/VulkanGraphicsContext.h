@@ -1,5 +1,6 @@
 #pragma once
 
+#include <condition_variable>
 #include <mutex>
 
 #include <Engine/Core/Window.h>
@@ -52,7 +53,8 @@ namespace Elixir::Vulkan
          * @brief Runs a resource-release task after submitted frames complete.
          *
          * During shutdown, the task waits until the rendering thread stops. After that, it runs
-         * immediately on the calling thread.
+         * on the calling thread, or on the thread that is already running releases. Two tasks
+         * never run at the same time.
          *
          * @param task Resource-release task.
          * @return False only when the task is empty.
@@ -112,6 +114,12 @@ namespace Elixir::Vulkan
         VkExtent3D GetSwapchainVulkanExtent() const { return Converters::GetExtent3D(m_SwapchainExtent); }
 
       private:
+        /**
+         * @brief Runs the held releases until none remain.
+         * @pre The caller set m_IsRunningReleases and does not hold m_RenderQueueMutex.
+         */
+        void RunHeldReleases() const;
+
         void InitVulkan();
         void InitAllocator();
         void InitSwapchain();
@@ -178,9 +186,13 @@ namespace Elixir::Vulkan
         /** Protects render task admission and the releases held during shutdown. */
         mutable std::mutex m_RenderQueueMutex;
 
-        /** Releases requested after the queue closed and before its last frame completed. */
+        /** Releases requested after the queue closed that have not started yet. */
         mutable std::vector<std::function<void()>> m_HeldReleases;
         bool m_IsRenderQueueDrained = false;
+
+        /** True while one thread runs the held releases. Other threads only add to them. */
+        mutable bool m_IsRunningReleases = false;
+        mutable std::condition_variable m_ReleasesCompleted;
 
         std::counting_semaphore<2> m_FrameSemaphore{2};
     };
