@@ -83,12 +83,18 @@ namespace Elixir::Vulkan
     {
         EE_PROFILE_ZONE_SCOPED()
 
+        if (!this->IsValid()) return;
+
         const auto buffer = std::exchange(m_Buffer, VK_NULL_HANDLE);
         const auto allocation = std::exchange(m_Allocation, VK_NULL_HANDLE);
 
         m_DescriptorInfo = {};
 
-        m_GraphicsContext->RetireBuffer(buffer, allocation);
+        const auto allocator = m_GraphicsContext->GetAllocator();
+        m_GraphicsContext->DeferResourceRelease([allocator, buffer, allocation]()
+        {
+            vmaDestroyBuffer(allocator, buffer, allocation);
+        });
     }
 
     template <class Base>

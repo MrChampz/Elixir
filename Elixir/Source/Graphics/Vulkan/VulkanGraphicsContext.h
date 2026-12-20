@@ -1,8 +1,12 @@
 #pragma once
 
+#include <condition_variable>
+#include <mutex>
+
 #include <Engine/Core/Window.h>
 #include <Engine/Core/DeletionQueue.h>
 #include <Engine/Core/Executor/Executor.h>
+#include <Engine/Graphics/DeferredReleaseQueue.h>
 #include <Engine/Graphics/GraphicsContext.h>
 #include <Graphics/Vulkan/Converters.h>
 #include <Graphics/Vulkan/VulkanDescriptorPool.h>
@@ -18,25 +22,8 @@ namespace Elixir::Vulkan
 
     struct SFrameData
     {
-        VkSemaphore SwapchainSemaphore;
-        VkFence RenderFence;
-
-        SDeletionQueue DeletionQueue;
-
-        std::atomic<bool> InUseByRenderThread{false};
-
-        SFrameData() = default;
-        SFrameData(const SFrameData&) = delete;
-        SFrameData(SFrameData&& other) noexcept
-            : SwapchainSemaphore(other.SwapchainSemaphore), RenderFence(other.RenderFence),
-              DeletionQueue(std::move(other.DeletionQueue)),
-              InUseByRenderThread(other.InUseByRenderThread.load())
-        {
-            other.SwapchainSemaphore = VK_NULL_HANDLE;
-            other.RenderFence = VK_NULL_HANDLE;
-        }
-
-        SFrameData& operator=(const SFrameData&) = delete;
+        VkSemaphore SwapchainSemaphore = VK_NULL_HANDLE;
+        VkFence RenderFence = VK_NULL_HANDLE;
     };
 
     struct SSwapchainImage
@@ -61,7 +48,19 @@ namespace Elixir::Vulkan
         void DrainRenderQueue() override;
         bool EnqueueRenderTask(std::function<void()> task) const override;
         bool RunRenderTaskAndWait(std::function<void()> task) const override;
+
+        /**
+         * @brief Runs a resource-release task after submitted frames complete.
+         *
+         * During shutdown, the task waits until the rendering thread stops. After that, it runs
+         * on the calling thread, or on the thread that is already running releases. Two tasks
+         * never run at the same time.
+         *
+         * @param task Resource-release task.
+         * @return False only when the task is empty.
+         */
         bool DeferResourceRelease(std::function<void()> task) const override;
+
         bool IsRenderThread() const override;
         bool IsFrameRecording() const override { return m_IsFrameRecording; }
         void WaitForSubmittedFrames() const override;
@@ -75,20 +74,6 @@ namespace Elixir::Vulkan
         void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd) const override;
 
         void WaitDeviceIdle() const override;
-
-        /**
-         * @brief Defers native image destruction until every frame that can use it has
-         * completed.
-         */
-        void RetireImage(VkImageView imageView, VkImage image, VmaAllocation allocation) const;
-
-        /**
-         * @brief Defers native buffer destruction until every frame that can use it has
-         * completed.
-         * @param buffer Native buffer to destroy; a null handle is ignored.
-         * @param allocation Memory allocation owned by the buffer.
-         */
-        void RetireBuffer(VkBuffer buffer, VmaAllocation allocation) const;
 
         Extent3D GetSwapchainExtent() const override { return m_SwapchainExtent;}
 
@@ -129,6 +114,12 @@ namespace Elixir::Vulkan
         VkExtent3D GetSwapchainVulkanExtent() const { return Converters::GetExtent3D(m_SwapchainExtent); }
 
       private:
+        /**
+         * @brief Runs the held releases until none remain.
+         * @pre The caller set m_IsRunningReleases and does not hold m_RenderQueueMutex.
+         */
+        void RunHeldReleases() const;
+
         void InitVulkan();
         void InitAllocator();
         void InitSwapchain();
@@ -142,20 +133,6 @@ namespace Elixir::Vulkan
 
         void ClearImage(const Ref<Image>& image) override;
         void CreateRenderTargets() override;
-
-        void ResetFrameUsageState();
-
-        /**
-         * @brief Releases a native resource after pending frames, even during shutdown.
-         * @param release Task that destroys the native resource.
-         */
-        void RetireResource(const std::function<void()>& release) const;
-
-        /**
-         * @brief Runs a release task once every frame currently in use has completed.
-         * @param release Task that releases a resource.
-         */
-        void ReleaseAfterPendingFrames(std::function<void()> release) const;
 
         bool Prepare();
         void Submit();
@@ -197,13 +174,26 @@ namespace Elixir::Vulkan
         Ref<VulkanCommandBuffer> m_MainCommandBuffer;
         bool m_IsFrameRecording = false;
 
-        mutable std::vector<SFrameData> m_Frames;
+        std::vector<SFrameData> m_Frames;
+        mutable DeferredReleaseQueue m_DeferredReleases{FRAMES};
         VkClearColorValue m_ClearColor;
 
         SDeletionQueue m_DeletionQueue;
 
         Executor* m_Executor;
         std::atomic<bool> m_AcceptingFrames{true};
+
+        /** Protects render task admission and the releases held during shutdown. */
+        mutable std::mutex m_RenderQueueMutex;
+
+        /** Releases requested after the queue closed that have not started yet. */
+        mutable std::vector<std::function<void()>> m_HeldReleases;
+        bool m_IsRenderQueueDrained = false;
+
+        /** True while one thread runs the held releases. Other threads only add to them. */
+        mutable bool m_IsRunningReleases = false;
+        mutable std::condition_variable m_ReleasesCompleted;
+
         std::counting_semaphore<2> m_FrameSemaphore{2};
     };
 }

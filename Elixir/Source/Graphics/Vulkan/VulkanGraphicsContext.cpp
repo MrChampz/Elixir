@@ -46,15 +46,6 @@ namespace Elixir
             const VulkanGraphicsContext* m_PreviousContext;
         };
 
-        struct SDeferredResourceRelease
-        {
-            explicit SDeferredResourceRelease(std::function<void()> task)
-              : Task(std::move(task)) {}
-
-            std::function<void()> Task;
-            std::atomic<uint32_t> PendingFrames = 0;
-        };
-
         template <typename T>
         void LogError(vkb::Result<T> result, std::string preMessage = "")
         {
@@ -209,22 +200,57 @@ namespace Elixir
         if (!m_IsInitialized)
             return;
 
-        m_AcceptingFrames = false;
+        {
+            // Tasks accepted before this point are already queued, so the pool runs them.
+            std::scoped_lock lock(m_RenderQueueMutex);
+            m_AcceptingFrames = false;
+        }
 
         m_Executor->ShutdownRenderPool();
 
         WaitDeviceIdle();
+        m_DeferredReleases.FlushAllFrames();
 
-        // Resources released by these deleters must not wait for frames that have completed.
-        ResetFrameUsageState();
+        {
+            // Another thread can still be running releases when the queue is drained again.
+            std::unique_lock lock(m_RenderQueueMutex);
+            while (m_IsRunningReleases)
+                m_ReleasesCompleted.wait(lock);
 
-        for (auto& frame : m_Frames)
-            frame.DeletionQueue.Flush();
+            m_IsRenderQueueDrained = true;
+            m_IsRunningReleases = true;
+        }
+
+        RunHeldReleases();
+    }
+
+    void VulkanGraphicsContext::RunHeldReleases() const
+    {
+        std::unique_lock lock(m_RenderQueueMutex);
+        while (!m_HeldReleases.empty())
+        {
+            std::vector<std::function<void()>> releases;
+            releases.swap(m_HeldReleases);
+
+            // Releases can request other releases, so run and destroy them without the lock.
+            lock.unlock();
+            for (const auto& release : releases)
+                release();
+            releases.clear();
+            lock.lock();
+        }
+
+        m_IsRunningReleases = false;
+        m_ReleasesCompleted.notify_all();
     }
 
     bool VulkanGraphicsContext::EnqueueRenderTask(std::function<void()> task) const
     {
-        if (!task || !m_AcceptingFrames.load())
+        if (!task)
+            return false;
+
+        std::scoped_lock lock(m_RenderQueueMutex);
+        if (!m_AcceptingFrames.load())
             return false;
 
         m_Executor->Enqueue(EThreadName::Rendering, [this, task = std::move(task)]()
@@ -272,15 +298,32 @@ namespace Elixir
     {
         if (!task) return false;
 
-        if (!IsRenderThread())
+        if (IsRenderThread())
         {
-            return EnqueueRenderTask([this, task = std::move(task)]() mutable
-            {
-                ReleaseAfterPendingFrames(std::move(task));
-            });
+            m_DeferredReleases.Release(std::move(task));
+            return true;
         }
 
-        ReleaseAfterPendingFrames(std::move(task));
+        const auto enqueued = EnqueueRenderTask([this, task]()
+        {
+            m_DeferredReleases.Release(task);
+        });
+
+        if (enqueued) return true;
+
+        {
+            std::scoped_lock lock(m_RenderQueueMutex);
+            m_HeldReleases.push_back(std::move(task));
+
+            // The queue closes before its last frames complete, so hold the task until then.
+            // Releases can share state, so only one thread runs them at a time.
+            if (!m_IsRenderQueueDrained || m_IsRunningReleases)
+                return true;
+
+            m_IsRunningReleases = true;
+        }
+
+        RunHeldReleases();
         return true;
     }
 
@@ -333,94 +376,21 @@ namespace Elixir
     {
         EE_CORE_ASSERT(IsRenderThread(), "Submitted frame fences must be waited on the rendering thread.")
 
-        for (auto& frame : m_Frames)
+        for (uint32_t i = 0; i < m_Frames.size(); ++i)
         {
-            if (!frame.InUseByRenderThread.load())
+            if (!m_DeferredReleases.IsFramePending(i))
                 continue;
 
             VK_CHECK_RESULT(
                 vkWaitForFences(
                     m_Device,
                     1,
-                    &frame.RenderFence,
+                    &m_Frames[i].RenderFence,
                     VK_TRUE, UINT64_MAX
                 )
             );
 
-            frame.InUseByRenderThread = false;
-            frame.DeletionQueue.Flush();
-        }
-    }
-
-    void VulkanGraphicsContext::RetireImage(
-        const VkImageView imageView,
-        const VkImage image,
-        const VmaAllocation allocation
-    ) const
-    {
-        if (!imageView && !image)
-            return;
-
-        RetireResource([this, imageView, image, allocation]()
-        {
-            if (imageView)
-                vkDestroyImageView(m_Device, imageView, nullptr);
-
-            if (image)
-                vmaDestroyImage(m_Allocator, image, allocation);
-        });
-    }
-
-    void VulkanGraphicsContext::RetireBuffer(
-        const VkBuffer buffer,
-        const VmaAllocation allocation
-    ) const
-    {
-        if (!buffer)
-            return;
-
-        RetireResource([this, buffer, allocation]()
-        {
-            vmaDestroyBuffer(m_Allocator, buffer, allocation);
-        });
-    }
-
-    void VulkanGraphicsContext::RetireResource(const std::function<void()>& release) const
-    {
-        // The rendering queue rejects tasks during shutdown, after its frames complete.
-        if (!DeferResourceRelease(release))
-            ReleaseAfterPendingFrames(release);
-    }
-
-    void VulkanGraphicsContext::ReleaseAfterPendingFrames(std::function<void()> release) const
-    {
-        uint32_t pendingFrames = 0;
-
-        for (const auto& frame : m_Frames)
-        {
-            if (frame.InUseByRenderThread.load())
-                ++pendingFrames;
-        }
-
-        if (pendingFrames == 0)
-        {
-            release();
-            return;
-        }
-
-        const auto deferred = CreateRef<SDeferredResourceRelease>(std::move(release));
-        deferred->PendingFrames = pendingFrames;
-
-        for (auto& frame : m_Frames)
-        {
-            if (!frame.InUseByRenderThread.load())
-                continue;
-
-            frame.DeletionQueue.Push([deferred]()
-            {
-                if (deferred->PendingFrames.fetch_sub(1) == 1)
-                    deferred->Task();
-            });
+            m_DeferredReleases.FlushFrame(i);
         }
     }
 
@@ -713,26 +683,17 @@ namespace Elixir
         m_DepthStencilRenderTarget = Image::Create(this, depthInfo);
     }
 
-    void VulkanGraphicsContext::ResetFrameUsageState()
-    {
-        EE_PROFILE_ZONE_SCOPED()
-
-        for (auto& frame : m_Frames)
-        {
-            frame.InUseByRenderThread = false;
-        }
-    }
-
     bool VulkanGraphicsContext::Prepare()
     {
         EE_PROFILE_ZONE_SCOPED()
 
-        auto& frame = GetCurrentFrame();
+        const auto& frame = GetCurrentFrame();
+        const auto frameIndex = GetFrameIndex();
 
         // Flush dirty descriptors
         m_BindlessDescriptorPool->FlushDescriptors();
 
-        if (frame.InUseByRenderThread.load())
+        if (m_DeferredReleases.IsFramePending(frameIndex))
         {
             // Wait until the gpu has finished rendering the last frame. Timeout of 1 second.
             VK_CHECK_RESULT(
@@ -745,12 +706,10 @@ namespace Elixir
                 )
             );
 
-            frame.InUseByRenderThread = false;
+            m_DeferredReleases.FlushFrame(frameIndex);
         }
 
         VK_CHECK_RESULT(vkResetFences(m_Device, 1, &frame.RenderFence));
-
-        frame.InUseByRenderThread = true;
 
         if (m_SwapchainRecreateRequested)
             RecreateSwapchain();
@@ -759,8 +718,6 @@ namespace Elixir
 
         const auto cmd = m_CommandPoolManager->GetPrimaryCommandBuffer();
         m_MainCommandBuffer = std::static_pointer_cast<VulkanCommandBuffer>(cmd);
-
-        frame.DeletionQueue.Flush();
 
         const auto result = vkAcquireNextImageKHR(
             m_Device,
@@ -774,12 +731,13 @@ namespace Elixir
         if (result == VK_ERROR_OUT_OF_DATE_KHR)
         {
             m_SwapchainRecreateRequested = true;
-            frame.InUseByRenderThread = false;
             return false;
         }
 
         if (result != VK_SUBOPTIMAL_KHR)
             VK_CHECK_RESULT(result);
+
+        m_DeferredReleases.MarkFramePending(frameIndex);
 
         m_MainCommandBuffer->Begin();
         m_IsFrameRecording = true;

@@ -36,7 +36,18 @@ namespace Elixir::Vulkan
 
         m_DescriptorInfo = {};
 
-        m_Context->RetireImage(imageView, image, allocation);
+        if (!imageView && !image) return;
+
+        const auto device = m_Context->GetDevice();
+        const auto allocator = m_Context->GetAllocator();
+        m_Context->DeferResourceRelease([device, allocator, imageView, image, allocation]()
+        {
+            if (imageView)
+                vkDestroyImageView(device, imageView, nullptr);
+
+            if (image)
+                vmaDestroyImage(allocator, image, allocation);
+        });
     }
 
     void VulkanImage::CreateResource(const SImageCreateInfo& info)
