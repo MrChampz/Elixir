@@ -8,8 +8,6 @@ namespace Elixir
     namespace Materials { class Material; }
     using namespace Materials;
 
-    struct SGeometry;
-
     /** @brief Stores surface vertex attributes for static mesh geometry. */
     struct SStaticMeshVertex
     {
@@ -72,8 +70,8 @@ namespace Elixir
         /** @brief Get the display name supplied by the creator. */
         const std::string& GetName() const { return m_Name; }
 
-        /** @brief Get metadata for the mesh geometry, or nullptr when it is no longer valid. */
-        const SGeometry* GetGeometry() const { return m_Geometry.Get(); }
+        /** @brief Get metadata for the mesh geometry, or no value when it is no longer valid. */
+        std::optional<SGeometry> GetGeometry() const { return m_Geometry.Get(); }
 
         /** @brief Get the immutable sections of this mesh. */
         const std::vector<SMeshSection>& GetSections() const { return m_Sections; }
