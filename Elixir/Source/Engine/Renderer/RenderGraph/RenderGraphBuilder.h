@@ -97,7 +97,22 @@ namespace Elixir::Renderer
             SRGPassParameters Parameters;
             RGExecutionFunc Execute;
             ERGPassFlags Flags = ERGPassFlags::None;
+
+            /** Earlier passes that must run before this one. */
+            std::vector<RGPassHandle> Dependencies;
+
+            /** Dependencies whose contents this pass reads. Culling follows only these. */
+            std::vector<RGPassHandle> Producers;
+
+            /** Whether an output or a NeverCull pass needs this pass. */
+            bool Retained = false;
         };
+
+        /**
+         * @brief Retains the given passes and every pass that produces contents for them.
+         * @param pending Passes to retain.
+         */
+        void RetainPasses(std::vector<RGPassHandle> pending);
 
         /**
          * @brief Marks a registered resource as an output.

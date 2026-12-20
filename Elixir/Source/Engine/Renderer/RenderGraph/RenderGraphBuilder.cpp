@@ -21,54 +21,6 @@ namespace Elixir::Renderer
             std::vector<RGPassHandle> Readers;
         };
 
-        /** Earlier passes that one pass relates to. */
-        struct SPassDependencies
-        {
-            /** Passes that wrote contents this pass reads. Culling follows only these. */
-            std::vector<RGPassHandle> Producers;
-
-            /** Passes that must run before this one, including the producers. */
-            std::vector<RGPassHandle> Predecessors;
-        };
-
-        /**
-         * @brief Records that a pass reads the current contents of a resource.
-         * @param usage Usage of the resource by earlier passes.
-         * @param dependencies Dependencies of the reading pass.
-         */
-        void RecordRead(const SResourceUsage& usage, SPassDependencies& dependencies)
-        {
-            if (!usage.Writer.IsValid())
-                return;
-
-            dependencies.Producers.push_back(usage.Writer);
-            dependencies.Predecessors.push_back(usage.Writer);
-        }
-
-        /**
-         * @brief Records that a pass writes a resource and becomes its last writer.
-         * @param usage Usage of the resource by earlier passes.
-         * @param dependencies Dependencies of the writing pass.
-         * @param pass Writing pass.
-         */
-        void RecordWrite(
-            SResourceUsage& usage,
-            SPassDependencies& dependencies,
-            const RGPassHandle pass
-        )
-        {
-            auto& predecessors = dependencies.Predecessors;
-
-            if (usage.Writer.IsValid())
-                predecessors.push_back(usage.Writer);
-
-            for (const auto reader : usage.Readers)
-                predecessors.push_back(reader);
-
-            usage.Readers.clear();
-            usage.Writer = pass;
-        }
-
         /**
          * @brief Sorts passes in declaration order and removes repeated ones.
          * @param passes Passes of one graph.
@@ -78,33 +30,6 @@ namespace Elixir::Renderer
             std::ranges::sort(passes, {}, &RGPassHandle::Index);
             const auto duplicates = std::ranges::unique(passes, {}, &RGPassHandle::Index);
             passes.erase(duplicates.begin(), duplicates.end());
-        }
-
-        /**
-         * @brief Retains the given passes and every pass that produces contents for them.
-         * @param passes All passes, initially culled.
-         * @param dependencies Dependencies of each pass, in the same order.
-         * @param pending Passes to retain.
-         */
-        void RetainPasses(
-            std::vector<SRGPass>& passes,
-            const std::vector<SPassDependencies>& dependencies,
-            std::vector<RGPassHandle> pending
-        )
-        {
-            while (!pending.empty())
-            {
-                const auto index = pending.back().Index;
-                pending.pop_back();
-
-                if (!passes[index].Culled)
-                    continue;
-
-                passes[index].Culled = false;
-
-                const auto& producers = dependencies[index].Producers;
-                pending.insert(pending.end(), producers.begin(), producers.end());
-            }
         }
     }
 
@@ -327,10 +252,6 @@ namespace Elixir::Renderer
         const auto& entries = m_Resources.Entries;
 
         std::vector<SResourceUsage> usages(entries.size());
-        std::vector<SPassDependencies> dependencies(m_Passes.size());
-
-        std::vector<SRGPass> passes;
-        passes.reserve(m_Passes.size());
 
         // Passes that must execute even when no other pass needs their results.
         std::vector<RGPassHandle> roots;
@@ -338,7 +259,6 @@ namespace Elixir::Renderer
         for (uint32_t index = 0; index < m_Passes.size(); ++index)
         {
             auto& pass = m_Passes[index];
-            auto& passDependencies = dependencies[index];
             const RGPassHandle handle{ index, m_Resources.Generation };
 
             const auto recordAccess = [&](const uint32_t resourceIndex, const ERGAccess access)
@@ -359,14 +279,24 @@ namespace Elixir::Renderer
                         return false;
                     }
 
-                    RecordRead(usage, passDependencies);
+                    if (usage.Writer.IsValid())
+                        pass.Producers.push_back(usage.Writer);
                 }
 
-                if (access == ERGAccess::Read)
-                    usage.Readers.push_back(handle);
-                else
-                    RecordWrite(usage, passDependencies, handle);
+                if (usage.Writer.IsValid())
+                    pass.Dependencies.push_back(usage.Writer);
 
+                if (access == ERGAccess::Read)
+                {
+                    usage.Readers.push_back(handle);
+                    return true;
+                }
+
+                for (const auto reader : usage.Readers)
+                    pass.Dependencies.push_back(reader);
+
+                usage.Readers.clear();
+                usage.Writer = handle;
                 return true;
             };
 
@@ -382,18 +312,10 @@ namespace Elixir::Renderer
                     return std::nullopt;
             }
 
-            RemoveDuplicates(passDependencies.Predecessors);
+            RemoveDuplicates(pass.Dependencies);
 
             if (pass.Flags == ERGPassFlags::NeverCull)
                 roots.push_back(handle);
-
-            passes.push_back({
-                .Name = std::move(pass.Name),
-                .Parameters = std::move(pass.Parameters),
-                .Execute = std::move(pass.Execute),
-                .Dependencies = std::move(passDependencies.Predecessors),
-                .Culled = true
-            });
         }
 
         for (size_t index = 0; index < entries.size(); ++index)
@@ -417,9 +339,40 @@ namespace Elixir::Renderer
             }
         }
 
-        RetainPasses(passes, dependencies, std::move(roots));
+        RetainPasses(std::move(roots));
+
+        std::vector<SRGPass> passes;
+        passes.reserve(m_Passes.size());
+
+        for (auto& pass : m_Passes)
+        {
+            passes.push_back({
+                .Name = std::move(pass.Name),
+                .Parameters = std::move(pass.Parameters),
+                .Execute = std::move(pass.Execute),
+                .Dependencies = std::move(pass.Dependencies),
+                .Culled = !pass.Retained
+            });
+        }
 
         return RenderGraph(std::move(m_Resources), std::move(passes));
+    }
+
+    void RenderGraphBuilder::RetainPasses(std::vector<RGPassHandle> pending)
+    {
+        while (!pending.empty())
+        {
+            auto& pass = m_Passes[pending.back().Index];
+            pending.pop_back();
+
+            if (pass.Retained)
+                continue;
+
+            pass.Retained = true;
+
+            for (const auto producer : pass.Producers)
+                pending.push_back(producer);
+        }
     }
 
     template <typename T>
