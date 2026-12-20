@@ -3,43 +3,33 @@
 
 #include <Engine/Graphics/Buffer.h>
 #include <Engine/Graphics/Image.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphValidator.h>
 
 namespace Elixir::Renderer
 {
     namespace
     {
-#ifdef EE_DEBUG
-        /** Enables checks that detect misuse but are not needed to prevent crashes. */
-        constexpr bool FullValidation = true;
-#else
-        /** Enables checks that detect misuse but are not needed to prevent crashes. */
-        constexpr bool FullValidation = false;
-#endif
-
         std::atomic<uint64_t> NextGraphGeneration{ 1 };
 
-        /**
-         * @brief Adds one dependency unless it is already recorded.
-         * @param dependencies Indices of predecessor passes.
-         * @param membership Per-predecessor stamps shared across all passes.
-         * @param passIndex Current pass index used as the membership stamp.
-         * @param predecessor Pass index, or UINT32_MAX when no producer exists.
-         */
-        void AppendUnique(
-            std::vector<uint32_t>& dependencies,
-            std::vector<uint32_t>& membership,
-            const uint32_t passIndex,
-            const uint32_t predecessor
-        )
+        /** Passes that used the current contents of one resource. */
+        struct SResourceUsage
         {
-            if (predecessor == UINT32_MAX)
-                return;
+            /** Last pass that wrote the resource, or an invalid handle before any write. */
+            RGPassHandle Writer;
 
-            if (membership[predecessor] == passIndex)
-                return;
+            /** Passes that only read the resource since its last write. */
+            std::vector<RGPassHandle> Readers;
+        };
 
-            membership[predecessor] = passIndex;
-            dependencies.push_back(predecessor);
+        /**
+         * @brief Sorts passes in declaration order and removes repeated ones.
+         * @param passes Passes of one graph.
+         */
+        void RemoveDuplicates(std::vector<RGPassHandle>& passes)
+        {
+            std::ranges::sort(passes, {}, &RGPassHandle::Index);
+            const auto duplicates = std::ranges::unique(passes, {}, &RGPassHandle::Index);
+            passes.erase(duplicates.begin(), duplicates.end());
         }
     }
 
@@ -48,7 +38,8 @@ namespace Elixir::Renderer
         const auto generation = NextGraphGeneration.fetch_add(1);
         if (generation > UINT32_MAX)
         {
-            Fail("Render graph handle generations are exhausted.");
+            EE_CORE_ERROR("Render graph: Handle generations are exhausted.")
+            m_Failed = true;
             return;
         }
 
@@ -66,7 +57,8 @@ namespace Elixir::Renderer
 
         if (!image || !image->IsValid())
         {
-            Fail("RegisterExternalImage requires a valid image.");
+            EE_CORE_ERROR("Render graph: Image '{}' is invalid.", name)
+            m_Failed = true;
             return {};
         }
 
@@ -77,9 +69,14 @@ namespace Elixir::Renderer
             if (entries[index].Image != image)
                 continue;
 
-            if (FullValidation && entries[index].Contents != contents)
+            const auto& entry = entries[index];
+            if (!RenderGraphValidator::ValidateInitialContents(
+                entry.Name,
+                entry.Contents,
+                contents
+            ))
             {
-                Fail("Repeated image registrations must agree on their initial contents.");
+                m_Failed = true;
                 return {};
             }
 
@@ -88,7 +85,8 @@ namespace Elixir::Renderer
 
         if (entries.size() >= UINT32_MAX)
         {
-            Fail("Too many graph resources.");
+            EE_CORE_ERROR("Render graph: Too many resources to register '{}'.", name)
+            m_Failed = true;
             return {};
         }
 
@@ -115,13 +113,14 @@ namespace Elixir::Renderer
 
         if (!buffer || !buffer->IsValid())
         {
-            Fail("RegisterExternalBuffer requires a valid buffer.");
+            EE_CORE_ERROR("Render graph: Buffer '{}' is invalid.", name)
+            m_Failed = true;
             return {};
         }
 
-        if (FullValidation && buffer->GetSize() == 0)
+        if (!RenderGraphValidator::ValidateBuffer(name, *buffer))
         {
-            Fail("RegisterExternalBuffer requires a nonempty buffer.");
+            m_Failed = true;
             return {};
         }
 
@@ -132,9 +131,14 @@ namespace Elixir::Renderer
             if (entries[index].Buffer != buffer)
                 continue;
 
-            if (FullValidation && entries[index].Contents != contents)
+            const auto& entry = entries[index];
+            if (!RenderGraphValidator::ValidateInitialContents(
+                entry.Name,
+                entry.Contents,
+                contents
+            ))
             {
-                Fail("Repeated buffer registrations must agree on their initial contents.");
+                m_Failed = true;
                 return {};
             }
 
@@ -143,7 +147,8 @@ namespace Elixir::Renderer
 
         if (entries.size() >= UINT32_MAX)
         {
-            Fail("Too many graph resources.");
+            EE_CORE_ERROR("Render graph: Too many resources to register '{}'.", name)
+            m_Failed = true;
             return {};
         }
 
@@ -181,49 +186,47 @@ namespace Elixir::Renderer
 
         if (!execute)
         {
-            Fail("Passes require an execution callback.");
+            EE_CORE_ERROR("Render graph: Pass '{}' requires an execution callback.", name)
+            m_Failed = true;
             return {};
         }
 
-        std::vector<uint32_t> declared;
-
-        const auto validate = [this, &declared](const auto handle, const ERGAccess access)
-        {
-            const auto* resource = m_Resources.Find(handle);
-            if (!resource)
-                return Fail("Resource handle is invalid, foreign, or has the wrong type.");
-
-            if constexpr (!FullValidation)
-                return true;
-
-            if (access != ERGAccess::Read &&
-                access != ERGAccess::Write &&
-                access != ERGAccess::ReadWrite)
-                return Fail("Pass resource access mode is invalid.");
-
-            const auto found = std::ranges::find(declared, handle.Index);
-            if (found != declared.end())
-                return Fail("Declare each resource once; use ReadWrite for combined access.");
-
-            declared.push_back(handle.Index);
-            return true;
-        };
-
         for (const auto& access : parameters.Images)
         {
-            if (!validate(access.Image, access.Access))
+            if (!m_Resources.Find(access.Image))
+            {
+                EE_CORE_ERROR(
+                    "Render graph: Pass '{}' uses an invalid or foreign image handle.",
+                    name
+                )
+                m_Failed = true;
                 return {};
+            }
         }
 
         for (const auto& access : parameters.Buffers)
         {
-            if (!validate(access.Buffer, access.Access))
+            if (!m_Resources.Find(access.Buffer))
+            {
+                EE_CORE_ERROR(
+                    "Render graph: Pass '{}' uses an invalid or foreign buffer handle.",
+                    name
+                )
+                m_Failed = true;
                 return {};
+            }
+        }
+
+        if (!RenderGraphValidator::ValidatePassParameters(name, parameters))
+        {
+            m_Failed = true;
+            return {};
         }
 
         if (m_Passes.size() >= UINT32_MAX)
         {
-            Fail("Too many graph passes.");
+            EE_CORE_ERROR("Render graph: Too many passes to add '{}'.", name)
+            m_Failed = true;
             return {};
         }
 
@@ -243,135 +246,137 @@ namespace Elixir::Renderer
         if (m_Failed)
             return std::nullopt;
 
-        struct SResourceState
-        {
-            uint32_t Writer = UINT32_MAX;
-            std::vector<uint32_t> Readers;
-        };
+        // Building consumes the declarations, so later calls must be ignored.
+        m_Failed = true;
 
         const auto& entries = m_Resources.Entries;
 
-        std::vector<SResourceState> states(entries.size());
-        std::vector dataMembership(m_Passes.size(), UINT32_MAX);
-        std::vector hazardMembership(m_Passes.size(), UINT32_MAX);
+        std::vector<SResourceUsage> usages(entries.size());
 
-        // Consumed-version producers; ordering-only hazards do not keep passes live.
-        std::vector<std::vector<uint32_t>> dataDependencies(m_Passes.size());
-
-        std::vector<SRGPass> passes;
-        passes.reserve(m_Passes.size());
-
-        std::vector<uint32_t> pending;
+        // Passes that must execute even when no other pass needs their results.
+        std::vector<RGPassHandle> roots;
 
         for (uint32_t index = 0; index < m_Passes.size(); ++index)
         {
             auto& pass = m_Passes[index];
+            const RGPassHandle handle{ index, m_Resources.Generation };
 
-            std::vector<uint32_t> hazards;
-
-            const auto visit = [&, this, index](uint32_t resourceIndex, ERGAccess access)
+            const auto recordAccess = [&](const uint32_t resourceIndex, const ERGAccess access)
             {
-                auto& state = states[resourceIndex];
                 const auto& resource = entries[resourceIndex];
+                auto& usage = usages[resourceIndex];
 
                 if (access != ERGAccess::Write)
                 {
-                    if (state.Writer == UINT32_MAX &&
+                    if (!usage.Writer.IsValid() &&
                         resource.Contents == ERGInitialContents::None)
                     {
-                        const auto message = std::format(
-                            "Pass '{}' reads '{}' before its first write.",
+                        EE_CORE_ERROR(
+                            "Render graph: Pass '{}' reads '{}' before its first write.",
                             pass.Name,
                             resource.Name
-                        );
-                        return Fail(message);
+                        )
+                        return false;
                     }
 
-                    AppendUnique(dataDependencies[index], dataMembership, index, state.Writer);
-                    AppendUnique(hazards, hazardMembership, index, state.Writer);
+                    if (usage.Writer.IsValid())
+                        pass.Producers.push_back(usage.Writer);
                 }
 
-                if (access != ERGAccess::Read)
+                if (usage.Writer.IsValid())
+                    pass.Dependencies.push_back(usage.Writer);
+
+                if (access == ERGAccess::Read)
                 {
-                    AppendUnique(hazards, hazardMembership, index, state.Writer);
-
-                    for (const auto reader : state.Readers)
-                        AppendUnique(hazards, hazardMembership, index, reader);
-
-                    state.Readers.clear();
-                    state.Writer = index;
-                }
-                else
-                {
-                    state.Readers.push_back(index);
+                    usage.Readers.push_back(handle);
+                    return true;
                 }
 
+                for (const auto reader : usage.Readers)
+                    pass.Dependencies.push_back(reader);
+
+                usage.Readers.clear();
+                usage.Writer = handle;
                 return true;
             };
 
             for (const auto& access : pass.Parameters.Images)
             {
-                if (!visit(access.Image.Index, access.Access))
+                if (!recordAccess(access.Image.Index, access.Access))
                     return std::nullopt;
             }
 
             for (const auto& access : pass.Parameters.Buffers)
             {
-                if (!visit(access.Buffer.Index, access.Access))
+                if (!recordAccess(access.Buffer.Index, access.Access))
                     return std::nullopt;
             }
 
-            std::vector<RGPassHandle> dependencies;
-            dependencies.reserve(hazards.size());
+            RemoveDuplicates(pass.Dependencies);
 
-            for (const auto predecessor : hazards)
-                dependencies.push_back({ predecessor, m_Resources.Generation });
+            // A pass that declares a resource twice would otherwise depend on itself.
+            if (!pass.Dependencies.empty() && pass.Dependencies.back().Index == index)
+                pass.Dependencies.pop_back();
 
             if (pass.Flags == ERGPassFlags::NeverCull)
-                pending.push_back(index);
-
-            passes.push_back({
-                .Name = std::move(pass.Name),
-                .Parameters = std::move(pass.Parameters),
-                .Execute = std::move(pass.Execute),
-                .Dependencies = std::move(dependencies),
-                .Culled = true
-            });
+                roots.push_back(handle);
         }
 
-        for (uint32_t index = 0; index < entries.size(); ++index)
+        for (size_t index = 0; index < entries.size(); ++index)
         {
-            if (!entries[index].Output)
+            const auto& resource = entries[index];
+            if (!resource.Output)
                 continue;
 
-            if (states[index].Writer != UINT32_MAX)
+            const auto writer = usages[index].Writer;
+            if (writer.IsValid())
             {
-                pending.push_back(states[index].Writer);
+                roots.push_back(writer);
             }
-            else if (entries[index].Contents == ERGInitialContents::None)
+            else if (resource.Contents == ERGInitialContents::None)
             {
-                Fail("Output has neither initial contents nor a producer.");
+                EE_CORE_ERROR(
+                    "Render graph: Output '{}' has neither initial contents nor a producer.",
+                    resource.Name
+                )
                 return std::nullopt;
             }
         }
 
-        while (!pending.empty())
+        RetainPasses(std::move(roots));
+
+        std::vector<SRGPass> passes;
+        passes.reserve(m_Passes.size());
+
+        for (auto& pass : m_Passes)
         {
-            const uint32_t index = pending.back();
-            pending.pop_back();
-
-            if (!passes[index].Culled)
-                continue;
-
-            passes[index].Culled = false;
-
-            for (const auto producer : dataDependencies[index])
-                pending.push_back(producer);
+            passes.push_back({
+                .Name = std::move(pass.Name),
+                .Parameters = std::move(pass.Parameters),
+                .Execute = std::move(pass.Execute),
+                .Dependencies = std::move(pass.Dependencies),
+                .Culled = !pass.Retained
+            });
         }
 
-        m_Failed = true;
-
         return RenderGraph(std::move(m_Resources), std::move(passes));
+    }
+
+    void RenderGraphBuilder::RetainPasses(std::vector<RGPassHandle> pending)
+    {
+        while (!pending.empty())
+        {
+            auto& pass = m_Passes[pending.back().Index];
+            pending.pop_back();
+
+            if (pass.Retained)
+                continue;
+
+            pass.Retained = true;
+
+            for (const auto producer : pass.Producers)
+                pending.push_back(producer);
+        }
     }
 
     template <typename T>
@@ -383,19 +388,13 @@ namespace Elixir::Renderer
         const auto* resource = m_Resources.Find(handle);
         if (!resource)
         {
-            Fail("Resource handle is invalid, foreign, or has the wrong type.");
+            EE_CORE_ERROR(
+                "Render graph: MarkOutput requires a resource handle from this graph."
+            )
+            m_Failed = true;
             return;
         }
 
         m_Resources.Entries[handle.Index].Output = true;
-    }
-
-    bool RenderGraphBuilder::Fail(const std::string_view message)
-    {
-        if (!m_Failed)
-            EE_CORE_ERROR("Render graph: {}", message)
-
-        m_Failed = true;
-        return false;
     }
 }

@@ -4,6 +4,7 @@
 #include <Engine/Graphics/Buffer.h>
 #include <Engine/Graphics/Image.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphValidator.h>
 
 using namespace Elixir;
 using namespace Elixir::Renderer;
@@ -13,13 +14,37 @@ using testing::Return;
 
 namespace
 {
-#ifdef EE_DEBUG
-    /** Matches the engine's validation level, which depends on the configuration. */
-    constexpr bool FullValidation = true;
-#else
-    /** Matches the engine's validation level, which depends on the configuration. */
-    constexpr bool FullValidation = false;
-#endif
+    /** @brief Sets render graph validation for one test and restores it afterwards. */
+    class ScopedValidation final
+    {
+    public:
+        /**
+         * @brief Changes the validation state.
+         * @param enabled Whether validation runs during the test.
+         */
+        explicit ScopedValidation(const bool enabled)
+          : m_Previous(RenderGraphValidator::IsEnabled())
+        {
+            Set(enabled);
+        }
+
+        ~ScopedValidation() { Set(m_Previous); }
+
+        ScopedValidation(const ScopedValidation&) = delete;
+        ScopedValidation& operator=(const ScopedValidation&) = delete;
+
+    private:
+        /**
+         * @brief Applies a validation state.
+         * @param enabled Whether validation runs.
+         */
+        static void Set(const bool enabled)
+        {
+            enabled ? RenderGraphValidator::Enable() : RenderGraphValidator::Disable();
+        }
+
+        bool m_Previous;
+    };
 
     /** @brief Supplies image metadata without allocating GPU resources. */
     class GraphImage : public Image
@@ -61,9 +86,12 @@ namespace
     class GraphBuffer : public Buffer
     {
     public:
-        /** @brief Creates a small valid buffer for dependency tests. */
-        GraphBuffer() : Buffer(nullptr, {
-            .Buffer = SBuffer(16),
+        /**
+         * @brief Creates a valid buffer for dependency tests.
+         * @param size Buffer size in bytes.
+         */
+        explicit GraphBuffer(const size_t size = 16) : Buffer(nullptr, {
+            .Buffer = SBuffer(size),
             .Usage = EBufferUsage::StorageBuffer
         })
         {
@@ -360,10 +388,9 @@ TEST(RenderGraphTest, RejectsInvalidAndWrongTypeHandles)
     EXPECT_FALSE(std::move(access).Build());
 }
 
-TEST(RenderGraphTest, RejectsForeignHandlesWithFullValidation)
+TEST(RenderGraphTest, RejectsForeignHandlesWithoutValidation)
 {
-    if (!FullValidation)
-        GTEST_SKIP() << "Requires a debug build.";
+    const ScopedValidation validation(false);
 
     RenderGraphBuilder first;
     const auto foreign = first.RegisterExternalImage("First", CreateImage());
@@ -374,10 +401,11 @@ TEST(RenderGraphTest, RejectsForeignHandlesWithFullValidation)
     EXPECT_FALSE(std::move(second).Build());
 }
 
-TEST(RenderGraphTest, RejectsConflictingInitialContentsWithFullValidation)
+TEST(RenderGraphTest, RejectsConflictingInitialContentsWithValidation)
 {
-    if (!FullValidation)
-        GTEST_SKIP() << "Requires a debug build.";
+    const ScopedValidation validation(true);
+    if (!RenderGraphValidator::IsEnabled())
+        GTEST_SKIP() << "Dist builds have no validation.";
 
     RenderGraphBuilder builder;
     const auto image = CreateImage();
@@ -388,10 +416,11 @@ TEST(RenderGraphTest, RejectsConflictingInitialContentsWithFullValidation)
     EXPECT_FALSE(std::move(builder).Build());
 }
 
-TEST(RenderGraphTest, RejectsDuplicateAccessesWithFullValidation)
+TEST(RenderGraphTest, RejectsDuplicateAccessesWithValidation)
 {
-    if (!FullValidation)
-        GTEST_SKIP() << "Requires a debug build.";
+    const ScopedValidation validation(true);
+    if (!RenderGraphValidator::IsEnabled())
+        GTEST_SKIP() << "Dist builds have no validation.";
 
     RenderGraphBuilder builder;
     const auto image = builder.RegisterExternalImage("Image", CreateImage());
@@ -404,10 +433,11 @@ TEST(RenderGraphTest, RejectsDuplicateAccessesWithFullValidation)
     EXPECT_FALSE(std::move(builder).Build());
 }
 
-TEST(RenderGraphTest, RejectsUndeclaredResourcesWithFullValidation)
+TEST(RenderGraphTest, RejectsUndeclaredResourcesWithValidation)
 {
-    if (!FullValidation)
-        GTEST_SKIP() << "Requires a debug build.";
+    const ScopedValidation validation(true);
+    if (!RenderGraphValidator::IsEnabled())
+        GTEST_SKIP() << "Dist builds have no validation.";
 
     RenderGraphBuilder builder;
     const auto buffer = builder.RegisterExternalBuffer("Buffer", CreateBuffer());
@@ -430,6 +460,104 @@ TEST(RenderGraphTest, RejectsUndeclaredResourcesWithFullValidation)
     ASSERT_TRUE(graph);
     graph->Execute();
     EXPECT_THAT(calls, ElementsAre("Later"));
+}
+
+TEST(RenderGraphTest, RejectsEmptyBuffersWithValidation)
+{
+    const ScopedValidation validation(true);
+    if (!RenderGraphValidator::IsEnabled())
+        GTEST_SKIP() << "Dist builds have no validation.";
+
+    RenderGraphBuilder builder;
+    const auto buffer = CreateRef<NiceMock<GraphBuffer>>(0);
+    EXPECT_FALSE(builder.RegisterExternalBuffer("Empty", buffer).IsValid());
+    EXPECT_FALSE(std::move(builder).Build());
+}
+
+TEST(RenderGraphTest, AcceptsMisuseThatCannotCrashWithoutValidation)
+{
+    const ScopedValidation validation(false);
+
+    RenderGraphBuilder builder;
+    const auto image = CreateImage();
+    const auto handle = builder.RegisterExternalImage("Image", image);
+    const auto alias = builder.RegisterExternalImage("Alias", image, ERGInitialContents::None);
+    EXPECT_TRUE(alias.IsValid());
+
+    const auto empty = CreateRef<NiceMock<GraphBuffer>>(0);
+    EXPECT_TRUE(builder.RegisterExternalBuffer("Empty", empty).IsValid());
+
+    const auto duplicate = builder.AddPass(
+        "Duplicate",
+        { .Images = {{ handle, ERGAccess::Read }, { handle, ERGAccess::Write }} },
+        Skip
+    );
+    EXPECT_TRUE(duplicate.IsValid());
+
+    bool called = false;
+    builder.AddPass(
+        "Undeclared",
+        {},
+        [&called, &image, handle](const RenderGraphPassContext& context)
+        {
+            called = true;
+            EXPECT_EQ(context.GetImage(handle), image);
+        },
+        ERGPassFlags::NeverCull
+    );
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+    graph->Execute();
+    EXPECT_TRUE(called);
+}
+
+TEST(RenderGraphTest, DuplicateAccessesNeverMakeAPassDependOnItself)
+{
+    const ScopedValidation validation(false);
+
+    RenderGraphBuilder builder;
+    const auto first = builder.RegisterExternalImage("First", CreateImage());
+    const auto second = builder.RegisterExternalImage("Second", CreateImage());
+
+    builder.AddPass(
+        "ReadThenWrite",
+        { .Images = {{ first, ERGAccess::Read }, { first, ERGAccess::Write }} },
+        Skip
+    );
+    builder.AddPass(
+        "WriteThenRead",
+        { .Images = {{ second, ERGAccess::Write }, { second, ERGAccess::Read }} },
+        Skip
+    );
+    builder.AddPass(
+        "EarlierWriter",
+        { .Images = {{ first, ERGAccess::Read }, { first, ERGAccess::Write }} },
+        Skip
+    );
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+
+    const auto passes = graph->GetPasses();
+    EXPECT_TRUE(passes[0].Dependencies.empty());
+    EXPECT_TRUE(passes[1].Dependencies.empty());
+    ASSERT_EQ(passes[2].Dependencies.size(), 1u);
+    EXPECT_EQ(passes[2].Dependencies[0].Index, 0u);
+}
+
+TEST(RenderGraphTest, FindsItsValidationFlagByName)
+{
+    const ScopedValidation validation(false);
+
+    auto* flag = ValidationFlag::Find("RenderGraph.Validation");
+    ASSERT_NE(flag, nullptr);
+
+    flag->Enable();
+    EXPECT_EQ(RenderGraphValidator::IsEnabled(), flag->IsEnabled());
+
+    flag->Disable();
+    EXPECT_FALSE(RenderGraphValidator::IsEnabled());
 }
 
 TEST(RenderGraphTest, ResolvesInvalidHandlesToNull)
@@ -634,7 +762,7 @@ TEST(RenderGraphTest, BuildsAndExecutesTwentyThousandIndependentRoots)
     EXPECT_EQ(executed, count);
 }
 
-TEST(RenderGraphTest, DeduplicatesWideDependenciesWithoutChangingFirstInsertionOrder)
+TEST(RenderGraphTest, DeduplicatesWideDependenciesInDeclarationOrder)
 {
     constexpr uint32_t readers = 2'048;
 

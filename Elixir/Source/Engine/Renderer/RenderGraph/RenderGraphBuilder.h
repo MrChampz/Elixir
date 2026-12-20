@@ -1,7 +1,5 @@
 #pragma once
 
-#include <optional>
-
 #include <Engine/Renderer/RenderGraph/RenderGraph.h>
 
 namespace Elixir::Renderer
@@ -99,7 +97,22 @@ namespace Elixir::Renderer
             SRGPassParameters Parameters;
             RGExecutionFunc Execute;
             ERGPassFlags Flags = ERGPassFlags::None;
+
+            /** Earlier passes that must run before this one. */
+            std::vector<RGPassHandle> Dependencies;
+
+            /** Dependencies whose contents this pass reads. Culling follows only these. */
+            std::vector<RGPassHandle> Producers;
+
+            /** Whether an output or a NeverCull pass needs this pass. */
+            bool Retained = false;
         };
+
+        /**
+         * @brief Retains the given passes and every pass that produces contents for them.
+         * @param pending Passes to retain.
+         */
+        void RetainPasses(std::vector<RGPassHandle> pending);
 
         /**
          * @brief Marks a registered resource as an output.
@@ -109,17 +122,10 @@ namespace Elixir::Renderer
         template <typename T>
         void MarkResourceOutput(SHandle<T> handle);
 
-        /**
-         * @brief Logs the first failure and disables the builder.
-         * @param message Diagnostic failure description.
-         * @return False for use by validating operations.
-         */
-        bool Fail(std::string_view message);
-
         RenderGraph::SResourceTable m_Resources;
         std::vector<SPass> m_Passes;
 
-        /** Set by the first failure, and by Build() to ignore calls after consumption. */
+        /** Set by the first failure, and by Build() to ignore later calls. */
         bool m_Failed = false;
     };
 }

@@ -774,7 +774,7 @@ namespace Elixir
         );
     }
 
-    const auto EE_PROFILE_RENDER = "Render";
+    constexpr auto EE_PROFILE_RENDER = "Render";
 
     void VulkanGraphicsContext::Present()
     {

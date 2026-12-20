@@ -8,6 +8,7 @@
 #include <Engine/Core/Memory.h>
 #include <Engine/Core/Buffer.h>
 #include <Engine/Core/DeletionQueue.h>
+#include <Engine/Core/ValidationFlag.h>
 #include <Engine/Core/Application.h>
 #include <Engine/Core/FrameProfiler.h>
 #include <Engine/Core/Window.h>
