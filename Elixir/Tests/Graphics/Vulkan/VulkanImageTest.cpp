@@ -104,7 +104,7 @@ TEST_F(VulkanImageTest, VulkanImageCannotBeCopiedOrMoved)
 
 TEST_F(VulkanImageTest, CreatesAndDestroysAnImage)
 {
-    const auto image = Image::Create(Context, EImageFormat::R8G8B8A8_SRGB, 800);
+    auto image = Image::Create(Context, EImageFormat::R8G8B8A8_SRGB, 800);
     ASSERT_NE(TryToGetVulkanImageHandle(image.get()), VK_NULL_HANDLE);
     EXPECT_EQ(image->GetWidth(), 800u);
     EXPECT_EQ(image->GetSize(), 800u * 4u);
@@ -116,9 +116,7 @@ TEST_F(VulkanImageTest, CreatesAndDestroysAnImage)
         EImageUsage::Sampled | EImageUsage::TransferSrc | EImageUsage::TransferDst
     );
     EXPECT_EQ(image->GetLayout(), EImageLayout::Undefined);
-    image->Destroy();
-    EXPECT_FALSE(image->IsValid());
-    EXPECT_NO_THROW(image->Destroy());
+    EXPECT_NO_THROW(image.reset());
     EXPECT_EQ(TryToGetVulkanImageHandle(nullptr), VK_NULL_HANDLE);
 }
 

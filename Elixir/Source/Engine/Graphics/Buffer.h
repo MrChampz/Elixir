@@ -61,8 +61,6 @@ namespace Elixir
          */
         virtual void Clear(const Ref<CommandBuffer>& cmd);
 
-        virtual void Destroy() = 0;
-
         void Barrier(const Ref<CommandBuffer>& cmd, EPipelineStage stage, EPipelineAccess access);
         virtual void Barrier(const CommandBuffer* cmd, EPipelineStage stage, EPipelineAccess access) = 0;
 
@@ -117,6 +115,12 @@ namespace Elixir
         Buffer(const GraphicsContext* context, const SBufferCreateInfo& info);
         Buffer(const Buffer&) = delete;
         Buffer(Buffer&&) = delete;
+
+        /**
+         * @brief Releases storage after all GPU work using the buffer has completed;
+         * repeated calls are safe.
+         */
+        virtual void Destroy() = 0;
 
         UUID m_UUID;
         std::string m_DebugName;

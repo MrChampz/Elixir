@@ -50,12 +50,16 @@ function(apply_properties_and_definitions target)
 
     # Compile definitions
 
-    target_compile_definitions(${target} PRIVATE
-        GLFW_INCLUDE_NONE
-        GLM_ENABLE_EXPERIMENTAL
+    # Public headers select debug-only behavior, so consumers must see the same value.
+    target_compile_definitions(${target} PUBLIC
         $<$<CONFIG:Debug>:EE_DEBUG>
         $<$<CONFIG:Release>:EE_RELEASE>
         $<$<CONFIG:Dist>:EE_DIST>
+    )
+
+    target_compile_definitions(${target} PRIVATE
+        GLFW_INCLUDE_NONE
+        GLM_ENABLE_EXPERIMENTAL
     )
 
     # Testing compile definitions

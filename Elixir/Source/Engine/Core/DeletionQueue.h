@@ -1,7 +1,5 @@
 #pragma once
 
-#include <deque>
-
 namespace Elixir
 {
     struct SDeletionQueue
@@ -13,15 +11,21 @@ namespace Elixir
             Deleters.push_back(fn);
         }
 
+        /**
+         * @brief Runs the queued deleters in reverse order.
+         *
+         * Deleters pushed while flushing wait for the next flush.
+         */
         void Flush()
         {
+            // Running or destroying a deleter can release resources that push new ones.
+            const auto deleters = std::exchange(Deleters, {});
+
             // Reverse iterate the deletion queue to execute in the correct order.
-            for (auto it = Deleters.rbegin(); it != Deleters.rend(); ++it)
+            for (auto it = deleters.rbegin(); it != deleters.rend(); ++it)
             {
                 (*it)();
             }
-
-            Deleters.clear();
         }
     };
 }

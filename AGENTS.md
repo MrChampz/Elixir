@@ -31,6 +31,7 @@ void FuncX(
 - Write Doxygen documentation in English for public types, public members, and public functions.
 - Follow ISO 24495-1 plain-language principles: state the purpose first, use short direct sentences, and use familiar terms.
 - Document every parameter of every function and method with `@param`, including constructors and private methods.
+- Do not document deleted functions (`= delete`), including deleted constructors and assignment operators.
 - Use `@return`, `@tparam`, and `@pre` when they add information needed to use the API correctly.
 - Use `@brief` for functions and methods. Do not use `@brief` for struct data members; write their descriptions directly.
 - Keep documentation within the 95-character line limit configured in `.clang-format`. If a single-line or trailing documentation comment would exceed that limit, use a multiline documentation block and wrap its text.

@@ -334,9 +334,6 @@ TEST_F(VulkanBufferTest, VulkanBuffer_CreationAndDestruction)
 
     EXPECT_EQ(buffer->GetSize(), 256);
     EXPECT_EQ(buffer->GetUsage(), EBufferUsage::TransferDst);
-
-    buffer->Destroy();
-    SUCCEED();
 }
 
 TEST_F(VulkanBufferTest, VulkanBuffer_DestroyAfterCopy)
@@ -354,29 +351,75 @@ TEST_F(VulkanBufferTest, VulkanBuffer_DestroyAfterCopy)
     staging->Copy(cmd, target);
     cmd->End();
     cmd->Flush();
-
-    staging->Destroy();
-    target->Destroy();
-
-    SUCCEED();
 }
 
-TEST_F(VulkanBufferTest, VulkanBuffer_DoubleDestroyIsSafe)
+TEST_F(VulkanBufferTest, BufferReleasedWhileRecordingOutlivesTheSubmittedFrame)
 {
-    SBufferCreateInfo info{};
-    info.Buffer = SBuffer(256);
-    info.Usage = EBufferUsage::TransferDst;
-    info.AllocationInfo = {};
+    const auto context = static_cast<VulkanGraphicsContext*>(Context);
+    const auto createMessenger = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(
+        context->GetInstance(),
+        "vkCreateDebugUtilsMessengerEXT"
+    );
+    const auto destroyMessenger = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(
+        context->GetInstance(),
+        "vkDestroyDebugUtilsMessengerEXT"
+    );
+    if (!createMessenger || !destroyMessenger)
+        GTEST_SKIP() << "Requires Vulkan validation messages.";
 
-    const auto buffer = Buffer::Create(Context, info);
+    std::vector<std::string> errors;
+    VkDebugUtilsMessengerCreateInfoEXT messengerInfo{
+        VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT
+    };
+    messengerInfo.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+    messengerInfo.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
+    messengerInfo.pUserData = &errors;
+    messengerInfo.pfnUserCallback = [](
+        VkDebugUtilsMessageSeverityFlagBitsEXT,
+        VkDebugUtilsMessageTypeFlagsEXT,
+        const VkDebugUtilsMessengerCallbackDataEXT* data,
+        void* userData
+    ) -> VkBool32
+    {
+        static_cast<std::vector<std::string>*>(userData)->emplace_back(data->pMessage);
+        return VK_FALSE;
+    };
 
-    // First destroy
-    buffer->Destroy();
+    VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
+    ASSERT_EQ(
+        createMessenger(context->GetInstance(), &messengerInfo, nullptr, &messenger),
+        VK_SUCCESS
+    );
 
-    // Second destroy should be a no-op
-    buffer->Destroy();
+    uint32_t recorded = 0;
+    for (uint32_t frame = 0; frame < GraphicsContext::FRAMES + 1; ++frame)
+    {
+        Context->RenderFrame([&recorded]()
+        {
+            SBufferCreateInfo info{};
+            info.Buffer = SBuffer(256);
+            info.Usage = EBufferUsage::TransferDst;
 
-    SUCCEED();
+            const auto buffer = Buffer::Create(Context, info);
+            const auto cmd = Context->GetSecondaryCommandBuffer();
+            cmd->Begin();
+            buffer->Fill(cmd, 7);
+            cmd->End();
+            Context->EnqueueSecondaryCommandBuffer(cmd);
+            ++recorded;
+        });
+    }
+
+    const auto completed = Context->RunRenderTaskAndWait([]()
+    {
+        Context->WaitForSubmittedFrames();
+    });
+    destroyMessenger(context->GetInstance(), messenger, nullptr);
+
+    ASSERT_TRUE(completed);
+    EXPECT_GT(recorded, 0u);
+    for (const auto& error : errors)
+        ADD_FAILURE() << error;
 }
 
 TEST_F(VulkanBufferTest, VulkanStagingBuffer_CopyConstructorIsDeleted)
@@ -408,9 +451,6 @@ TEST_F(VulkanBufferTest, VulkanStagingBuffer_CreationAndMapping)
         << "Buffer contents do not match expected data.";
 
     buffer->Unmap();
-    buffer->Destroy();
-
-    EXPECT_FALSE(buffer->IsValid());
 }
 
 TEST_F(VulkanBufferTest, VulkanVertexBuffer_CopyConstructorIsDeleted)
@@ -434,10 +474,6 @@ TEST_F(VulkanBufferTest, VulkanVertexBuffer_CreationAndAddress)
 
     EXPECT_EQ(buffer->GetSize(), size);
     EXPECT_GT(buffer->GetAddress(), 0);
-
-    buffer->Destroy();
-
-    EXPECT_FALSE(buffer->IsValid());
 }
 
 TEST_F(VulkanBufferTest, VulkanIndexBuffer_CopyConstructorIsDeleted)
@@ -466,10 +502,6 @@ TEST_F(VulkanBufferTest, VulkanIndexBuffer_CreationAndIndexType)
 
     EXPECT_EQ(buffer->GetSize(), size);
     EXPECT_EQ(buffer->GetIndexType(), EIndexType::UInt32);
-
-    buffer->Destroy();
-
-    EXPECT_FALSE(buffer->IsValid());
 }
 
 TEST_F(VulkanBufferTest, VulkanUniformBuffer_CopyConstructorIsDeleted)
@@ -501,7 +533,4 @@ TEST_F(VulkanBufferTest, VulkanUniformBuffer_CreationAndMapping)
         << "Buffer contents do not match expected data.";
 
     buffer->Unmap();
-    buffer->Destroy();
-
-    EXPECT_FALSE(buffer->IsValid());
 }

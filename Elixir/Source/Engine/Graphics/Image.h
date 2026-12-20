@@ -266,12 +266,6 @@ namespace Elixir
         virtual ~Image() = default;
 
         /**
-         * @brief Releases storage after all GPU work using the image has completed; repeated
-         * calls are safe.
-         */
-        virtual void Destroy() = 0;
-
-        /**
          * @brief Recreates image storage at a new size and preserves its current pixels.
          * @param extent New base-level dimensions in texels.
          */
@@ -613,6 +607,12 @@ namespace Elixir
         Image(const GraphicsContext* context, const SImageCreateInfo& info);
         Image(const Image&) = delete;
         Image(Image&&) = delete;
+
+        /**
+         * @brief Releases storage after all GPU work using the image has completed; repeated
+         * calls are safe.
+         */
+        virtual void Destroy() = 0;
 
         /**
          * Recompute cached size fields (bits-per-pixel and byte size) from the

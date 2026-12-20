@@ -30,9 +30,6 @@ namespace Elixir::Vulkan
         /** @brief Releases the native image and view. */
         ~VulkanImage() override;
 
-        /** @brief Releases storage after all GPU work that uses it has completed. */
-        void Destroy() override;
-
         using Image::Transition;
 
         /** @brief Records a layout transition for every mip level and layer.
@@ -72,6 +69,10 @@ namespace Elixir::Vulkan
 
         /** @brief Returns the current view and layout; samplers are bound separately. */
         const VkDescriptorImageInfo& GetVulkanDescriptorInfo() const { return m_DescriptorInfo; }
+
+      protected:
+        /** @brief Releases storage after all GPU work that uses it has completed. */
+        void Destroy() override;
 
       private:
         // Creates native storage and its view from the resolved description.
