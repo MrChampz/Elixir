@@ -13,10 +13,19 @@ namespace Elixir::Vulkan
         friend class VulkanGraphicsContext;
         friend class VulkanCommandPool;
       public:
+        /**
+         * @brief Allocate a Vulkan command buffer from a pool.
+         * @param context Graphics context that owns the command buffer.
+         * @param pool Command pool that allocates the command buffer.
+         * @param level Level of the command buffer.
+         * @param name Name shown by the profiler. It must stay valid until the command buffer
+         * is executed. Empty uses the default name for the level.
+         */
         explicit VulkanCommandBuffer(
             const GraphicsContext* context,
             VkCommandPool pool,
-            ECommandBufferLevel level
+            ECommandBufferLevel level,
+            std::string_view name = {}
         );
         ~VulkanCommandBuffer() override;
 

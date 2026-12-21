@@ -198,8 +198,21 @@ namespace Elixir
         static constexpr std::string_view DEFAULT_SECONDARY_NAME = "Secondary Command Buffer";
 
       protected:
-        explicit CommandBuffer(const GraphicsContext* context, const ECommandBufferLevel level)
-            : m_Level(level), m_GraphicsContext(context), m_Name(GetDefaultName(level)) {}
+        /**
+         * @brief Create the API-independent state of a command buffer.
+         * @param context Graphics context that owns the command buffer.
+         * @param level Level of the command buffer.
+         * @param name Name shown by the profiler. It must stay valid until the command buffer
+         * is executed. Empty uses the default name for the level.
+         */
+        explicit CommandBuffer(
+            const GraphicsContext* context,
+            const ECommandBufferLevel level,
+            const std::string_view name = {}
+        ) : m_Level(level), m_GraphicsContext(context)
+        {
+            SetName(name);
+        }
 
         /**
          * @brief Get the default name for a command buffer level.
@@ -214,6 +227,9 @@ namespace Elixir
 
         /**
          * @brief Set the name of this command buffer.
+         *
+         * A backend uses it to rename a command buffer that it reuses.
+         *
          * @param name Name shown by the profiler. It must stay valid until the command buffer
          * is executed. Empty uses the default name for the level of the command buffer.
          */

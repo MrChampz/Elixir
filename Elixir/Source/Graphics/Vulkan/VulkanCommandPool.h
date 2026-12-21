@@ -30,7 +30,16 @@ namespace Elixir::Vulkan
 
       protected:
         void CreateCommandPool();
-        Ref<CommandBuffer> CreateCommandBuffer(ECommandBufferLevel level);
+        /**
+         * @brief Allocate a new command buffer from this pool.
+         * @param level Level of the command buffer.
+         * @param name Name shown by the profiler. Empty uses the default name.
+         * @return The new command buffer.
+         */
+        Ref<CommandBuffer> CreateCommandBuffer(
+            ECommandBufferLevel level,
+            std::string_view name = {}
+        );
 
         std::mutex m_Mutex;
         bool m_Transient = false;

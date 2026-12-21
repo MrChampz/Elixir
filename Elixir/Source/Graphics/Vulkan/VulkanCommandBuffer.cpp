@@ -17,8 +17,9 @@ namespace Elixir::Vulkan
     VulkanCommandBuffer::VulkanCommandBuffer(
         const GraphicsContext* context,
         const VkCommandPool pool,
-        const ECommandBufferLevel level
-    ) : CommandBuffer(context, level),
+        const ECommandBufferLevel level,
+        const std::string_view name
+    ) : CommandBuffer(context, level, name),
         m_Ended(true),
         m_CommandPool(pool)
     {
