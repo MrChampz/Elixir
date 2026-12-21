@@ -183,25 +183,27 @@ namespace Elixir
          * @brief Set the name of the GPU zone that times this command buffer.
          *
          * The profiler shows the name when a primary command buffer executes this one.
-         * Resetting the command buffer restores the default name.
+         * Resetting the command buffer restores the default name. A null or empty name is
+         * ignored and keeps the current name.
          *
          * @param name Zone name. It must stay valid until the command buffer is executed.
          * Use a string literal.
          */
         void SetProfileName(const char* name)
         {
-            m_ProfileName = name ? name : DEFAULT_PROFILE_NAME;
+            if (!name || name[0] == '\0') return;
+            m_ProfileName = name;
         }
 
         /**
          * @brief Get the name of the GPU zone that times this command buffer.
-         * @return The name set with SetProfileName, or "Secondary Commands".
+         * @return The name set with SetProfileName, or "Unnamed Command Buffer".
          */
-        [[nodiscard]] const char* GetProfileName() const { return m_ProfileName; }
+        const char* GetProfileName() const { return m_ProfileName; }
 
       protected:
         /** Name of the GPU zone of a command buffer that has no profile name. */
-        static constexpr auto DEFAULT_PROFILE_NAME = "Secondary Commands";
+        static constexpr auto DEFAULT_PROFILE_NAME = "Unnamed Command Buffer";
 
         explicit CommandBuffer(const GraphicsContext* context, const ECommandBufferLevel level)
             : m_Level(level), m_GraphicsContext(context) {}
