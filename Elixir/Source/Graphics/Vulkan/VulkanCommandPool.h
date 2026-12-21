@@ -65,7 +65,12 @@ namespace Elixir::Vulkan
 
         /**
          * Execute all enqueue secondary CommandBuffers.
+         *
+         * When the profiler is active, each secondary command buffer runs in its own GPU
+         * zone, named after the command buffer.
+         *
          * @param cmd primary CommandBuffer that will be used to execute the secondary ones.
+         * @pre cmd is the main command buffer of the frame, recorded on the render thread.
          */
         void FlushSecondaryCommandBuffers(const Ref<CommandBuffer>& cmd);
 

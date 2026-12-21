@@ -6,7 +6,6 @@
 #include "Utils.h"
 #include "VulkanBuffer.h"
 #include "VulkanPipeline.h"
-#include "VulkanProfiler.h"
 #include "VulkanShader.h"
 
 #include <Engine/Instrumentation/GraphicsStats.h>
@@ -428,25 +427,6 @@ namespace Elixir::Vulkan
     void VulkanCommandBuffer::ExecuteCommands(const std::span<Ref<CommandBuffer>> cmds)
     {
         if (cmds.empty()) return;
-
-        // GPU zones go only in the primary command buffer of the frame. A zone in a command
-        // buffer that never executes would stop Tracy from collecting later results.
-        const auto profiler = m_GraphicsContext->GetProfiler();
-        const auto profileEach = profiler && profiler->IsActive() && IsPrimary() &&
-            m_GraphicsContext->IsRenderThread();
-
-        if (profileEach)
-        {
-            for (auto const& cmd : cmds)
-            {
-                const auto vkCmd = std::static_pointer_cast<VulkanCommandBuffer>(cmd);
-                const auto secondary = vkCmd->GetVulkanCommandBuffer();
-
-                VulkanProfilerZone zone(profiler, m_CommandBuffer, vkCmd->GetName());
-                vkCmdExecuteCommands(m_CommandBuffer, 1, &secondary);
-            }
-            return;
-        }
 
         std::vector<VkCommandBuffer> vkCmds;
         vkCmds.reserve(cmds.size());

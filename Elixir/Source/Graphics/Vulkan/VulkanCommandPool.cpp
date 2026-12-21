@@ -2,6 +2,7 @@
 #include "VulkanCommandPool.h"
 
 #include "VulkanCommandBuffer.h"
+#include "VulkanProfiler.h"
 #include "Utils.h"
 
 namespace Elixir::Vulkan
@@ -198,7 +199,24 @@ namespace Elixir::Vulkan
             RecycleCommandBuffer(secondary);
         }
 
-        cmd->ExecuteCommands(cmds);
+        const auto profiler = m_GraphicsContext->GetProfiler();
+        if (!profiler || !profiler->IsActive())
+        {
+            cmd->ExecuteCommands(cmds);
+            return;
+        }
+
+        // Execute each secondary command buffer alone, between the timestamps of its GPU zone.
+        const auto primary = std::static_pointer_cast<VulkanCommandBuffer>(cmd);
+        for (auto& secondary : cmds)
+        {
+            VulkanProfilerZone zone(
+                profiler,
+                primary->GetVulkanCommandBuffer(),
+                secondary->GetName()
+            );
+            cmd->ExecuteCommands({&secondary, 1});
+        }
     }
 
     void VulkanCommandPoolManager::RecycleCommandBuffer(const Ref<CommandBuffer>& cmd)
