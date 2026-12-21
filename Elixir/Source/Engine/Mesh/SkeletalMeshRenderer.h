@@ -190,9 +190,9 @@ namespace Elixir
         /**
          * @brief Reuse or upload a source asset's persistent geometry allocation.
          * @param mesh Source asset to find or upload; must not be null.
-         * @return Geometry in the shared source pool, or null if upload fails.
+         * @return Geometry in the shared source pool, or no value if upload fails.
          */
-        const SGeometry* GetGeometry(const Ref<const SkeletalMesh>& mesh);
+        std::optional<SGeometry> GetGeometry(const Ref<const SkeletalMesh>& mesh);
 
         /**
          * @brief Reuse or create the default instance for a material.

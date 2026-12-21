@@ -10,15 +10,6 @@ namespace Elixir
     struct SStaticMeshData;
     struct SSkeletalMeshData;
 
-    /** @brief Identifies a contiguous geometry range in GeometryPool buffers. */
-    struct SGeometry
-    {
-        uint32_t VertexOffset = 0;
-        uint32_t IndexOffset = 0;
-        uint32_t VertexCount = 0;
-        uint32_t IndexCount = 0;
-    };
-
     /** @brief Defines the fixed capacity of one geometry pool. */
     struct SGeometryPoolConfig
     {
@@ -42,6 +33,10 @@ namespace Elixir
      *
      * An index buffer is optional. Vertex-only uploads and allocations work in either mode.
      * Geometry remains valid until all submitted draws using it complete.
+     *
+     * Allocate, Get, and allocation release can run on different threads. Upload also submits
+     * GPU commands, so callers must not run it while another thread submits GPU work or
+     * records commands that use this pool. Reset has its own precondition.
      */
     class ELIXIR_API GeometryPool final
     {
@@ -63,6 +58,7 @@ namespace Elixir
          * @param data Source vertices and optional section-local triangle indices.
          * @return An owning allocation, or an empty allocation for invalid data or upload
          * failure.
+         * @pre No other thread submits GPU work or records commands that use this pool.
          */
         GeometryAllocation Upload(const SStaticMeshData& data);
 
@@ -71,6 +67,7 @@ namespace Elixir
          * @param data Source vertices and optional section-local triangle indices.
          * @return An owning allocation, or an empty allocation for invalid data or upload
          * failure.
+         * @pre No other thread submits GPU work or records commands that use this pool.
          */
         GeometryAllocation Upload(const SSkeletalMeshData& data);
 
@@ -88,7 +85,7 @@ namespace Elixir
          * @brief Invalidate all allocations and reuse their storage.
          * @pre All GPU work using this pool completed, including work in other frame slots.
          */
-        void Reset();
+        void Reset() const;
 
         /**
          * @brief Check whether the vertex buffer and any configured index buffer were created.
@@ -96,11 +93,11 @@ namespace Elixir
         bool IsValid() const;
 
         /**
-         * @brief Get geometry metadata for a live handle.
+         * @brief Get a copy of the geometry metadata for a live handle.
          * @param handle Allocation handle to resolve.
-         * @return Geometry metadata, or null for an invalid or expired handle.
+         * @return Geometry metadata, or no value for an invalid or expired handle.
          */
-        const SGeometry* Get(SHandle<SGeometry> handle) const;
+        std::optional<SGeometry> Get(SHandle<SGeometry> handle) const;
 
         /** @brief Get the shared vertex buffer. */
         const Ref<VertexBuffer>& GetVertexBuffer() const { return m_VertexBuffer; }
@@ -144,6 +141,13 @@ namespace Elixir
         /** @brief Holds allocation metadata that can outlive the pool. */
         struct SGeometryPoolState
         {
+            /**
+             * Guards every member except the capacities, which never change after
+             * construction. Do not hold it while deferring a release, because the graphics
+             * context can run the release immediately.
+             */
+            std::mutex Mutex;
+
             uint32_t VertexCapacity = 0;
             uint32_t IndexCapacity = 0;
             uint32_t NextVertexOffset = 0;
@@ -159,7 +163,7 @@ namespace Elixir
          * @brief Defer a geometry release until submitted draws finish.
          * @param handle Allocation handle to release.
          */
-        void Free(SHandle<SGeometry> handle);
+        void Free(SHandle<SGeometry> handle) const;
 
         /**
          * @brief Release a geometry range when its handle is valid.
@@ -178,6 +182,7 @@ namespace Elixir
          * @brief Check whether a handle identifies live geometry in a pool state.
          * @param state Pool state that owns the allocation.
          * @param handle Allocation handle to check.
+         * @pre The caller holds the state mutex.
          */
         static bool IsHandleValid(
             const SGeometryPoolState& state,

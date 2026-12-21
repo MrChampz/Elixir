@@ -48,9 +48,9 @@ namespace Elixir
         return m_Pool && m_Pool->IsValid(m_Handle);
     }
 
-    const SGeometry* GeometryAllocation::Get() const
+    std::optional<SGeometry> GeometryAllocation::Get() const
     {
-        return m_Pool ? m_Pool->Get(m_Handle) : nullptr;
+        return m_Pool ? m_Pool->Get(m_Handle) : std::nullopt;
     }
 
     GeometryAllocation::GeometryAllocation(GeometryPool* pool, const SHandle<SGeometry> handle)

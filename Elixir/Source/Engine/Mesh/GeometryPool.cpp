@@ -10,12 +10,11 @@ namespace Elixir
     GeometryPool::GeometryPool(
         const GraphicsContext& context,
         const SGeometryPoolConfig config
-    ) : m_State(CreateRef<SGeometryPoolState>(SGeometryPoolState{
-            .VertexCapacity = config.VertexCapacity,
-            .IndexCapacity = config.IndexCapacity,
-        })),
+    ) : m_State(CreateRef<SGeometryPoolState>()),
         m_GraphicsContext(context)
     {
+        m_State->VertexCapacity = config.VertexCapacity;
+        m_State->IndexCapacity = config.IndexCapacity;
         m_VertexStride = config.VertexStride;
 
         if (config.VertexCapacity == 0 ||
@@ -101,7 +100,7 @@ namespace Elixir
         }
 
         auto allocation = Allocate(vertexCount, (uint32_t)indices.size());
-        const auto* geometry = allocation.Get();
+        const auto geometry = allocation.Get();
         if (!geometry) return {};
 
         const auto staging = StagingBuffer::Create(
@@ -169,6 +168,8 @@ namespace Elixir
             return {};
         }
 
+        std::scoped_lock lock(m_State->Mutex);
+
         const auto vertexOffset = AllocateRange(
             m_State->FreeVertexRanges,
             m_State->NextVertexOffset,
@@ -228,8 +229,10 @@ namespace Elixir
         );
     }
 
-    void GeometryPool::Reset()
+    void GeometryPool::Reset() const
     {
+        std::scoped_lock lock(m_State->Mutex);
+
         m_State->NextVertexOffset = 0;
         m_State->NextIndexOffset = 0;
         m_State->FreeVertexRanges.clear();
@@ -247,28 +250,23 @@ namespace Elixir
         }
     }
 
-    const SGeometry* GeometryPool::Get(const SHandle<SGeometry> handle) const
+    std::optional<SGeometry> GeometryPool::Get(const SHandle<SGeometry> handle) const
     {
-        if (!handle.IsValid() || handle.Index >= m_State->Slots.size())
-            return nullptr;
+        std::scoped_lock lock(m_State->Mutex);
+        if (!IsHandleValid(*m_State, handle))
+            return std::nullopt;
 
-        const SGeometryPoolSlot& slot = m_State->Slots[handle.Index];
-        if (!slot.Allocated || slot.Generation != handle.Generation)
-            return nullptr;
-
-        return &slot.Geometry;
+        return m_State->Slots[handle.Index].Geometry;
     }
 
-    void GeometryPool::Free(const SHandle<SGeometry> handle)
+    void GeometryPool::Free(const SHandle<SGeometry> handle) const
     {
-        if (!handle.IsValid() || handle.Index >= m_State->Slots.size())
+        if (!IsValid(handle))
             return;
 
-        const SGeometryPoolSlot& slot = m_State->Slots[handle.Index];
-        if (!slot.Allocated || slot.Generation != handle.Generation)
-            return;
-
+        // The context can run the release immediately, so the state must be unlocked here.
         const Ref<SGeometryPoolState> state = m_State;
+
         m_GraphicsContext.DeferResourceRelease([state, handle]()
         {
             FreeCompleted(*state, handle);
@@ -280,12 +278,11 @@ namespace Elixir
         const SHandle<SGeometry> handle
     )
     {
-        if (!handle.IsValid() || handle.Index >= state.Slots.size())
+        std::scoped_lock lock(state.Mutex);
+        if (!IsHandleValid(state, handle))
             return;
 
         SGeometryPoolSlot& slot = state.Slots[handle.Index];
-        if (!slot.Allocated || slot.Generation != handle.Generation)
-            return;
 
         FreeRange(
             state.FreeVertexRanges,
@@ -311,6 +308,7 @@ namespace Elixir
 
     bool GeometryPool::IsValid(const SHandle<SGeometry>& handle) const
     {
+        std::scoped_lock lock(m_State->Mutex);
         return IsHandleValid(*m_State, handle);
     }
 

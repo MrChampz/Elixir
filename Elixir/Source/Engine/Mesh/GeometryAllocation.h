@@ -5,7 +5,15 @@
 namespace Elixir
 {
     class GeometryPool;
-    struct SGeometry;
+
+    /** @brief Identifies a contiguous geometry range in GeometryPool buffers. */
+    struct SGeometry
+    {
+        uint32_t VertexOffset = 0;
+        uint32_t IndexOffset = 0;
+        uint32_t VertexCount = 0;
+        uint32_t IndexCount = 0;
+    };
 
     /**
      * @brief Owns one geometry range allocated from a GeometryPool.
@@ -42,8 +50,11 @@ namespace Elixir
          */
         bool IsValid() const;
 
-        /** @brief Get metadata for the owned geometry range, when it remains valid. */
-        const SGeometry* Get() const;
+        /**
+         * @brief Get a copy of the metadata for the owned geometry range.
+         * @return Geometry metadata, or no value when the allocation is empty or expired.
+         */
+        std::optional<SGeometry> Get() const;
 
         /** @brief Get the handle owned by this allocation. */
         SHandle<SGeometry> GetHandle() const { return m_Handle; }

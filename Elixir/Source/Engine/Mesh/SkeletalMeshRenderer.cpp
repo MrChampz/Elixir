@@ -218,14 +218,14 @@ namespace Elixir
 
         const auto& mesh = instance.GetMesh();
 
-        const auto* source = GetGeometry(mesh);
+        const auto source = GetGeometry(mesh);
         if (!source) return false;
 
         const auto& data = mesh->GetData();
         auto& frame = m_Frames.GetCurrent();
         auto allocation = frame.Geometry->Allocate(source->VertexCount);
 
-        const auto* output = allocation.Get();
+        const auto output = allocation.Get();
         if (!output) return false;
 
         const auto appended = m_Batch.Append(
@@ -308,14 +308,16 @@ namespace Elixir
         m_Sorter = std::move(sorter);
     }
 
-    const SGeometry* SkeletalMeshRenderer::GetGeometry(const Ref<const SkeletalMesh>& mesh)
+    std::optional<SGeometry> SkeletalMeshRenderer::GetGeometry(
+        const Ref<const SkeletalMesh>& mesh
+    )
     {
         const auto found = m_SourceGeometry.find(mesh.get());
         if (found != m_SourceGeometry.end() && !found->second.Mesh.expired())
             return found->second.Allocation.Get();
 
         auto allocation = m_GeometryPool.Upload(mesh->GetData());
-        if (!allocation.IsValid()) return nullptr;
+        if (!allocation.IsValid()) return std::nullopt;
 
         auto [entry, inserted] = m_SourceGeometry.insert_or_assign(
             mesh.get(),
