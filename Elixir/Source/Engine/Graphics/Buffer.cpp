@@ -14,6 +14,7 @@ namespace Elixir
 
     void Buffer::Fill(const uint32_t data, const int32_t offset, const size_t size)
     {
+        EE_PROFILE_ZONE_SCOPED()
         const auto cmd = m_GraphicsContext->GetUploadCommandBuffer();
         cmd->Begin();
         Fill(cmd, data, offset, size);
@@ -22,6 +23,7 @@ namespace Elixir
 
     void Buffer::Clear()
     {
+        EE_PROFILE_ZONE_SCOPED()
         const auto cmd = m_GraphicsContext->GetUploadCommandBuffer();
         cmd->Begin();
         Clear(cmd);

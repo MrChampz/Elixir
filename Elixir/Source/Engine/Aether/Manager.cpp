@@ -69,6 +69,7 @@ namespace Elixir::Aether
         const float initialTime
     )
     {
+        EE_PROFILE_ZONE_SCOPED_NAMED("Aether::Manager::Render")
         const auto submission = GetRuntime().AcquireSubmission();
         if (!submission) return;
 
@@ -81,6 +82,7 @@ namespace Elixir::Aether
 
         const auto cmd = m_GraphicsContext->GetSecondaryCommandBuffer();
         if (!cmd) return;
+        cmd->SetProfileName("Aether");
 
         cmd->Begin({
             .ColorAttachment = sceneTarget,

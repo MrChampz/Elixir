@@ -47,6 +47,7 @@ namespace Elixir::GUI
 
     void Renderer::Rebuild(const RenderBatch& batch)
     {
+        EE_PROFILE_ZONE_SCOPED_NAMED("GUI::Renderer::Rebuild")
         for (const auto& pass : m_RenderPasses)
             pass->BeginFrame();
 
@@ -73,7 +74,9 @@ namespace Elixir::GUI
 
     void Renderer::Draw() const
     {
+        EE_PROFILE_ZONE_SCOPED_NAMED("GUI::Renderer::Draw")
         const auto cmd = m_GraphicsContext->GetSecondaryCommandBuffer();
+        cmd->SetProfileName("GUI");
         BeginRendering(cmd);
 
         RenderPass* lastPass = nullptr;

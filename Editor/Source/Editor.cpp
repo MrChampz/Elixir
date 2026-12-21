@@ -319,6 +319,7 @@ void Editor::Render(const Timestep frameTime)
         {
             m_StrandScene.PostProcess->Apply(m_StrandScene.HDRTarget, m_StrandScene.DisplayTarget);
             const auto command = m_GraphicsContext->GetSecondaryCommandBuffer();
+            command->SetProfileName("Editor Strand Display Barrier");
             command->Begin({.ColorAttachment = m_StrandScene.DisplayTarget, .RenderArea = m_StrandScene.DisplayTarget->GetExtent()});
             m_StrandScene.DisplayTarget->Barrier(command.get());
             command->End();
@@ -334,6 +335,7 @@ void Editor::Render(const Timestep frameTime)
         if (!document.Panel->IsActive()) continue;
         document.PostProcess->Apply(document.HDRTarget, document.DisplayTarget);
         const auto command = m_GraphicsContext->GetSecondaryCommandBuffer();
+        command->SetProfileName("Editor Document Display Barrier");
         command->Begin({.ColorAttachment = document.DisplayTarget, .RenderArea = document.DisplayTarget->GetExtent()});
         document.DisplayTarget->Barrier(command.get());
         command->End();
@@ -353,6 +355,7 @@ void Editor::Render(const Timestep frameTime)
         document.Materials->RenderFrame();
         document.PostProcess->Apply(document.HDRTarget, document.DisplayTarget);
         const auto command = m_GraphicsContext->GetSecondaryCommandBuffer();
+        command->SetProfileName("Editor Mesh Display Barrier");
         command->Begin({.ColorAttachment = document.DisplayTarget, .RenderArea = document.DisplayTarget->GetExtent()});
         document.DisplayTarget->Barrier(command.get());
         command->End();

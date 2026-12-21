@@ -90,6 +90,7 @@ namespace Elixir::Materials::Rendering
 
     SRenderResult Renderer::RenderFrame(const std::span<const SPreparedScene> scenes)
     {
+        EE_PROFILE_ZONE_SCOPED_NAMED("Materials::Renderer::RenderFrame")
         SRenderResult result{};
 
         EE_CORE_ASSERT(m_ColorTarget, "Material rendering requires a color target.")
@@ -140,6 +141,7 @@ namespace Elixir::Materials::Rendering
         result.MaterialCount = materialTable.GetCount();
 
         const auto cmd = m_Context->GetSecondaryCommandBuffer();
+        cmd->SetProfileName("Materials");
         const auto extent = m_ColorTarget->GetExtent();
 
         const SRenderingInfo renderingInfo{

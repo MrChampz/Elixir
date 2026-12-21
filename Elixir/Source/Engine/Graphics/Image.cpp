@@ -506,6 +506,9 @@ namespace Elixir
         if (!pixels && info.InitialLayout == EImageLayout::Undefined)
             return;
 
+        EE_PROFILE_ZONE_SCOPED_NAMED("Image Upload")
+        EE_PROFILE_ZONE_VALUE(static_cast<uint64_t>(pixels ? uploadSize : 0))
+
         Ref<StagingBuffer> staging;
         if (pixels)
             staging = StagingBuffer::Create(m_GraphicsContext, uploadSize, pixels);
@@ -589,6 +592,7 @@ namespace Elixir
 
     void Image::ResizeOnRenderThread(const Ref<CommandBuffer>& cmd, const Extent3D& extent)
     {
+        EE_PROFILE_ZONE_SCOPED()
         if (!extent.Width || !extent.Height || !extent.Depth)
         {
             EE_CORE_ERROR("Image dimensions must be greater than zero.")
@@ -624,6 +628,7 @@ namespace Elixir
             if (!staging)
                 return;
 
+            EE_PROFILE_ZONE_SCOPED_NAMED("Image Resize Copy To Staging")
             cmd->Begin();
             Transition(cmd, EImageLayout::TransferSrc);
 
@@ -656,6 +661,7 @@ namespace Elixir
 
         if (preserve)
         {
+            EE_PROFILE_ZONE_SCOPED_NAMED("Image Resize Copy From Staging")
             cmd->Begin();
             Transition(cmd, EImageLayout::TransferDst);
 

@@ -122,6 +122,7 @@ namespace Elixir
         const Ref<Image>& renderTarget
     )
     {
+        EE_PROFILE_ZONE_SCOPED_NAMED("PostProcessor::Apply")
         EE_CORE_ASSERT(sceneTarget, "Post processing requires a scene target.")
         EE_CORE_ASSERT(renderTarget, "Post processing requires a render target.")
         EE_CORE_ASSERT(
@@ -157,6 +158,7 @@ namespace Elixir
         };
 
         const auto bloomCommandBuffer = m_Context->GetSecondaryCommandBuffer();
+        bloomCommandBuffer->SetProfileName("Post Process Bloom");
         bloomCommandBuffer->Begin(bloomRenderingInfo);
 
         sceneTarget->Barrier(bloomCommandBuffer.get());
@@ -182,6 +184,7 @@ namespace Elixir
         };
 
         const auto toneMapCommandBuffer = m_Context->GetSecondaryCommandBuffer();
+        toneMapCommandBuffer->SetProfileName("Post Process Tone Map");
         toneMapCommandBuffer->Begin(toneMapRenderingInfo);
 
         m_BloomTarget->Barrier(toneMapCommandBuffer.get());

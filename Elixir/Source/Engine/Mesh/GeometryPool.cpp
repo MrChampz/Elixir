@@ -62,6 +62,7 @@ namespace Elixir
 
     GeometryAllocation GeometryPool::Upload(const SStaticMeshData& data)
     {
+        EE_PROFILE_ZONE_SCOPED()
         if (data.Vertices.size() > UINT32_MAX) return {};
         return UploadData(
             data.Vertices.data(),
@@ -73,6 +74,7 @@ namespace Elixir
 
     GeometryAllocation GeometryPool::Upload(const SSkeletalMeshData& data)
     {
+        EE_PROFILE_ZONE_SCOPED()
         if (data.Vertices.size() > UINT32_MAX) return {};
         return UploadData(
             data.Vertices.data(),
@@ -89,6 +91,11 @@ namespace Elixir
         const std::span<const uint32_t> indices
     )
     {
+        EE_PROFILE_ZONE_SCOPED()
+        EE_PROFILE_ZONE_VALUE(
+            static_cast<uint64_t>(vertexCount) * stride + indices.size() * sizeof(uint32_t)
+        )
+
         if (!vertices ||
             vertexCount == 0 ||
             indices.size() > UINT32_MAX ||
