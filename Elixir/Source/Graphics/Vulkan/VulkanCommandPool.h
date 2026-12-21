@@ -16,7 +16,13 @@ namespace Elixir::Vulkan
         ~VulkanCommandPool();
 
         Ref<CommandBuffer> GetPrimaryCommandBuffer();
-        Ref<CommandBuffer> GetSecondaryCommandBuffer();
+
+        /**
+         * @brief Get a secondary command buffer, recycled or newly created.
+         * @param name Name shown by the profiler. Empty uses the default name.
+         * @return A secondary command buffer.
+         */
+        Ref<CommandBuffer> GetSecondaryCommandBuffer(std::string_view name);
 
         void Recycle(const std::vector<Ref<CommandBuffer>>& commands);
 
@@ -24,7 +30,16 @@ namespace Elixir::Vulkan
 
       protected:
         void CreateCommandPool();
-        Ref<CommandBuffer> CreateCommandBuffer(ECommandBufferLevel level);
+        /**
+         * @brief Allocate a new command buffer from this pool.
+         * @param level Level of the command buffer.
+         * @param name Name shown by the profiler. Empty uses the default name.
+         * @return The new command buffer.
+         */
+        Ref<CommandBuffer> CreateCommandBuffer(
+            ECommandBufferLevel level,
+            std::string_view name = {}
+        );
 
         std::mutex m_Mutex;
         bool m_Transient = false;
@@ -47,13 +62,24 @@ namespace Elixir::Vulkan
         VulkanCommandPool* GetCommandPool();
 
         Ref<CommandBuffer> GetPrimaryCommandBuffer();
-        Ref<CommandBuffer> GetSecondaryCommandBuffer();
+
+        /**
+         * @brief Get a secondary command buffer from the calling thread's pool.
+         * @param name Name shown by the profiler. Empty uses the default name.
+         * @return A secondary command buffer.
+         */
+        Ref<CommandBuffer> GetSecondaryCommandBuffer(std::string_view name);
 
         void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd);
 
         /**
          * Execute all enqueue secondary CommandBuffers.
+         *
+         * When the profiler is active, each secondary command buffer runs in its own GPU
+         * zone, named after the command buffer.
+         *
          * @param cmd primary CommandBuffer that will be used to execute the secondary ones.
+         * @pre cmd is the main command buffer of the frame, recorded on the render thread.
          */
         void FlushSecondaryCommandBuffers(const Ref<CommandBuffer>& cmd);
 

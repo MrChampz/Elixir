@@ -4,6 +4,8 @@
 
 #include <glm/glm.hpp>
 
+#include <string_view>
+
 namespace Elixir
 {
     class Executor;
@@ -94,9 +96,14 @@ namespace Elixir
          * All enqueued secondary command buffers are submitted together by a primary
          * command buffer.
          *
+         * @param name Name that the profiler shows on the GPU zone of the command buffer. It
+         * must stay valid until the command buffer is executed; use a string literal. Leave
+         * it empty to use CommandBuffer::DEFAULT_SECONDARY_NAME.
          * @return A secondary command buffer.
          */
-        virtual Ref<CommandBuffer> GetSecondaryCommandBuffer() const = 0;
+        virtual Ref<CommandBuffer> GetSecondaryCommandBuffer(
+            std::string_view name = {}
+        ) const = 0;
         virtual Ref<CommandBuffer> GetUploadCommandBuffer() const = 0;
         virtual void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd) const = 0;
 

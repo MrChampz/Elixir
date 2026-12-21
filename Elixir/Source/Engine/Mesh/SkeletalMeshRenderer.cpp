@@ -91,6 +91,7 @@ namespace Elixir
 
     void SkeletalMeshRenderer::BeginFrame(const Camera& camera, const SMeshLighting& lighting)
     {
+        EE_PROFILE_ZONE_SCOPED_NAMED("SkeletalMeshRenderer::BeginFrame")
         if (m_Recording)
         {
             EE_CORE_ERROR("SkeletalMeshRenderer already has an open frame.")
@@ -210,6 +211,7 @@ namespace Elixir
         const glm::mat4& transform
     )
     {
+        EE_PROFILE_ZONE_SCOPED_NAMED("SkeletalMeshRenderer::Render")
         if (!m_Recording || !instance.GetMesh())
         {
             EE_CORE_ERROR("SkeletalMeshRenderer requires an open frame and a mesh instance.")
@@ -272,6 +274,7 @@ namespace Elixir
 
     void SkeletalMeshRenderer::EndFrame()
     {
+        EE_PROFILE_ZONE_SCOPED_NAMED("SkeletalMeshRenderer::EndFrame")
         if (!m_Recording)
         {
             EE_CORE_ERROR("SkeletalMeshRenderer has no open frame to submit.")
@@ -282,7 +285,7 @@ namespace Elixir
 
         if (!m_Batch.GetJobs().empty())
         {
-            const auto cmd = m_Context.GetSecondaryCommandBuffer();
+            const auto cmd = m_Context.GetSecondaryCommandBuffer("Skeletal Mesh Skinning");
             if (!cmd) return;
 
             cmd->Begin();

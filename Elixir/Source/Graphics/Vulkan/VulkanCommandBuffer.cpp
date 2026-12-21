@@ -8,13 +8,18 @@
 #include "VulkanPipeline.h"
 #include "VulkanShader.h"
 
+#include <Engine/Instrumentation/GraphicsStats.h>
+
+#include <chrono>
+
 namespace Elixir::Vulkan
 {
     VulkanCommandBuffer::VulkanCommandBuffer(
         const GraphicsContext* context,
         const VkCommandPool pool,
-        const ECommandBufferLevel level
-    ) : CommandBuffer(context, level),
+        const ECommandBufferLevel level,
+        const std::string_view name
+    ) : CommandBuffer(context, level, name),
         m_Ended(true),
         m_CommandPool(pool)
     {
@@ -89,6 +94,7 @@ namespace Elixir::Vulkan
     {
         EE_PROFILE_ZONE_SCOPED()
         VK_CHECK_RESULT(vkResetCommandBuffer(m_CommandBuffer, 0));
+        SetName({});
     }
 
     void VulkanCommandBuffer::Dispatch(
@@ -462,8 +468,15 @@ namespace Elixir::Vulkan
         VK_CHECK_RESULT(vkCreateFence(device, &fenceInfo, nullptr, &fence));
 
         VK_CHECK_RESULT(vkQueueSubmit(graphicsQueue, 1, &submitInfo, fence));
+        GraphicsStats::RecordUploadSubmit();
 
-        VK_CHECK_RESULT(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX));
+        {
+            EE_PROFILE_ZONE_SCOPED_NAMED("Wait Upload Fence")
+            const auto start = std::chrono::steady_clock::now();
+            VK_CHECK_RESULT(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX));
+            GraphicsStats::RecordUploadFenceWait(std::chrono::steady_clock::now() - start);
+        }
+
         vkDestroyFence(device, fence, nullptr);
     }
 
@@ -531,5 +544,6 @@ namespace Elixir::Vulkan
         submitInfo.pCommandBufferInfos = &cmdInfo;
 
         VK_CHECK_RESULT(vkQueueSubmit2(graphicsQueue, 1, &submitInfo, renderFence));
+        GraphicsStats::RecordFrameSubmit();
     }
 }

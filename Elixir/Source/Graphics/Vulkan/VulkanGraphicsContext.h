@@ -18,6 +18,7 @@ namespace Elixir::Vulkan
 {
     class VulkanCommandBuffer;
     class VulkanCommandPoolManager;
+    class VulkanProfiler;
     using Elixir::GraphicsContext;
 
     struct SFrameData
@@ -69,7 +70,9 @@ namespace Elixir::Vulkan
 
         void Resize(Extent2D extent) override;
 
-        Ref<CommandBuffer> GetSecondaryCommandBuffer() const override;
+        Ref<CommandBuffer> GetSecondaryCommandBuffer(
+            std::string_view name = {}
+        ) const override;
         Ref<CommandBuffer> GetUploadCommandBuffer() const override;
         void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd) const override;
 
@@ -109,6 +112,12 @@ namespace Elixir::Vulkan
         Ref<VulkanDescriptorPool> GetDescriptorPool() const { return m_DescriptorPool; }
         Ref<VulkanBindlessDescriptorPool> GetBindlessDescriptorPool() const { return m_BindlessDescriptorPool; }
 
+        /**
+         * @brief Get the GPU profiler of the graphics queue.
+         * @return The profiler, or null before Init and after Shutdown.
+         */
+        VulkanProfiler* GetProfiler() const { return m_Profiler.get(); }
+
         SSwapchainImage& GetCurrentSwapchainImage() { return m_SwapchainImages[m_CurrentSwapchainImageIndex]; }
         VkFormat GetSwapchainImageFormat() const { return m_SwapchainImageFormat; }
         VkExtent3D GetSwapchainVulkanExtent() const { return Converters::GetExtent3D(m_SwapchainExtent); }
@@ -126,6 +135,9 @@ namespace Elixir::Vulkan
         void InitCommandPoolManager();
         void InitSyncStructures();
         void InitDescriptors();
+
+        /** @brief Create the GPU profiler for the graphics queue. */
+        void InitProfiler();
 
         void CreateSwapchain(const Extent3D& extent);
         void DestroySwapchain();
@@ -171,6 +183,7 @@ namespace Elixir::Vulkan
         Ref<VulkanBindlessDescriptorPool> m_BindlessDescriptorPool;
 
         Scope<VulkanCommandPoolManager> m_CommandPoolManager;
+        Scope<VulkanProfiler> m_Profiler;
         Ref<VulkanCommandBuffer> m_MainCommandBuffer;
         bool m_IsFrameRecording = false;
 
@@ -193,6 +206,9 @@ namespace Elixir::Vulkan
         /** True while one thread runs the held releases. Other threads only add to them. */
         mutable bool m_IsRunningReleases = false;
         mutable std::condition_variable m_ReleasesCompleted;
+
+        /** Render tasks that EnqueueRenderTask accepted and that have not started yet. */
+        mutable std::atomic<uint32_t> m_RenderQueueDepth{0};
 
         std::counting_semaphore<2> m_FrameSemaphore{2};
     };

@@ -5,6 +5,7 @@
 #include <Graphics/Vulkan/VulkanCommandBuffer.h>
 #include <Graphics/Vulkan/VulkanCommandPool.h>
 #include <Graphics/Vulkan/VulkanImage.h>
+#include <Graphics/Vulkan/VulkanProfiler.h>
 #include <Graphics/Vulkan/Converters.h>
 #include <Graphics/Vulkan/Utils.h>
 
@@ -15,6 +16,9 @@
 
 #include <GLFW/glfw3.h>
 
+#include <Engine/Instrumentation/GraphicsStats.h>
+
+#include <chrono>
 #include <fstream>
 #include <future>
 
@@ -108,6 +112,7 @@ namespace Elixir
         InitCommandPoolManager();
         InitSyncStructures();
         InitDescriptors();
+        InitProfiler();
         CreateRenderTargets();
 
         SetClearColor({ 0.0f, 0.0f, 0.0f, 1.0f });
@@ -127,6 +132,9 @@ namespace Elixir
         if (m_IsInitialized)
         {
             DrainRenderQueue();
+
+            // The queue is idle after the drain, and the device still exists.
+            m_Profiler.reset();
 
             m_CommandPoolManager.reset();
 
@@ -253,8 +261,12 @@ namespace Elixir
         if (!m_AcceptingFrames.load())
             return false;
 
+        const auto depth = m_RenderQueueDepth.fetch_add(1, std::memory_order_relaxed) + 1;
+        GraphicsStats::RecordRenderQueueDepth(depth);
+
         m_Executor->Enqueue(EThreadName::Rendering, [this, task = std::move(task)]()
         {
+            m_RenderQueueDepth.fetch_sub(1, std::memory_order_relaxed);
             SRenderThreadScope scope(this);
             task();
         });
@@ -350,9 +362,11 @@ namespace Elixir
         m_DepthStencilRenderTarget->Resize(extent);
     }
 
-    Ref<CommandBuffer> VulkanGraphicsContext::GetSecondaryCommandBuffer() const
+    Ref<CommandBuffer> VulkanGraphicsContext::GetSecondaryCommandBuffer(
+        const std::string_view name
+    ) const
     {
-        return m_CommandPoolManager->GetSecondaryCommandBuffer();
+        return m_CommandPoolManager->GetSecondaryCommandBuffer(name);
     }
 
     Ref<CommandBuffer> VulkanGraphicsContext::GetUploadCommandBuffer() const
@@ -561,6 +575,17 @@ namespace Elixir
         m_BindlessDescriptorPool = CreateRef<VulkanBindlessDescriptorPool>(*this);
     }
 
+    void VulkanGraphicsContext::InitProfiler()
+    {
+        EE_PROFILE_ZONE_SCOPED()
+        m_Profiler = CreateScope<VulkanProfiler>(
+            m_GPU,
+            m_Device,
+            m_GraphicsQueue,
+            m_GraphicsQueueFamily
+        );
+    }
+
     void VulkanGraphicsContext::CreateSwapchain(const Extent3D& extent)
     {
         EE_PROFILE_ZONE_SCOPED()
@@ -695,16 +720,24 @@ namespace Elixir
 
         if (m_DeferredReleases.IsFramePending(frameIndex))
         {
-            // Wait until the gpu has finished rendering the last frame. Timeout of 1 second.
-            VK_CHECK_RESULT(
-                vkWaitForFences(
-                    m_Device,
-                    1,
-                    &frame.RenderFence,
-                    VK_TRUE,
-                    UINT64_MAX
-                )
-            );
+            {
+                EE_PROFILE_ZONE_SCOPED_NAMED("Wait Frame Fence")
+                const auto start = std::chrono::steady_clock::now();
+
+                // Wait until the gpu has finished rendering the last frame.
+                // Timeout of 1 second.
+                VK_CHECK_RESULT(
+                    vkWaitForFences(
+                        m_Device,
+                        1,
+                        &frame.RenderFence,
+                        VK_TRUE,
+                        UINT64_MAX
+                    )
+                );
+
+                GraphicsStats::RecordFrameFenceWait(std::chrono::steady_clock::now() - start);
+            }
 
             m_DeferredReleases.FlushFrame(frameIndex);
         }
@@ -719,14 +752,18 @@ namespace Elixir
         const auto cmd = m_CommandPoolManager->GetPrimaryCommandBuffer();
         m_MainCommandBuffer = std::static_pointer_cast<VulkanCommandBuffer>(cmd);
 
-        const auto result = vkAcquireNextImageKHR(
-            m_Device,
-            m_Swapchain,
-            UINT64_MAX,
-            frame.SwapchainSemaphore,
-            VK_NULL_HANDLE,
-            &m_CurrentSwapchainImageIndex
-        );
+        VkResult result;
+        {
+            EE_PROFILE_ZONE_SCOPED_NAMED("Acquire Swapchain Image")
+            result = vkAcquireNextImageKHR(
+                m_Device,
+                m_Swapchain,
+                UINT64_MAX,
+                frame.SwapchainSemaphore,
+                VK_NULL_HANDLE,
+                &m_CurrentSwapchainImageIndex
+            );
+        }
 
         if (result == VK_ERROR_OUT_OF_DATE_KHR)
         {
@@ -740,6 +777,7 @@ namespace Elixir
         m_DeferredReleases.MarkFramePending(frameIndex);
 
         m_MainCommandBuffer->Begin();
+        m_Profiler->BeginFrame(m_MainCommandBuffer->GetVulkanCommandBuffer());
         m_IsFrameRecording = true;
 
         m_RenderTarget->Transition(m_MainCommandBuffer, EImageLayout::General);
@@ -754,6 +792,12 @@ namespace Elixir
         const auto& swapchain = GetCurrentSwapchainImage();
 
         m_CommandPoolManager->FlushSecondaryCommandBuffers(m_MainCommandBuffer);
+
+        VulkanProfilerZone zone(
+            m_Profiler.get(),
+            m_MainCommandBuffer->GetVulkanCommandBuffer(),
+            "Present Copy"
+        );
 
         m_RenderTarget->Transition(m_MainCommandBuffer, EImageLayout::TransferSrc);
 
@@ -791,6 +835,7 @@ namespace Elixir
             VK_IMAGE_ASPECT_COLOR_BIT
         );
 
+        m_Profiler->EndFrame();
         m_MainCommandBuffer->End();
         m_MainCommandBuffer->Submit(
             frame.SwapchainSemaphore,
@@ -810,7 +855,12 @@ namespace Elixir
         presentInfo.waitSemaphoreCount = 1;
         presentInfo.pImageIndices = &m_CurrentSwapchainImageIndex;
 
-        const auto result = vkQueuePresentKHR(m_GraphicsQueue, &presentInfo);
+        VkResult result;
+        {
+            EE_PROFILE_ZONE_SCOPED_NAMED("Queue Present")
+            result = vkQueuePresentKHR(m_GraphicsQueue, &presentInfo);
+        }
+
         if (result == VK_ERROR_OUT_OF_DATE_KHR)
         {
             m_SwapchainRecreateRequested = true;
@@ -823,6 +873,9 @@ namespace Elixir
             VK_CHECK_RESULT(result);
 
         m_FrameNumber++;
+
+        GraphicsStats::PublishFrame(m_RenderQueueDepth.load(std::memory_order_relaxed));
+        m_Profiler->PlotMemoryBudgets(m_Allocator);
 
         EE_PROFILE_FRAME_MARK_NAMED(EE_PROFILE_RENDER)
     }

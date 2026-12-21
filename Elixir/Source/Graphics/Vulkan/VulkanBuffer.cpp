@@ -2,6 +2,7 @@
 #include "VulkanBuffer.h"
 
 #include <Engine/Graphics/CommandBuffer.h>
+#include <Engine/Instrumentation/GraphicsStats.h>
 #include <Graphics/Vulkan/VulkanCommandBuffer.h>
 #include <Graphics/Vulkan/Initializers.h>
 #include <Graphics/Vulkan/Utils.h>
@@ -197,6 +198,9 @@ namespace Elixir::Vulkan
     {
         if (buffer.Data)
         {
+            EE_PROFILE_ZONE_SCOPED_NAMED("Buffer Upload")
+            EE_PROFILE_ZONE_VALUE(static_cast<uint64_t>(buffer.Size))
+
             auto cmd = m_GraphicsContext->GetUploadCommandBuffer();
             const auto staging = StagingBuffer::Create(
                 m_GraphicsContext,
@@ -291,6 +295,7 @@ namespace Elixir::Vulkan
         : VulkanDynamicBuffer(context, info)
     {
         EE_PROFILE_ZONE_SCOPED()
+        GraphicsStats::RecordStagingBuffer(info.Buffer.Size);
         VulkanStagingBuffer::CreateBuffer(info);
         VulkanStagingBuffer::InitBuffer(info.Buffer);
         VulkanStagingBuffer::CreateDescriptorInfo();

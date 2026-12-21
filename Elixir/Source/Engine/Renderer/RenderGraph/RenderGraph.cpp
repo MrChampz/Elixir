@@ -55,10 +55,15 @@ namespace Elixir::Renderer
 
     void RenderGraph::Execute() const
     {
+        EE_PROFILE_ZONE_SCOPED()
+
         for (const auto& pass : m_Passes)
         {
             if (!pass.Culled)
+            {
+                EE_PROFILE_ZONE_SCOPED_TRANSIENT(pass.Name.c_str())
                 pass.Execute(RenderGraphPassContext(*this, pass));
+            }
         }
     }
 
