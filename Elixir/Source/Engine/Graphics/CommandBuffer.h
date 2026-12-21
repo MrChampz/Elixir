@@ -183,15 +183,15 @@ namespace Elixir
          * @brief Set the name of the GPU zone that times this command buffer.
          *
          * The profiler shows the name when a primary command buffer executes this one.
-         * Resetting the command buffer restores the default name. A null or empty name is
-         * ignored and keeps the current name.
+         * Resetting the command buffer restores the default name. A null name is ignored and
+         * keeps the current name.
          *
          * @param name Zone name. It must stay valid until the command buffer is executed.
          * Use a string literal.
          */
         void SetProfileName(const char* name)
         {
-            if (!name || name[0] == '\0') return;
+            if (!name) return;
             m_ProfileName = name;
         }
 
