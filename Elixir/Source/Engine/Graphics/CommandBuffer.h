@@ -197,13 +197,13 @@ namespace Elixir
 
         /**
          * @brief Get the name of the GPU zone that times this command buffer.
-         * @return The name set with SetProfileName, or "Unnamed Command Buffer".
+         * @return The name set with SetProfileName, or "Command Buffer".
          */
         const char* GetProfileName() const { return m_ProfileName; }
 
       protected:
         /** Name of the GPU zone of a command buffer that has no profile name. */
-        static constexpr auto DEFAULT_PROFILE_NAME = "Unnamed Command Buffer";
+        static constexpr auto DEFAULT_PROFILE_NAME = "Command Buffer";
 
         explicit CommandBuffer(const GraphicsContext* context, const ECommandBufferLevel level)
             : m_Level(level), m_GraphicsContext(context) {}
