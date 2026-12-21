@@ -16,7 +16,13 @@ namespace Elixir::Vulkan
         ~VulkanCommandPool();
 
         Ref<CommandBuffer> GetPrimaryCommandBuffer();
-        Ref<CommandBuffer> GetSecondaryCommandBuffer();
+
+        /**
+         * @brief Get a secondary command buffer, recycled or newly created.
+         * @param name Name shown by the profiler. It must not be null.
+         * @return A secondary command buffer.
+         */
+        Ref<CommandBuffer> GetSecondaryCommandBuffer(const char* name);
 
         void Recycle(const std::vector<Ref<CommandBuffer>>& commands);
 
@@ -47,7 +53,13 @@ namespace Elixir::Vulkan
         VulkanCommandPool* GetCommandPool();
 
         Ref<CommandBuffer> GetPrimaryCommandBuffer();
-        Ref<CommandBuffer> GetSecondaryCommandBuffer();
+
+        /**
+         * @brief Get a secondary command buffer from the calling thread's pool.
+         * @param name Name shown by the profiler. It must not be null.
+         * @return A secondary command buffer.
+         */
+        Ref<CommandBuffer> GetSecondaryCommandBuffer(const char* name);
 
         void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd);
 

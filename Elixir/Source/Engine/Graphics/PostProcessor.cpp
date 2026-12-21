@@ -157,8 +157,8 @@ namespace Elixir
             .RenderArea = extent,
         };
 
-        const auto bloomCommandBuffer = m_Context->GetSecondaryCommandBuffer();
-        bloomCommandBuffer->SetProfileName("Post Process Bloom");
+        const auto bloomCommandBuffer =
+            m_Context->GetSecondaryCommandBuffer("Post Process Bloom");
         bloomCommandBuffer->Begin(bloomRenderingInfo);
 
         sceneTarget->Barrier(bloomCommandBuffer.get());
@@ -183,8 +183,8 @@ namespace Elixir
             .RenderArea = extent,
         };
 
-        const auto toneMapCommandBuffer = m_Context->GetSecondaryCommandBuffer();
-        toneMapCommandBuffer->SetProfileName("Post Process Tone Map");
+        const auto toneMapCommandBuffer =
+            m_Context->GetSecondaryCommandBuffer("Post Process Tone Map");
         toneMapCommandBuffer->Begin(toneMapRenderingInfo);
 
         m_BloomTarget->Barrier(toneMapCommandBuffer.get());

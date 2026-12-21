@@ -75,8 +75,7 @@ namespace Elixir::GUI
     void Renderer::Draw() const
     {
         EE_PROFILE_ZONE_SCOPED_NAMED("GUI::Renderer::Draw")
-        const auto cmd = m_GraphicsContext->GetSecondaryCommandBuffer();
-        cmd->SetProfileName("GUI");
+        const auto cmd = m_GraphicsContext->GetSecondaryCommandBuffer("GUI");
         BeginRendering(cmd);
 
         RenderPass* lastPass = nullptr;

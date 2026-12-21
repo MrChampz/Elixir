@@ -140,8 +140,7 @@ namespace Elixir::Materials::Rendering
 
         result.MaterialCount = materialTable.GetCount();
 
-        const auto cmd = m_Context->GetSecondaryCommandBuffer();
-        cmd->SetProfileName("Materials");
+        const auto cmd = m_Context->GetSecondaryCommandBuffer("Materials");
         const auto extent = m_ColorTarget->GetExtent();
 
         const SRenderingInfo renderingInfo{

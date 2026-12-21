@@ -180,39 +180,42 @@ namespace Elixir
         [[nodiscard]] bool IsSecondary() const { return m_Level == ECommandBufferLevel::Secondary; }
 
         /**
-         * @brief Set the name of the GPU zone that times this command buffer.
+         * @brief Get the name of this command buffer.
          *
-         * The profiler shows the name when a primary command buffer executes this one.
-         * Resetting the command buffer restores the default name. A null name is ignored and
-         * keeps the current name.
+         * The profiler shows the name on the GPU zone that times this command buffer.
          *
-         * @param name Zone name. It must stay valid until the command buffer is executed.
-         * Use a string literal.
+         * @return The name given when the command buffer was acquired, or the default name
+         * for its level.
          */
-        void SetProfileName(const char* name)
-        {
-            if (!name) return;
-            m_ProfileName = name;
-        }
+        const char* GetName() const { return m_Name; }
 
-        /**
-         * @brief Get the name of the GPU zone that times this command buffer.
-         * @return The name set with SetProfileName, or "Command Buffer".
-         */
-        const char* GetProfileName() const { return m_ProfileName; }
+        /** Name of a primary command buffer that was not given one. */
+        static constexpr auto DEFAULT_PRIMARY_NAME = "Primary Command Buffer";
+
+        /** Name of a secondary command buffer that was not given one. */
+        static constexpr auto DEFAULT_SECONDARY_NAME = "Secondary Command Buffer";
 
       protected:
-        /** Name of the GPU zone of a command buffer that has no profile name. */
-        static constexpr auto DEFAULT_PROFILE_NAME = "Command Buffer";
-
         explicit CommandBuffer(const GraphicsContext* context, const ECommandBufferLevel level)
-            : m_Level(level), m_GraphicsContext(context) {}
+            : m_Level(level), m_GraphicsContext(context), m_Name(GetDefaultName(level)) {}
+
+        /**
+         * @brief Get the default name for a command buffer level.
+         * @param level Level of the command buffer.
+         * @return DEFAULT_PRIMARY_NAME or DEFAULT_SECONDARY_NAME.
+         */
+        static const char* GetDefaultName(const ECommandBufferLevel level)
+        {
+            if (level == ECommandBufferLevel::Primary) return DEFAULT_PRIMARY_NAME;
+            return DEFAULT_SECONDARY_NAME;
+        }
 
         ECommandBufferLevel m_Level;
 
         const GraphicsContext* m_GraphicsContext;
 
-        const char* m_ProfileName = DEFAULT_PROFILE_NAME;
+        /** Name shown by the profiler. It points to a string that outlives the execution. */
+        const char* m_Name;
     };
 
     template <typename T, typename... Args>

@@ -94,9 +94,12 @@ namespace Elixir
          * All enqueued secondary command buffers are submitted together by a primary
          * command buffer.
          *
+         * @param name Name that the profiler shows on the GPU zone of the command buffer. It
+         * must stay valid until the command buffer is executed; use a string literal. Null
+         * or empty uses CommandBuffer::DEFAULT_SECONDARY_NAME.
          * @return A secondary command buffer.
          */
-        virtual Ref<CommandBuffer> GetSecondaryCommandBuffer() const = 0;
+        Ref<CommandBuffer> GetSecondaryCommandBuffer(const char* name = nullptr) const;
         virtual Ref<CommandBuffer> GetUploadCommandBuffer() const = 0;
         virtual void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd) const = 0;
 
@@ -157,6 +160,13 @@ namespace Elixir
         }
 
       private:
+        /**
+         * @brief Get a secondary command buffer from the graphics API.
+         * @param name Name shown by the profiler. It is never null or empty.
+         * @return A secondary command buffer.
+         */
+        virtual Ref<CommandBuffer> AcquireSecondaryCommandBuffer(const char* name) const = 0;
+
         virtual void ClearImage(const Ref<Image>& image) = 0;
         virtual void CreateRenderTargets() = 0;
 

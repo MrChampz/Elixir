@@ -26,7 +26,10 @@ namespace Elixir
         void WaitForSubmittedFrames() const override {}
         void SetClearColor(const glm::vec4&) override {}
         void Resize(Extent2D) override {}
-        Ref<CommandBuffer> GetSecondaryCommandBuffer() const override { return nullptr; }
+        Ref<CommandBuffer> AcquireSecondaryCommandBuffer(const char*) const override
+        {
+            return nullptr;
+        }
         Ref<CommandBuffer> GetUploadCommandBuffer() const override { return nullptr; }
         void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>&) const override {}
         Extent3D GetSwapchainExtent() const override { return {}; }

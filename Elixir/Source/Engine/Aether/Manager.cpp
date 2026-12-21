@@ -80,10 +80,8 @@ namespace Elixir::Aether
             return;
         }
 
-        const auto cmd = m_GraphicsContext->GetSecondaryCommandBuffer();
+        const auto cmd = m_GraphicsContext->GetSecondaryCommandBuffer("Aether");
         if (!cmd) return;
-
-        cmd->SetProfileName("Aether");
 
         cmd->Begin({
             .ColorAttachment = sceneTarget,

@@ -94,7 +94,7 @@ namespace Elixir::Vulkan
     {
         EE_PROFILE_ZONE_SCOPED()
         VK_CHECK_RESULT(vkResetCommandBuffer(m_CommandBuffer, 0));
-        m_ProfileName = DEFAULT_PROFILE_NAME;
+        m_Name = GetDefaultName(m_Level);
     }
 
     void VulkanCommandBuffer::Dispatch(
@@ -442,7 +442,7 @@ namespace Elixir::Vulkan
                 const auto vkCmd = std::static_pointer_cast<VulkanCommandBuffer>(cmd);
                 const auto secondary = vkCmd->GetVulkanCommandBuffer();
 
-                VulkanProfilerZone zone(profiler, m_CommandBuffer, vkCmd->GetProfileName());
+                VulkanProfilerZone zone(profiler, m_CommandBuffer, vkCmd->GetName());
                 vkCmdExecuteCommands(m_CommandBuffer, 1, &secondary);
             }
             return;

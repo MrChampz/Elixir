@@ -285,10 +285,8 @@ namespace Elixir
 
         if (!m_Batch.GetJobs().empty())
         {
-            const auto cmd = m_Context.GetSecondaryCommandBuffer();
+            const auto cmd = m_Context.GetSecondaryCommandBuffer("Skeletal Mesh Skinning");
             if (!cmd) return;
-
-            cmd->SetProfileName("Skeletal Mesh Skinning");
 
             cmd->Begin();
             const auto success = m_SkinningPass.Record(

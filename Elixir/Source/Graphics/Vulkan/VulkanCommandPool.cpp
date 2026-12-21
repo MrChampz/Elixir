@@ -48,9 +48,11 @@ namespace Elixir::Vulkan
         return CreateCommandBuffer(ECommandBufferLevel::Primary);
     }
 
-    Ref<CommandBuffer> VulkanCommandPool::GetSecondaryCommandBuffer()
+    Ref<CommandBuffer> VulkanCommandPool::GetSecondaryCommandBuffer(const char* name)
     {
         std::lock_guard lock(m_Mutex);
+
+        Ref<CommandBuffer> cmd;
 
         // Try to recycle
         const auto frameIndex = m_GraphicsContext->GetFrameIndex();
@@ -59,14 +61,17 @@ namespace Elixir::Vulkan
         {
             if ((*it)->IsSecondary())
             {
-                const auto cmd = *it;
+                cmd = *it;
                 commands.erase(it);
-                return cmd;
+                break;
             }
         }
 
         // Create a new one
-        return CreateCommandBuffer(ECommandBufferLevel::Secondary);
+        if (!cmd) cmd = CreateCommandBuffer(ECommandBufferLevel::Secondary);
+
+        std::static_pointer_cast<VulkanCommandBuffer>(cmd)->SetName(name);
+        return cmd;
     }
 
     void VulkanCommandPool::Recycle(const std::vector<Ref<CommandBuffer>>& commands)
@@ -160,9 +165,9 @@ namespace Elixir::Vulkan
         return GetCommandPool()->GetPrimaryCommandBuffer();
     }
 
-    Ref<CommandBuffer> VulkanCommandPoolManager::GetSecondaryCommandBuffer()
+    Ref<CommandBuffer> VulkanCommandPoolManager::GetSecondaryCommandBuffer(const char* name)
     {
-        return GetCommandPool()->GetSecondaryCommandBuffer();
+        return GetCommandPool()->GetSecondaryCommandBuffer(name);
     }
 
     void VulkanCommandPoolManager::EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd)

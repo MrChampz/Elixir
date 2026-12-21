@@ -11,6 +11,7 @@ namespace Elixir::Vulkan
     class ELIXIR_API VulkanCommandBuffer final : public CommandBuffer
     {
         friend class VulkanGraphicsContext;
+        friend class VulkanCommandPool;
       public:
         explicit VulkanCommandBuffer(
             const GraphicsContext* context,
@@ -115,6 +116,12 @@ namespace Elixir::Vulkan
         void Submit(VkSemaphore swapchainSemaphore, VkSemaphore renderSemaphore, VkFence renderFence);
 
       private:
+        /**
+         * @brief Set the name of this command buffer.
+         * @param name Name shown by the profiler. It must stay valid until execution.
+         */
+        void SetName(const char* name) { m_Name = name; }
+
         bool m_Ended;
         SRenderingInfo m_RenderingInfo;
 
