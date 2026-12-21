@@ -26,7 +26,7 @@ namespace Elixir
         void WaitForSubmittedFrames() const override {}
         void SetClearColor(const glm::vec4&) override {}
         void Resize(Extent2D) override {}
-        Ref<CommandBuffer> AcquireSecondaryCommandBuffer(std::string_view) const override
+        Ref<CommandBuffer> GetSecondaryCommandBuffer(std::string_view) const override
         {
             return nullptr;
         }

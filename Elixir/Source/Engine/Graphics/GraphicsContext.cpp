@@ -15,13 +15,6 @@ namespace Elixir
         ClearImage(image);
     }
 
-    Ref<CommandBuffer> GraphicsContext::GetSecondaryCommandBuffer(
-        const std::string_view name
-    ) const
-    {
-        return AcquireSecondaryCommandBuffer(name);
-    }
-
     float GraphicsContext::GetDPIScale() const
     {
         return m_Window->GetDPIScale();

@@ -70,6 +70,9 @@ namespace Elixir::Vulkan
 
         void Resize(Extent2D extent) override;
 
+        Ref<CommandBuffer> GetSecondaryCommandBuffer(
+            std::string_view name = {}
+        ) const override;
         Ref<CommandBuffer> GetUploadCommandBuffer() const override;
         void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd) const override;
 
@@ -140,7 +143,6 @@ namespace Elixir::Vulkan
         void DestroySwapchain();
         void RecreateSwapchain();
 
-        Ref<CommandBuffer> AcquireSecondaryCommandBuffer(std::string_view name) const override;
         void ClearImage(const Ref<Image>& image) override;
         void CreateRenderTargets() override;
 

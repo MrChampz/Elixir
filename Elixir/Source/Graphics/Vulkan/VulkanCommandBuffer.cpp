@@ -93,7 +93,7 @@ namespace Elixir::Vulkan
     {
         EE_PROFILE_ZONE_SCOPED()
         VK_CHECK_RESULT(vkResetCommandBuffer(m_CommandBuffer, 0));
-        m_Name = GetDefaultName(m_Level);
+        SetName({});
     }
 
     void VulkanCommandBuffer::Dispatch(

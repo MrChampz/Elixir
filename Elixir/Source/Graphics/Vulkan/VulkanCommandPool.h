@@ -19,7 +19,7 @@ namespace Elixir::Vulkan
 
         /**
          * @brief Get a secondary command buffer, recycled or newly created.
-         * @param name Name shown by the profiler.
+         * @param name Name shown by the profiler. Empty uses the default name.
          * @return A secondary command buffer.
          */
         Ref<CommandBuffer> GetSecondaryCommandBuffer(std::string_view name);
@@ -56,7 +56,7 @@ namespace Elixir::Vulkan
 
         /**
          * @brief Get a secondary command buffer from the calling thread's pool.
-         * @param name Name shown by the profiler.
+         * @param name Name shown by the profiler. Empty uses the default name.
          * @return A secondary command buffer.
          */
         Ref<CommandBuffer> GetSecondaryCommandBuffer(std::string_view name);

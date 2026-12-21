@@ -116,12 +116,6 @@ namespace Elixir::Vulkan
         void Submit(VkSemaphore swapchainSemaphore, VkSemaphore renderSemaphore, VkFence renderFence);
 
       private:
-        /**
-         * @brief Set the name of this command buffer.
-         * @param name Name shown by the profiler. It must stay valid until execution.
-         */
-        void SetName(const std::string_view name) { m_Name = name; }
-
         bool m_Ended;
         SRenderingInfo m_RenderingInfo;
 

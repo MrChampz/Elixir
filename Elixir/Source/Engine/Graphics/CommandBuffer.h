@@ -1,13 +1,12 @@
 #pragma once
 
+#include <Engine/Graphics/GraphicsContext.h>
 #include <Engine/Graphics/GraphicsTypes.h>
 
 #include <string_view>
 
 namespace Elixir
 {
-    class GraphicsContext;
-    class Shader;
     class Texture;
     class PushConstantBuffer;
     class GraphicsPipeline;
@@ -211,6 +210,16 @@ namespace Elixir
         {
             if (level == ECommandBufferLevel::Primary) return DEFAULT_PRIMARY_NAME;
             return DEFAULT_SECONDARY_NAME;
+        }
+
+        /**
+         * @brief Set the name of this command buffer.
+         * @param name Name shown by the profiler. It must stay valid until the command buffer
+         * is executed. Empty uses the default name for the level of the command buffer.
+         */
+        void SetName(const std::string_view name)
+        {
+            m_Name = name.empty() ? GetDefaultName(m_Level) : name;
         }
 
         ECommandBufferLevel m_Level;
