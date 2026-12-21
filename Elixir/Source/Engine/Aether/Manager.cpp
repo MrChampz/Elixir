@@ -82,6 +82,7 @@ namespace Elixir::Aether
 
         const auto cmd = m_GraphicsContext->GetSecondaryCommandBuffer();
         if (!cmd) return;
+
         cmd->SetProfileName("Aether");
 
         cmd->Begin({

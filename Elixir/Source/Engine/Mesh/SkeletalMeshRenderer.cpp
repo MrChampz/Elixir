@@ -287,6 +287,7 @@ namespace Elixir
         {
             const auto cmd = m_Context.GetSecondaryCommandBuffer();
             if (!cmd) return;
+
             cmd->SetProfileName("Skeletal Mesh Skinning");
 
             cmd->Begin();
