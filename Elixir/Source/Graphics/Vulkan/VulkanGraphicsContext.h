@@ -140,7 +140,7 @@ namespace Elixir::Vulkan
         void DestroySwapchain();
         void RecreateSwapchain();
 
-        Ref<CommandBuffer> AcquireSecondaryCommandBuffer(const char* name) const override;
+        Ref<CommandBuffer> AcquireSecondaryCommandBuffer(std::string_view name) const override;
         void ClearImage(const Ref<Image>& image) override;
         void CreateRenderTargets() override;
 

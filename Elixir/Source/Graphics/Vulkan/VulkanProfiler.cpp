@@ -153,12 +153,9 @@ namespace Elixir::Vulkan
         m_State->FrameZone.reset();
     }
 
-    void VulkanProfiler::BeginZone(const VkCommandBuffer cmd, const char* name)
+    void VulkanProfiler::BeginZone(const VkCommandBuffer cmd, const std::string_view name)
     {
         if (!IsActive()) return;
-
-        // EndZone pops one zone per call, so every call must push one.
-        if (!name) name = "Unnamed";
 
         const auto file = __FILE__;
         const auto function = "VulkanProfiler::BeginZone";
@@ -170,8 +167,8 @@ namespace Elixir::Vulkan
                 std::strlen(file),
                 function,
                 std::strlen(function),
-                name,
-                std::strlen(name),
+                name.data(),
+                name.size(),
                 cmd,
                 true
             )
@@ -217,7 +214,7 @@ namespace Elixir::Vulkan
 
     void VulkanProfiler::EndFrame() {}
 
-    void VulkanProfiler::BeginZone(VkCommandBuffer, const char*) {}
+    void VulkanProfiler::BeginZone(VkCommandBuffer, std::string_view) {}
 
     void VulkanProfiler::EndZone() {}
 
@@ -229,7 +226,7 @@ namespace Elixir::Vulkan
     VulkanProfilerZone::VulkanProfilerZone(
         VulkanProfiler* profiler,
         const VkCommandBuffer cmd,
-        const char* name
+        const std::string_view name
     ) : m_Profiler(profiler && profiler->IsActive() ? profiler : nullptr)
     {
         if (m_Profiler)

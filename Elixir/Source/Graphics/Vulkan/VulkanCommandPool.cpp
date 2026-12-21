@@ -48,7 +48,9 @@ namespace Elixir::Vulkan
         return CreateCommandBuffer(ECommandBufferLevel::Primary);
     }
 
-    Ref<CommandBuffer> VulkanCommandPool::GetSecondaryCommandBuffer(const char* name)
+    Ref<CommandBuffer> VulkanCommandPool::GetSecondaryCommandBuffer(
+        const std::string_view name
+    )
     {
         std::lock_guard lock(m_Mutex);
 
@@ -165,7 +167,9 @@ namespace Elixir::Vulkan
         return GetCommandPool()->GetPrimaryCommandBuffer();
     }
 
-    Ref<CommandBuffer> VulkanCommandPoolManager::GetSecondaryCommandBuffer(const char* name)
+    Ref<CommandBuffer> VulkanCommandPoolManager::GetSecondaryCommandBuffer(
+        const std::string_view name
+    )
     {
         return GetCommandPool()->GetSecondaryCommandBuffer(name);
     }

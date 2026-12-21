@@ -1,7 +1,6 @@
 #include "epch.h"
 #include "GraphicsContext.h"
 
-#include <Engine/Graphics/CommandBuffer.h>
 #include <Graphics/Vulkan/VulkanGraphicsContext.h>
 
 namespace Elixir
@@ -16,9 +15,10 @@ namespace Elixir
         ClearImage(image);
     }
 
-    Ref<CommandBuffer> GraphicsContext::GetSecondaryCommandBuffer(const char* name) const
+    Ref<CommandBuffer> GraphicsContext::GetSecondaryCommandBuffer(
+        const std::string_view name
+    ) const
     {
-        if (!name || name[0] == '\0') name = CommandBuffer::DEFAULT_SECONDARY_NAME;
         return AcquireSecondaryCommandBuffer(name);
     }
 

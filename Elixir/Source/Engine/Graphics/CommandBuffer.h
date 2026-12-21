@@ -1,10 +1,13 @@
 #pragma once
 
-#include <Engine/Graphics/GraphicsContext.h>
 #include <Engine/Graphics/GraphicsTypes.h>
+
+#include <string_view>
 
 namespace Elixir
 {
+    class GraphicsContext;
+    class Shader;
     class Texture;
     class PushConstantBuffer;
     class GraphicsPipeline;
@@ -187,13 +190,13 @@ namespace Elixir
          * @return The name given when the command buffer was acquired, or the default name
          * for its level.
          */
-        const char* GetName() const { return m_Name; }
+        std::string_view GetName() const { return m_Name; }
 
         /** Name of a primary command buffer that was not given one. */
-        static constexpr auto DEFAULT_PRIMARY_NAME = "Primary Command Buffer";
+        static constexpr std::string_view DEFAULT_PRIMARY_NAME = "Primary Command Buffer";
 
         /** Name of a secondary command buffer that was not given one. */
-        static constexpr auto DEFAULT_SECONDARY_NAME = "Secondary Command Buffer";
+        static constexpr std::string_view DEFAULT_SECONDARY_NAME = "Secondary Command Buffer";
 
       protected:
         explicit CommandBuffer(const GraphicsContext* context, const ECommandBufferLevel level)
@@ -204,7 +207,7 @@ namespace Elixir
          * @param level Level of the command buffer.
          * @return DEFAULT_PRIMARY_NAME or DEFAULT_SECONDARY_NAME.
          */
-        static const char* GetDefaultName(const ECommandBufferLevel level)
+        static std::string_view GetDefaultName(const ECommandBufferLevel level)
         {
             if (level == ECommandBufferLevel::Primary) return DEFAULT_PRIMARY_NAME;
             return DEFAULT_SECONDARY_NAME;
@@ -214,8 +217,8 @@ namespace Elixir
 
         const GraphicsContext* m_GraphicsContext;
 
-        /** Name shown by the profiler. It points to a string that outlives the execution. */
-        const char* m_Name;
+        /** Name shown by the profiler. It refers to a string that outlives the execution. */
+        std::string_view m_Name;
     };
 
     template <typename T, typename... Args>

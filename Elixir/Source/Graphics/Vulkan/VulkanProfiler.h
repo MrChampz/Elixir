@@ -3,6 +3,8 @@
 #include <Engine/Core/Core.h>
 #include <Engine/Core/CoreTypes.h>
 
+#include <string_view>
+
 #include <vulkan/vulkan.h>
 #include <vk_mem_alloc.h>
 
@@ -63,7 +65,7 @@ namespace Elixir::Vulkan
          * @param cmd Primary command buffer that records the zone.
          * @param name Zone name. The profiler copies it.
          */
-        void BeginZone(VkCommandBuffer cmd, const char* name);
+        void BeginZone(VkCommandBuffer cmd, std::string_view name);
 
         /** @brief Close the most recent zone opened with BeginZone. */
         void EndZone();
@@ -89,7 +91,11 @@ namespace Elixir::Vulkan
          * @param cmd Primary command buffer that records the zone.
          * @param name Zone name. The profiler copies it.
          */
-        VulkanProfilerZone(VulkanProfiler* profiler, VkCommandBuffer cmd, const char* name);
+        VulkanProfilerZone(
+            VulkanProfiler* profiler,
+            VkCommandBuffer cmd,
+            std::string_view name
+        );
         ~VulkanProfilerZone();
 
         VulkanProfilerZone(const VulkanProfilerZone&) = delete;

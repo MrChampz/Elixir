@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Engine/Graphics/CommandBuffer.h>
 #include <Engine/Graphics/Shader/ShaderBackend.h>
 
 #include <glm/glm.hpp>
@@ -9,7 +10,6 @@ namespace Elixir
     class Executor;
     class Window;
     class Image;
-    class CommandBuffer;
     class Pipeline;
 
     enum class EGraphicsAPI
@@ -95,11 +95,12 @@ namespace Elixir
          * command buffer.
          *
          * @param name Name that the profiler shows on the GPU zone of the command buffer. It
-         * must stay valid until the command buffer is executed; use a string literal. Null
-         * or empty uses CommandBuffer::DEFAULT_SECONDARY_NAME.
+         * must stay valid until the command buffer is executed; use a string literal.
          * @return A secondary command buffer.
          */
-        Ref<CommandBuffer> GetSecondaryCommandBuffer(const char* name = nullptr) const;
+        Ref<CommandBuffer> GetSecondaryCommandBuffer(
+            std::string_view name = CommandBuffer::DEFAULT_SECONDARY_NAME
+        ) const;
         virtual Ref<CommandBuffer> GetUploadCommandBuffer() const = 0;
         virtual void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd) const = 0;
 
@@ -162,10 +163,12 @@ namespace Elixir
       private:
         /**
          * @brief Get a secondary command buffer from the graphics API.
-         * @param name Name shown by the profiler. It is never null or empty.
+         * @param name Name shown by the profiler.
          * @return A secondary command buffer.
          */
-        virtual Ref<CommandBuffer> AcquireSecondaryCommandBuffer(const char* name) const = 0;
+        virtual Ref<CommandBuffer> AcquireSecondaryCommandBuffer(
+            std::string_view name
+        ) const = 0;
 
         virtual void ClearImage(const Ref<Image>& image) = 0;
         virtual void CreateRenderTargets() = 0;

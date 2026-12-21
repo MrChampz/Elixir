@@ -33,7 +33,7 @@ namespace
         void WaitForSubmittedFrames() const override {}
         void SetClearColor(const glm::vec4&) override {}
         void Resize(Extent2D) override {}
-        Ref<CommandBuffer> AcquireSecondaryCommandBuffer(const char*) const override
+        Ref<CommandBuffer> AcquireSecondaryCommandBuffer(std::string_view) const override
         {
             return nullptr;
         }

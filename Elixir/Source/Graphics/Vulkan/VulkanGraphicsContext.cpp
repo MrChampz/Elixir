@@ -362,7 +362,9 @@ namespace Elixir
         m_DepthStencilRenderTarget->Resize(extent);
     }
 
-    Ref<CommandBuffer> VulkanGraphicsContext::AcquireSecondaryCommandBuffer(const char* name) const
+    Ref<CommandBuffer> VulkanGraphicsContext::AcquireSecondaryCommandBuffer(
+        const std::string_view name
+    ) const
     {
         return m_CommandPoolManager->GetSecondaryCommandBuffer(name);
     }
