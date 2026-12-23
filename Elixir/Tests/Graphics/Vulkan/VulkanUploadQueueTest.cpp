@@ -596,27 +596,36 @@ TEST(VulkanUploadQueueTest, ShutdownCompletesAcceptedUploadsAndRejectsLaterOnes)
     const auto shutDown = []
     {
         auto* context = VulkanTestContext::Get().GetGraphicsContext();
+        const auto buffer = CreateBuffer(context, MakeValues(1));
         std::promise<void> started;
+        std::promise<void> published;
         std::atomic accepted = false;
-        std::atomic rejected = false;
         std::vector<std::thread> threads;
 
         context->EnqueueRenderTask([&]
         {
             threads.emplace_back([&]
             {
-                accepted = context->Upload([](const Ref<CommandBuffer>&) {});
+                SBufferFill fill;
+                fill.Destination = buffer.get();
+                fill.Size = buffer->GetSize();
+
+                const auto point = context->Upload(fill);
+                const bool isPending = point.IsValid() && !context->IsComplete(point);
+                published.set_value();
+                accepted = isPending && context->Wait(point);
             });
 
             // The first upload waits in the queue while this task occupies the thread.
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            published.get_future().wait();
 
             threads.emplace_back([&]
             {
                 while (context->EnqueueRenderTask([] {}))
                     std::this_thread::yield();
 
-                rejected = !context->Upload([](const Ref<CommandBuffer>&) {});
+                // A task that is still queued can accept this upload, but it must not block.
+                context->Upload([](const Ref<CommandBuffer>&) {});
             });
             started.set_value();
         });
@@ -626,6 +635,7 @@ TEST(VulkanUploadQueueTest, ShutdownCompletesAcceptedUploadsAndRejectsLaterOnes)
         for (auto& thread : threads)
             thread.join();
 
+        const bool rejected = !context->Upload([](const Ref<CommandBuffer>&) {});
         std::_Exit(accepted && rejected ? 0 : 1);
     };
 

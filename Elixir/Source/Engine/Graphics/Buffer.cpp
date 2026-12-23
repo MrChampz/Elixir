@@ -12,7 +12,7 @@ namespace Elixir
 
     /* Buffer */
 
-    void Buffer::Fill(const uint32_t data, const int32_t offset, const size_t size)
+    void Buffer::Fill(const uint32_t data, const size_t offset, const size_t size)
     {
         EE_PROFILE_ZONE_SCOPED()
         m_GraphicsContext->Upload([&](const Ref<CommandBuffer>& cmd)

@@ -1322,7 +1322,7 @@ namespace Elixir::Aether::Simulation
 
         runtime->ParticleStateBuffer->Fill(
             0,
-            int32_t(allocation.Particles.Offset * layout->ParticleStateStride),
+            size_t(allocation.Particles.Offset) * layout->ParticleStateStride,
             allocation.Particles.Count * layout->ParticleStateStride
         );
     }

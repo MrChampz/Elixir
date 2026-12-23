@@ -676,7 +676,7 @@ namespace Elixir::Vulkan
         Ref<StagingBuffer> staging
     )
     {
-        return [upload, staging](const Ref<CommandBuffer>& cmd)
+        auto record = [upload, staging](const Ref<CommandBuffer>& cmd)
         {
             SBufferCopy region{};
             region.DstOffset = upload.Offset;
@@ -693,28 +693,30 @@ namespace Elixir::Vulkan
             if (upload.FinalStage != EPipelineStage::None)
                 destination->Barrier(cmd, upload.FinalStage, upload.FinalAccess);
         };
+
+        return record;
     }
 
     VulkanUploadQueue::RecordFunction VulkanUploadQueue::RecordBufferFill(
         const SBufferFill& fill
     )
     {
-        return [fill](const Ref<CommandBuffer>& cmd)
+        auto record = [fill](const Ref<CommandBuffer>& cmd)
         {
             auto* destination = fill.Destination;
-            const auto offset = (int32_t)fill.Offset;
-
             destination->Barrier(
                 cmd,
                 EPipelineStage::Transfer,
                 EPipelineAccess::TransferWrite
             );
 
-            destination->Fill(cmd, fill.Value, offset, fill.Size);
+            destination->Fill(cmd, fill.Value, fill.Offset, fill.Size);
 
             if (fill.FinalStage != EPipelineStage::None)
                 destination->Barrier(cmd, fill.FinalStage, fill.FinalAccess);
         };
+
+        return record;
     }
 
     VulkanUploadQueue::RecordFunction VulkanUploadQueue::RecordImageUpload(
@@ -727,7 +729,7 @@ namespace Elixir::Vulkan
         const auto finalLayout = upload.FinalLayout;
         const bool generateMipmaps = upload.GenerateMipmaps && image->GetMipLevels() > 1;
 
-        return [image, staging, regions, finalLayout, generateMipmaps](
+        auto record = [image, staging, regions, finalLayout, generateMipmaps](
             const Ref<CommandBuffer>& cmd
         ) mutable
         {
@@ -742,6 +744,8 @@ namespace Elixir::Vulkan
             else
                 image->Transition(cmd.get(), finalLayout);
         };
+
+        return record;
     }
 
     SSyncPoint VulkanUploadQueue::UploadOnGraphics(

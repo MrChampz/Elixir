@@ -55,7 +55,7 @@ namespace Elixir::Vulkan
     void VulkanBaseBuffer<Base>::Fill(
         const Ref<CommandBuffer>& cmd,
         const uint32_t data,
-        int32_t offset,
+        size_t offset,
         size_t size
     )
     {

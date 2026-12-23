@@ -125,9 +125,7 @@ namespace Elixir
          * @return False if the rendering thread no longer accepts work or the submission
          * fails.
          */
-        virtual bool Upload(
-            std::function<void(const Ref<CommandBuffer>&)> record
-        ) const = 0;
+        virtual bool Upload(std::function<void(const Ref<CommandBuffer>&)> record) const = 0;
 
         /**
          * @brief Runs a resource-release task after submitted frames complete.
