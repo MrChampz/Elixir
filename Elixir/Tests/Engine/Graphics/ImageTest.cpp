@@ -118,6 +118,33 @@ TEST(ImageTest, ImageUsageCanTestAnyFlags)
     EXPECT_FALSE(HasAnyFlags(usage, EImageUsage::Storage | EImageUsage::ColorAttachment));
 }
 
+TEST(ImageTest, AspectDependsOnTheFormatAndNotOnTheUsage)
+{
+    constexpr auto depthStencil = EImageAspect::Depth | EImageAspect::Stencil;
+    const std::array<std::pair<EImageFormat, EImageAspect>, 7> expectations{{
+        { EImageFormat::D16_UNORM, EImageAspect::Depth },
+        { EImageFormat::D32_SFLOAT, EImageAspect::Depth },
+        { EImageFormat::X8_D24_UNORM_PACK32, EImageAspect::Depth },
+        { EImageFormat::D24_UNORM_S8_UINT, depthStencil },
+        { EImageFormat::D32_SFLOAT_S8_UINT, depthStencil },
+        { EImageFormat::R8G8B8A8_UNORM, EImageAspect::Color },
+        { EImageFormat::BC7_SRGB_BLOCK, EImageAspect::Color },
+    }};
+    constexpr auto transfer = EImageUsage::TransferSrc | EImageUsage::TransferDst;
+
+    for (const auto& [format, aspect] : expectations)
+    {
+        SCOPED_TRACE(static_cast<int>(format));
+        for (const auto usage : { EImageUsage::Sampled, EImageUsage::DepthStencilAttachment })
+        {
+            const ImageMetadata image({
+                .Width = 4, .Height = 4, .Format = format, .Usage = usage | transfer,
+            });
+            EXPECT_EQ(image.GetAspect(), aspect);
+        }
+    }
+}
+
 TEST(ImageTest, AllocationDescriptionDoesNotKeepUploadDataOrGenerationRequests)
 {
     std::array<uint8_t, 8 * 4 * 4> pixels{};
