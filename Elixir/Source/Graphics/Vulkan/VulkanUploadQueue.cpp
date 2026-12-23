@@ -381,8 +381,11 @@ namespace Elixir::Vulkan
         uint64_t target = 0;
         {
             std::unique_lock lock(m_TransferMutex);
+
             target = m_NextTransferValue.load() - 1;
+
             acquires.swap(m_PendingAcquires);
+            m_PreparedAcquires = acquires;
 
             // The transfer thread records quickly, so wait for it on the CPU.
             while (m_SubmittedTransferValue < target && !m_IsTransferThreadStopped)
@@ -402,15 +405,29 @@ namespace Elixir::Vulkan
         return prefix;
     }
 
+    void VulkanUploadQueue::RestoreAcquires()
+    {
+        std::scoped_lock lock(m_TransferMutex);
+        m_PendingAcquires.insert(
+            m_PendingAcquires.begin(),
+            m_PreparedAcquires.begin(),
+            m_PreparedAcquires.end()
+        );
+        m_PreparedAcquires.clear();
+    }
+
     void VulkanUploadQueue::ForgetImage(const VkImage image)
     {
         if (image == VK_NULL_HANDLE) return;
 
-        std::scoped_lock lock(m_TransferMutex);
-        std::erase_if(m_PendingAcquires, [image](const SImageAcquire& acquire)
+        const auto isSameImage = [image](const SImageAcquire& acquire)
         {
             return acquire.Image == image;
-        });
+        };
+
+        std::scoped_lock lock(m_TransferMutex);
+        std::erase_if(m_PendingAcquires, isSameImage);
+        std::erase_if(m_PreparedAcquires, isSameImage);
     }
 
     void VulkanUploadQueue::RecycleCommand(Ref<CommandBuffer> command)

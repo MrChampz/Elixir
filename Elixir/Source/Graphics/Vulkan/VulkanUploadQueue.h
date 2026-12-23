@@ -157,6 +157,15 @@ namespace Elixir::Vulkan
         SGraphicsSubmitPrefix PrepareGraphicsSubmit();
 
         /**
+         * @brief Queue the last prepared image acquires again after their submission failed.
+         *
+         * The next graphics submission then acquires those images.
+         *
+         * @pre Call on the rendering thread, before preparing another submission.
+         */
+        void RestoreAcquires();
+
+        /**
          * @brief Drop the pending acquire of an image that is being destroyed.
          *
          * Call before the image's release is deferred. An acquire that a submission already
@@ -471,6 +480,9 @@ namespace Elixir::Vulkan
 
         /** Images that graphics submissions still have to acquire, under m_TransferMutex. */
         std::vector<SImageAcquire> m_PendingAcquires;
+
+        /** Acquires of the last prepared submission, under m_TransferMutex. */
+        std::vector<SImageAcquire> m_PreparedAcquires;
 
         /** Used only by the transfer thread. */
         VkCommandPool m_TransferPool = VK_NULL_HANDLE;

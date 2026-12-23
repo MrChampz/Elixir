@@ -541,8 +541,17 @@ namespace Elixir
         submitInfo.signalSemaphoreInfoCount = static_cast<uint32_t>(signals.size());
         submitInfo.pSignalSemaphoreInfos = signals.data();
 
-        std::scoped_lock lock(GetQueueMutex(EQueueType::Graphics));
-        return vkQueueSubmit2(m_GraphicsQueue, 1, &submitInfo, fence);
+        VkResult result;
+        {
+            std::scoped_lock lock(GetQueueMutex(EQueueType::Graphics));
+            result = vkQueueSubmit2(m_GraphicsQueue, 1, &submitInfo, fence);
+        }
+
+        // The images still belong to the transfer queue, so a later submission acquires them.
+        if (result != VK_SUCCESS)
+            m_UploadQueue->RestoreAcquires();
+
+        return result;
     }
 
     bool VulkanGraphicsContext::SubmitGraphicsAndWait(const VkCommandBuffer command) const
