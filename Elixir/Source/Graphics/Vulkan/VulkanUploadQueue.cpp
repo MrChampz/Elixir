@@ -54,13 +54,23 @@ namespace Elixir::Vulkan
         /**
          * @brief Tell whether an upload can write the image on the transfer queue.
          * @param upload Destination, data, and final layout.
-         * @return True for data that needs no mip generation and a final layout to move to.
+         * @return True for color data that needs no mip generation and has a final layout.
          */
         bool CanUploadOnTransfer(const SImageUpload& upload)
         {
             const bool hasFinalLayout = upload.FinalLayout != EImageLayout::Undefined &&
                 upload.FinalLayout != EImageLayout::PreInitialized;
-            return !upload.Data.empty() && !upload.GenerateMipmaps && hasFinalLayout;
+
+            // A queue without graphics support cannot copy depth or stencil data.
+            const bool hasDepthOrStencil = HasAnyFlags(
+                upload.Destination->GetAspect(),
+                EImageAspect::Depth | EImageAspect::Stencil
+            );
+
+            return !upload.Data.empty() &&
+                !upload.GenerateMipmaps &&
+                hasFinalLayout &&
+                !hasDepthOrStencil;
         }
     }
 

@@ -82,7 +82,8 @@ namespace Elixir
          * @brief Copy data into a new image and move it to its final layout.
          *
          * Follows the same rules as the buffer upload. The image must not be used by the GPU
-         * yet. Uploads without data or with mipmap generation run on the graphics queue.
+         * yet. Uploads without data, with mipmap generation, or of depth or stencil data run
+         * on the graphics queue.
          *
          * @param upload Destination, data, regions, and final layout.
          * @return The point to wait for, or an invalid point when the upload is rejected.
