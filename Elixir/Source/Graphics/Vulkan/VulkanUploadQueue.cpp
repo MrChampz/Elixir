@@ -823,8 +823,25 @@ namespace Elixir::Vulkan
 
         vkBeginCommandBuffer(batch.Command, &beginInfo);
 
-        for (auto& request : requests)
+        // Earlier batches can still be writing the same buffers.
+        RecordTransferWriteBarrier(batch.Command);
+
+        size_t firstUnordered = 0;
+        for (size_t index = 0; index < requests.size(); ++index)
         {
+            auto& request = requests[index];
+
+            // Writes without a barrier between them can run in any order.
+            bool overlaps = false;
+            for (size_t other = firstUnordered; other < index && !overlaps; ++other)
+                overlaps = WritesOverlap(requests[other], request);
+
+            if (overlaps)
+            {
+                RecordTransferWriteBarrier(batch.Command);
+                firstUnordered = index;
+            }
+
             RecordTransfer(batch.Command, request);
             if (request.Staging)
                 batch.Staging.push_back(std::move(request.Staging));
@@ -872,6 +889,37 @@ namespace Elixir::Vulkan
         }
 
         m_TransferBatches.push_back(std::move(batch));
+    }
+
+    bool VulkanUploadQueue::WritesOverlap(
+        const STransferRequest& first,
+        const STransferRequest& second
+    )
+    {
+        if (first.Buffer == VK_NULL_HANDLE || first.Buffer != second.Buffer)
+            return false;
+
+        // Compare distances because a size can be VK_WHOLE_SIZE.
+        return first.Offset <= second.Offset
+            ? second.Offset - first.Offset < first.Size
+            : first.Offset - second.Offset < second.Size;
+    }
+
+    void VulkanUploadQueue::RecordTransferWriteBarrier(const VkCommandBuffer command)
+    {
+        VkMemoryBarrier2 barrier = {};
+        barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+
+        VkDependencyInfo dependency = {};
+        dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dependency.memoryBarrierCount = 1;
+        dependency.pMemoryBarriers = &barrier;
+
+        vkCmdPipelineBarrier2(command, &dependency);
     }
 
     void VulkanUploadQueue::RecordTransfer(

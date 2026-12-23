@@ -340,6 +340,23 @@ namespace Elixir::Vulkan
         void SubmitTransfer(std::vector<STransferRequest> requests, uint64_t value);
 
         /**
+         * @brief Tell whether two requests write the same bytes of a buffer.
+         * @param first First request to compare.
+         * @param second Second request to compare.
+         * @return True when both write the same buffer and their ranges overlap.
+         */
+        static bool WritesOverlap(
+            const STransferRequest& first,
+            const STransferRequest& second
+        );
+
+        /**
+         * @brief Make later transfer writes wait for the earlier ones on the same queue.
+         * @param command Recording command buffer of the transfer family.
+         */
+        static void RecordTransferWriteBarrier(VkCommandBuffer command);
+
+        /**
          * @brief Record one transfer request.
          * @param command Recording command buffer of the transfer family.
          * @param request Work to record.

@@ -92,7 +92,11 @@ namespace
     }
 
     /** Copies a buffer to host memory; returns no value when the upload is rejected. */
-    std::optional<Values> Read(const GraphicsContext* context, const Ref<Buffer>& buffer)
+    std::optional<Values> Read(
+        const GraphicsContext* context,
+        const Ref<Buffer>& buffer,
+        const std::span<SBufferCopy> regions = {}
+    )
     {
         auto info = StagingBuffer::CreateBufferInfo(sizeof(Values), nullptr);
         info.Usage = EBufferUsage::TransferDst;
@@ -101,7 +105,7 @@ namespace
         const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& cmd)
         {
             buffer->Barrier(cmd, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
-            buffer->Copy(cmd, readback);
+            buffer->Copy(cmd, readback, regions);
         });
         if (!uploaded) return std::nullopt;
 
@@ -232,6 +236,42 @@ TEST(VulkanUploadQueueTest, InitialBufferDataCompletesOnTheTransferTimeline)
     EXPECT_TRUE(context->Wait(point));
     EXPECT_TRUE(context->IsComplete(point));
     EXPECT_EQ(Read(context, buffer), expected);
+}
+
+TEST(VulkanUploadQueueTest, LaterTransferUploadsReplaceEarlierOverlappingWrites)
+{
+    constexpr uint32_t rounds = 32;
+    constexpr size_t paddingSize = 8ull * 1'024 * 1'024;
+
+    auto* context = VulkanTestContext::Get().GetGraphicsContext();
+
+    for (uint32_t round = 0; round < rounds; ++round)
+    {
+        // A buffer without data starts with a fill of its whole range.
+        const SBufferCreateInfo info{
+            .Buffer = SBuffer(sizeof(Values) + paddingSize),
+            .Usage = EBufferUsage::TransferSrc | EBufferUsage::TransferDst,
+        };
+        const auto buffer = Buffer::Create(context, info);
+        ASSERT_TRUE(buffer);
+
+        const auto replaced = MakeValues(round);
+        const auto expected = MakeValues(round + rounds);
+
+        SBufferUpload upload;
+        upload.Destination = buffer.get();
+        upload.IsDestinationUnusedByGPU = true;
+        for (const auto* values : { &replaced, &expected })
+        {
+            upload.Data = { reinterpret_cast<const Byte*>(values->data()), sizeof(Values) };
+            const auto point = context->Upload(upload);
+            ASSERT_EQ(point.Queue, EQueueType::Transfer);
+            ASSERT_TRUE(point.IsValid());
+        }
+
+        std::array regions{ SBufferCopy{ .Size = sizeof(Values) } };
+        EXPECT_EQ(Read(context, buffer, regions), expected);
+    }
 }
 
 TEST(VulkanUploadQueueTest, TypedUploadsWriteBuffersInUseOnTheGraphicsQueue)
