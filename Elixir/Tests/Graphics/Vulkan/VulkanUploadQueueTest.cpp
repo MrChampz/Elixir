@@ -91,6 +91,19 @@ namespace
         return Buffer::Create(context, info);
     }
 
+    Ref<Image> CreateImage(const GraphicsContext* context, const uint32_t size)
+    {
+        const std::vector<uint8_t> pixels((size_t)size * size * 4, 200);
+        const SImageCreateInfo info{
+            .Width = size, .Height = size,
+            .Format = EImageFormat::R8G8B8A8_UNORM,
+            .Usage = EImageUsage::Sampled,
+            .InitialLayout = EImageLayout::ShaderReadOnly,
+            .InitialData = pixels.data(),
+        };
+        return Image::Create(context, info);
+    }
+
     /** Copies a buffer to host memory; returns no value when the upload is rejected. */
     std::optional<Values> Read(
         const GraphicsContext* context,
@@ -429,6 +442,77 @@ TEST(VulkanUploadQueueTest, ResourcesCanBeDestroyedRightAfterTheirUpload)
     std::atomic frames = 0;
     for (uint32_t i = 0; i < 4; ++i)
         context->RenderFrame([&] { ++frames; });
+
+    context->RunRenderTaskAndWait([&] { context->WaitForSubmittedFrames(); });
+    context->WaitDeviceIdle();
+
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
+TEST(VulkanUploadQueueTest, FrameCommandsUseAnImageDestroyedDuringTheFrame)
+{
+    auto* context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*static_cast<VulkanGraphicsContext*>(context));
+    if (!errors.IsAvailable())
+        GTEST_SKIP() << "Vulkan debug utils are not available.";
+
+    std::atomic recorded = 0u;
+    context->RenderFrame([&]
+    {
+        auto image = CreateImage(context, 8);
+        const auto cmd = context->GetSecondaryCommandBuffer();
+        cmd->Begin();
+        image->Transition(cmd, EImageLayout::General);
+        cmd->End();
+        context->EnqueueSecondaryCommandBuffer(cmd);
+
+        // The frame is submitted later and still has to acquire the image.
+        image.reset();
+        ++recorded;
+    });
+
+    context->RunRenderTaskAndWait([&] { context->WaitForSubmittedFrames(); });
+    context->WaitDeviceIdle();
+
+    EXPECT_EQ(recorded, 1u);
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
+TEST(VulkanUploadQueueTest, DestroyedImagesOutliveTheSubmissionsThatAcquireThem)
+{
+    constexpr uint32_t rounds = 8;
+    constexpr size_t scratchSize = 64ull * 1'024 * 1'024;
+
+    auto* context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*static_cast<VulkanGraphicsContext*>(context));
+    if (!errors.IsAvailable())
+        GTEST_SKIP() << "Vulkan debug utils are not available.";
+
+    const SBufferCreateInfo info{
+        .Buffer = SBuffer(scratchSize),
+        .Usage = EBufferUsage::TransferSrc | EBufferUsage::TransferDst,
+    };
+    const auto scratch = Buffer::Create(context, info);
+    ASSERT_TRUE(scratch);
+
+    for (uint32_t round = 0; round < rounds; ++round)
+    {
+        // The pending frame delays the release past the next graphics submission.
+        context->RenderFrame([] {});
+        context->RunRenderTaskAndWait([] {});
+        CreateImage(context, 8).reset();
+
+        // This long submission acquires the image after it was destroyed.
+        SBufferFill fill;
+        fill.Destination = scratch.get();
+        fill.Value = round;
+        const auto point = context->Upload(fill);
+        ASSERT_TRUE(point.IsValid());
+
+        // This releases the image when the frame completes, while the fill still runs.
+        context->RunRenderTaskAndWait([&] { context->WaitForSubmittedFrames(); });
+        EXPECT_TRUE(context->Wait(point));
+    }
 
     context->RunRenderTaskAndWait([&] { context->WaitForSubmittedFrames(); });
     context->WaitDeviceIdle();

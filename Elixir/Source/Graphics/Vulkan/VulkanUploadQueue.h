@@ -167,10 +167,21 @@ namespace Elixir::Vulkan
         void RestoreAcquires();
 
         /**
+         * @brief Tell whether a graphics submission may still have to acquire an image.
+         *
+         * An acquire of the last prepared submission counts, because it returns to the queue
+         * when that submission fails.
+         *
+         * @param image Image handle to look up.
+         * @return True when the image has a pending or a prepared acquire.
+         */
+        bool HasPendingAcquire(VkImage image) const;
+
+        /**
          * @brief Drop the pending acquire of an image that is being destroyed.
          *
-         * Call before the image's release is deferred. An acquire that a submission already
-         * recorded is covered by that release.
+         * Call after the GPU completes the commands that use the image. Submissions made
+         * before this call can still be acquiring it, so wait for them before destroying it.
          *
          * @param image Image handle; a null handle is ignored.
          */
@@ -393,7 +404,7 @@ namespace Elixir::Vulkan
         std::vector<Ref<CommandBuffer>> m_AvailableGraphicsCommands;
 
         /** Protects the transfer lane's pending work, open value, and thread state. */
-        std::mutex m_TransferMutex;
+        mutable std::mutex m_TransferMutex;
         std::condition_variable m_TransferPublished;
         std::condition_variable m_TransferSubmitted;
         std::vector<STransferRequest> m_PendingTransfer;

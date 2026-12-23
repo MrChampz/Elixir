@@ -422,6 +422,18 @@ namespace Elixir::Vulkan
         m_PreparedAcquires.clear();
     }
 
+    bool VulkanUploadQueue::HasPendingAcquire(const VkImage image) const
+    {
+        const auto hasImage = [image](const std::vector<SImageAcquire>& acquires)
+        {
+            const auto acquire = std::ranges::find(acquires, image, &SImageAcquire::Image);
+            return acquire != acquires.end();
+        };
+
+        std::scoped_lock lock(m_TransferMutex);
+        return hasImage(m_PendingAcquires) || hasImage(m_PreparedAcquires);
+    }
+
     void VulkanUploadQueue::ForgetImage(const VkImage image)
     {
         if (image == VK_NULL_HANDLE) return;
