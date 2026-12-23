@@ -57,9 +57,11 @@ include (GoogleTest)
 # the pure unit tests (converters, initializers, traits, ...).
 set(GPU_TEST_FILTER "VulkanBufferTest.*:VulkanImageTest.*:VulkanGeometryPoolTest.*:VulkanSkinningTest.*:VulkanDescriptorPoolTest.*:VulkanShaderTest.*:VulkanMaterialGraphTest.*:ParticlesConstraintsTest.*:UploadBenchmarkTest.*")
 
+# These tests compile materials at run time. Run them in the executable's directory, which
+# has the HLSL templates next to the compiled shaders. The build root has only the latter.
 gtest_discover_tests(${PROJECT_NAME}.UnitTests
     TEST_FILTER "${GPU_TEST_FILTER}"
-    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+    WORKING_DIRECTORY "${OUTPUT_DIR}/${PROJECT_NAME}.UnitTests"
     PROPERTIES LABELS "gpu"
 )
 gtest_discover_tests(${PROJECT_NAME}.UnitTests
