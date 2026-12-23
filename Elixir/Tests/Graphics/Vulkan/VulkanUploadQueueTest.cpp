@@ -212,7 +212,7 @@ TEST(VulkanUploadQueueTest, FlushOutsideTheRenderingThreadDoesNotSubmit)
     const auto expected = MakeValues(2);
     const auto buffer = CreateBuffer(context, expected);
 
-    const auto cmd = context->GetUploadCommandBuffer();
+    const auto cmd = context->GetPrimaryCommandBuffer();
     cmd->Begin();
     buffer->Fill(cmd, 0);
     cmd->Flush();

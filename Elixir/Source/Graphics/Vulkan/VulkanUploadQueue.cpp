@@ -1098,7 +1098,7 @@ namespace Elixir::Vulkan
     Ref<CommandBuffer> VulkanUploadQueue::AcquireGraphicsCommand()
     {
         if (m_AvailableGraphicsCommands.empty())
-            return m_GraphicsContext.GetUploadCommandBuffer();
+            return m_GraphicsContext.GetPrimaryCommandBuffer();
 
         auto command = std::move(m_AvailableGraphicsCommands.back());
         m_AvailableGraphicsCommands.pop_back();

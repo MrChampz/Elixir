@@ -460,9 +460,8 @@ namespace Elixir
         return m_CommandPoolManager->GetSecondaryCommandBuffer(name);
     }
 
-    Ref<CommandBuffer> VulkanGraphicsContext::GetUploadCommandBuffer() const
+    Ref<CommandBuffer> VulkanGraphicsContext::GetPrimaryCommandBuffer() const
     {
-        // TODO: Change to transfer upload queue!
         return m_CommandPoolManager->GetPrimaryCommandBuffer();
     }
 

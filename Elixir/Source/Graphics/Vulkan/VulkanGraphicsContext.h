@@ -88,7 +88,17 @@ namespace Elixir::Vulkan
         Ref<CommandBuffer> GetSecondaryCommandBuffer(
             std::string_view name = {}
         ) const override;
-        Ref<CommandBuffer> GetUploadCommandBuffer() const override;
+
+        /**
+         * @brief Get a primary command buffer for work submitted outside a frame.
+         *
+         * Use Upload() from other threads. CommandBuffer::Flush() submits this command buffer
+         * and is only valid on the rendering thread.
+         *
+         * @return A primary command buffer that belongs to the calling thread.
+         */
+        Ref<CommandBuffer> GetPrimaryCommandBuffer() const;
+
         void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd) const override;
 
         void WaitDeviceIdle() const override;
