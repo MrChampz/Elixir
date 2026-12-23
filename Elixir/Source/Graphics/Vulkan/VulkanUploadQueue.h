@@ -53,7 +53,8 @@ namespace Elixir::Vulkan
      * The graphics lane records with the resources' own commands, so only the rendering
      * thread records it. Work published by other threads is submitted between frames and
      * signals the graphics timeline. Work published by the rendering thread is submitted at
-     * once and completes before the upload returns.
+     * once and completes before the upload returns. Work that other threads published before
+     * it runs first, except during a frame: that work is submitted after the frame.
      *
      * Every graphics submission first waits for the transfer work published before it and
      * acquires the images that the transfer queue released, so later commands can use them.
@@ -275,6 +276,9 @@ namespace Elixir::Vulkan
 
         /**
          * @brief Record graphics work and submit it at once, then wait for the GPU.
+         *
+         * Outside a frame, submit the pending work first to keep the publication order.
+         *
          * @param record Function that records the commands.
          * @return A completed point, or an invalid point when the submission fails.
          * @pre Call on the rendering thread.
@@ -398,6 +402,9 @@ namespace Elixir::Vulkan
 
         /** Highest graphics value submitted; used only by the rendering thread. */
         uint64_t m_SubmittedGraphicsValue = 1;
+
+        /** True while a published batch records; used only by the rendering thread. */
+        bool m_IsRecordingGraphicsBatch = false;
 
         /** Used only by the rendering thread. */
         std::vector<SGraphicsBatch> m_GraphicsBatches;

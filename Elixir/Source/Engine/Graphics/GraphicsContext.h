@@ -58,6 +58,11 @@ namespace Elixir
          * the rendering thread itself makes such an upload, it submits the copy separately
          * from the frame and waits for the GPU before this function returns.
          *
+         * Uploads on the graphics queue run in the order of their calls, with one exception:
+         * an upload that the rendering thread makes during a frame runs before the uploads
+         * of other threads that are still pending. Those run after the frame, so do not
+         * write the same range from both.
+         *
          * @param upload Destination, data, and the state of the next use.
          * @return The point to wait for, or an invalid point when the upload is rejected.
          */
@@ -108,7 +113,8 @@ namespace Elixir
          * Use this only for work that the typed uploads cannot describe, such as reading a
          * buffer back to the host. The rendering thread records the commands on the graphics
          * queue, and can combine calls from several threads in one submission. A call from
-         * the rendering thread submits immediately.
+         * the rendering thread submits immediately, in the order that the buffer upload
+         * describes.
          *
          * The calling thread must not hold a lock that the rendering thread needs. Keep every
          * resource that the commands use alive until this function returns.

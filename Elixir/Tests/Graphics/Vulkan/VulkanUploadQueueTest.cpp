@@ -384,6 +384,74 @@ TEST(VulkanUploadQueueTest, TypedUploadsWriteBuffersInUseOnTheGraphicsQueue)
     EXPECT_EQ(Read(context, buffer), expected);
 }
 
+TEST(VulkanUploadQueueTest, RenderingThreadUploadsRunAfterEarlierPublishedOnes)
+{
+    auto* context = VulkanTestContext::Get().GetGraphicsContext();
+    const auto buffer = CreateBuffer(context, MakeValues(6));
+    const auto published = MakeValues(7);
+    const auto expected = MakeValues(8);
+
+    const auto upload = [&](const Values& values)
+    {
+        SBufferUpload request;
+        request.Destination = buffer.get();
+        request.Data = std::as_bytes(std::span(values));
+        return context->Upload(request);
+    };
+
+    SSyncPoint publishedPoint;
+    SSyncPoint immediatePoint;
+    std::optional<Values> readAfterPublish;
+    const auto completed = context->RunRenderTaskAndWait([&]
+    {
+        // The rendering thread is busy with this task, so the upload stays pending.
+        std::thread([&] { publishedPoint = upload(published); }).join();
+        readAfterPublish = Read(context, buffer);
+
+        std::thread([&] { publishedPoint = upload(published); }).join();
+        immediatePoint = upload(expected);
+    });
+
+    ASSERT_TRUE(completed);
+    ASSERT_TRUE(immediatePoint.IsValid());
+    EXPECT_EQ(readAfterPublish, published);
+    EXPECT_TRUE(context->Wait(publishedPoint));
+    EXPECT_EQ(Read(context, buffer), expected);
+}
+
+TEST(VulkanUploadQueueTest, UploadsInsideAPublishedUploadKeepTheTimelineOrder)
+{
+    auto* context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*static_cast<VulkanGraphicsContext*>(context));
+    if (!errors.IsAvailable())
+        GTEST_SKIP() << "Vulkan debug utils are not available.";
+
+    const auto buffer = CreateBuffer(context, MakeValues(9));
+    SSyncPoint laterPoint;
+
+    const auto uploaded = context->Upload([&](const Ref<CommandBuffer>&)
+    {
+        // This upload belongs to a later batch than the one being recorded.
+        std::thread([&]
+        {
+            SBufferFill fill;
+            fill.Destination = buffer.get();
+            fill.Value = 3;
+            laterPoint = context->Upload(fill);
+        }).join();
+
+        EXPECT_TRUE(context->Upload([](const Ref<CommandBuffer>&) {}));
+    });
+
+    EXPECT_TRUE(uploaded);
+    EXPECT_TRUE(context->Wait(laterPoint));
+
+    Values expected;
+    expected.fill(3);
+    EXPECT_EQ(Read(context, buffer), expected);
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
 TEST(VulkanUploadQueueTest, InvalidSyncPointsNeverComplete)
 {
     auto* context = VulkanTestContext::Get().GetGraphicsContext();

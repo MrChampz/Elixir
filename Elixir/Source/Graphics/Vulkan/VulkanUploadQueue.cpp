@@ -585,6 +585,8 @@ namespace Elixir::Vulkan
         const auto command = AcquireGraphicsCommand();
         command->Begin();
 
+        m_IsRecordingGraphicsBatch = true;
+
         for (auto& request : requests)
         {
             request.Record(command);
@@ -592,6 +594,7 @@ namespace Elixir::Vulkan
                 batch.Staging.push_back(std::move(request.Staging));
         }
 
+        m_IsRecordingGraphicsBatch = false;
         command->End();
 
         auto prefix = PrepareGraphicsSubmit();
@@ -634,6 +637,12 @@ namespace Elixir::Vulkan
     SSyncPoint VulkanUploadQueue::ExecuteGraphicsAndWait(const RecordFunction& record)
     {
         EE_PROFILE_ZONE_SCOPED()
+
+        // Keep the publication order. During a frame, the pending uploads would record the
+        // resource states of frame commands that are not submitted yet. While a batch
+        // records, a later batch would signal the timeline before it.
+        if (!m_GraphicsContext.IsFrameRecording() && !m_IsRecordingGraphicsBatch)
+            SubmitPending();
 
         const auto command = AcquireGraphicsCommand();
 
