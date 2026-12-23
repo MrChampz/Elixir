@@ -274,6 +274,73 @@ TEST(VulkanUploadQueueTest, LaterTransferUploadsReplaceEarlierOverlappingWrites)
     }
 }
 
+TEST(VulkanUploadQueueTest, MixedTransferWritesMatchTheirPublicationOrder)
+{
+    constexpr uint32_t rounds = 32;
+    constexpr uint32_t writeCount = 64;
+    constexpr size_t valueSize = sizeof(uint32_t);
+
+    auto* context = VulkanTestContext::Get().GetGraphicsContext();
+
+    for (uint32_t round = 0; round < rounds; ++round)
+    {
+        auto expected = MakeValues(round);
+        const auto buffer = CreateBuffer(context, expected);
+        const auto bytes = std::as_writable_bytes(std::span(expected));
+
+        // Repeatable pseudo-random values.
+        uint32_t state = round;
+        const auto random = [&state]
+        {
+            state = state * 1'664'525 + 1'013'904'223;
+            return state >> 8;
+        };
+
+        for (uint32_t write = 0; write < writeCount; ++write)
+        {
+            const size_t offset = random() % bytes.size();
+            const size_t size = 1 + random() % (bytes.size() - offset);
+            SSyncPoint point;
+
+            if (write % 3 == 0)
+            {
+                SBufferFill fill;
+                fill.Destination = buffer.get();
+                fill.Offset = offset / valueSize * valueSize;
+                fill.Size = (size + valueSize - 1) / valueSize * valueSize;
+                fill.Size = std::min(fill.Size, bytes.size() - fill.Offset);
+                fill.Value = random();
+                fill.IsDestinationUnusedByGPU = true;
+                point = context->Upload(fill);
+
+                const auto first = expected.begin() + (ptrdiff_t)(fill.Offset / valueSize);
+                std::fill_n(first, fill.Size / valueSize, fill.Value);
+            }
+            else
+            {
+                // Small copies can start or end inside a value and split a fill.
+                const auto values = MakeValues(random());
+                const auto data = std::as_bytes(std::span(values));
+                const size_t copySize = std::min<size_t>(size, 1 + random() % 64);
+
+                SBufferUpload upload;
+                upload.Destination = buffer.get();
+                upload.Offset = offset;
+                upload.Data = data.first(copySize);
+                upload.IsDestinationUnusedByGPU = true;
+                point = context->Upload(upload);
+
+                std::memcpy(bytes.data() + offset, data.data(), copySize);
+            }
+
+            ASSERT_TRUE(point.IsValid());
+            ASSERT_EQ(point.Queue, EQueueType::Transfer);
+        }
+
+        EXPECT_EQ(Read(context, buffer), expected);
+    }
+}
+
 TEST(VulkanUploadQueueTest, TypedUploadsWriteBuffersInUseOnTheGraphicsQueue)
 {
     auto* context = VulkanTestContext::Get().GetGraphicsContext();

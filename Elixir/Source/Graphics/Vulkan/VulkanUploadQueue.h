@@ -2,6 +2,7 @@
 
 #include <Engine/Core/Core.h>
 #include <Engine/Graphics/SyncPoint.h>
+#include <Graphics/Vulkan/VulkanTransferRecorder.h>
 
 #include <vulkan/vulkan.h>
 
@@ -209,29 +210,6 @@ namespace Elixir::Vulkan
         static constexpr uint64_t COMPLETED_VALUE = 1;
         static constexpr uint64_t FIRST_VALUE = 2;
 
-        /** Kind of work on the transfer lane. */
-        enum class ETransferKind : uint8_t
-        {
-            CopyBuffer,
-            FillBuffer,
-            CopyImage,
-        };
-
-        /** Transfer work described with Vulkan handles only. */
-        struct STransferRequest
-        {
-            ETransferKind Kind = ETransferKind::CopyBuffer;
-            VkBuffer Buffer = VK_NULL_HANDLE;
-            VkDeviceSize Offset = 0;
-            VkDeviceSize Size = 0;
-            uint32_t FillValue = 0;
-            VkImage Image = VK_NULL_HANDLE;
-            VkImageSubresourceRange ImageRange{};
-            VkImageLayout FinalLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-            std::vector<VkBufferImageCopy> ImageRegions;
-            Ref<StagingBuffer> Staging;
-        };
-
         /** Image released by the transfer queue that a graphics submission must acquire. */
         struct SImageAcquire
         {
@@ -348,60 +326,6 @@ namespace Elixir::Vulkan
          */
         void SubmitTransfer(std::vector<STransferRequest> requests, uint64_t value);
 
-        /**
-         * @brief Tell whether two requests write the same bytes of a buffer.
-         * @param first First request to compare.
-         * @param second Second request to compare.
-         * @return True when both write the same buffer and their ranges overlap.
-         */
-        static bool WritesOverlap(
-            const STransferRequest& first,
-            const STransferRequest& second
-        );
-
-        /**
-         * @brief Make later transfer writes wait for the earlier ones on the same queue.
-         * @param command Recording command buffer of the transfer family.
-         */
-        static void RecordTransferWriteBarrier(VkCommandBuffer command);
-
-        /**
-         * @brief Record one transfer request.
-         * @param command Recording command buffer of the transfer family.
-         * @param request Work to record.
-         */
-        void RecordTransfer(VkCommandBuffer command, const STransferRequest& request) const;
-
-        /**
-         * @brief Record a copy from staging memory to a buffer.
-         * @param command Recording command buffer of the transfer family.
-         * @param request Buffer copy to record.
-         */
-        static void RecordTransferBufferCopy(
-            VkCommandBuffer command,
-            const STransferRequest& request
-        );
-
-        /**
-         * @brief Record a fill of a buffer range.
-         * @param command Recording command buffer of the transfer family.
-         * @param request Buffer fill to record.
-         */
-        static void RecordTransferBufferFill(
-            VkCommandBuffer command,
-            const STransferRequest& request
-        );
-
-        /**
-         * @brief Record an image copy and hand the image over to the graphics queue.
-         * @param command Recording command buffer of the transfer family.
-         * @param request Image copy to record.
-         */
-        void RecordTransferImageCopy(
-            VkCommandBuffer command,
-            const STransferRequest& request
-        ) const;
-
         /** @brief Get a command buffer of the transfer pool, on the transfer thread. */
         VkCommandBuffer AcquireTransferCommand();
 
@@ -449,6 +373,7 @@ namespace Elixir::Vulkan
 
         const VulkanGraphicsContext& m_GraphicsContext;
         Scope<VulkanStagingPool> m_StagingPool;
+        VulkanTransferRecorder m_TransferRecorder;
 
         VkSemaphore m_GraphicsTimeline = VK_NULL_HANDLE;
         VkSemaphore m_TransferTimeline = VK_NULL_HANDLE;

@@ -66,7 +66,11 @@ namespace Elixir::Vulkan
 
     VulkanUploadQueue::VulkanUploadQueue(const VulkanGraphicsContext& context)
       : m_GraphicsContext(context),
-        m_StagingPool(CreateScope<VulkanStagingPool>(context))
+        m_StagingPool(CreateScope<VulkanStagingPool>(context)),
+        m_TransferRecorder(
+            context.GetTransferQueueFamily(),
+            context.GetGraphicsQueueFamily()
+        )
     {
         EE_PROFILE_ZONE_SCOPED()
 
@@ -190,8 +194,10 @@ namespace Elixir::Vulkan
         request.Kind = ETransferKind::FillBuffer;
         request.Buffer = destination;
         request.Offset = fill.Offset;
-        request.Size = fill.Size == 0 ? VK_WHOLE_SIZE : fill.Size;
         request.FillValue = fill.Value;
+
+        // A fill to the end of the buffer leaves out an incomplete last value.
+        request.Size = size / sizeof(fill.Value) * sizeof(fill.Value);
 
         return PublishTransfer(std::move(request));
     }
@@ -840,26 +846,10 @@ namespace Elixir::Vulkan
 
         vkBeginCommandBuffer(batch.Command, &beginInfo);
 
-        // Earlier batches can still be writing the same buffers.
-        RecordTransferWriteBarrier(batch.Command);
+        m_TransferRecorder.Record(batch.Command, requests);
 
-        size_t firstUnordered = 0;
-        for (size_t index = 0; index < requests.size(); ++index)
+        for (auto& request : requests)
         {
-            auto& request = requests[index];
-
-            // Writes without a barrier between them can run in any order.
-            bool overlaps = false;
-            for (size_t other = firstUnordered; other < index && !overlaps; ++other)
-                overlaps = WritesOverlap(requests[other], request);
-
-            if (overlaps)
-            {
-                RecordTransferWriteBarrier(batch.Command);
-                firstUnordered = index;
-            }
-
-            RecordTransfer(batch.Command, request);
             if (request.Staging)
                 batch.Staging.push_back(std::move(request.Staging));
         }
@@ -906,151 +896,6 @@ namespace Elixir::Vulkan
         }
 
         m_TransferBatches.push_back(std::move(batch));
-    }
-
-    bool VulkanUploadQueue::WritesOverlap(
-        const STransferRequest& first,
-        const STransferRequest& second
-    )
-    {
-        if (first.Buffer == VK_NULL_HANDLE || first.Buffer != second.Buffer)
-            return false;
-
-        // Compare distances because a size can be VK_WHOLE_SIZE.
-        return first.Offset <= second.Offset
-            ? second.Offset - first.Offset < first.Size
-            : first.Offset - second.Offset < second.Size;
-    }
-
-    void VulkanUploadQueue::RecordTransferWriteBarrier(const VkCommandBuffer command)
-    {
-        VkMemoryBarrier2 barrier = {};
-        barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-        barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-        barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-
-        VkDependencyInfo dependency = {};
-        dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-        dependency.memoryBarrierCount = 1;
-        dependency.pMemoryBarriers = &barrier;
-
-        vkCmdPipelineBarrier2(command, &dependency);
-    }
-
-    void VulkanUploadQueue::RecordTransfer(
-        const VkCommandBuffer command,
-        const STransferRequest& request
-    ) const
-    {
-        switch (request.Kind)
-        {
-            case ETransferKind::CopyBuffer:
-            {
-                RecordTransferBufferCopy(command, request);
-                break;
-            }
-            case ETransferKind::FillBuffer:
-            {
-                RecordTransferBufferFill(command, request);
-                break;
-            }
-            case ETransferKind::CopyImage:
-            {
-                RecordTransferImageCopy(command, request);
-                break;
-            }
-        }
-    }
-
-    void VulkanUploadQueue::RecordTransferBufferCopy(
-        const VkCommandBuffer command,
-        const STransferRequest& request
-    )
-    {
-        VkBufferCopy region = {};
-        region.srcOffset = 0;
-        region.dstOffset = request.Offset;
-        region.size = request.Size;
-
-        const auto source = TryToGetVulkanBuffer(request.Staging.get());
-        vkCmdCopyBuffer(command, source, request.Buffer, 1, &region);
-    }
-
-    void VulkanUploadQueue::RecordTransferBufferFill(
-        const VkCommandBuffer command,
-        const STransferRequest& request
-    )
-    {
-        vkCmdFillBuffer(
-            command,
-            request.Buffer,
-            request.Offset,
-            request.Size,
-            request.FillValue
-        );
-    }
-
-    void VulkanUploadQueue::RecordTransferImageCopy(
-        const VkCommandBuffer command,
-        const STransferRequest& request
-    ) const
-    {
-        VkImageMemoryBarrier2 barrier = {};
-        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-        barrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
-        barrier.srcAccessMask = VK_ACCESS_2_NONE;
-        barrier.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-        barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.image = request.Image;
-        barrier.subresourceRange = request.ImageRange;
-
-        VkDependencyInfo dependency = {};
-        dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-        dependency.imageMemoryBarrierCount = 1;
-        dependency.pImageMemoryBarriers = &barrier;
-        vkCmdPipelineBarrier2(command, &dependency);
-
-        const auto source = TryToGetVulkanBuffer(request.Staging.get());
-        vkCmdCopyBufferToImage(
-            command,
-            source,
-            request.Image,
-            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            (uint32_t)request.ImageRegions.size(),
-            request.ImageRegions.data()
-        );
-
-        const auto transferFamily = m_GraphicsContext.GetTransferQueueFamily();
-        const auto graphicsFamily = m_GraphicsContext.GetGraphicsQueueFamily();
-
-        barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        barrier.newLayout = request.FinalLayout;
-
-        if (transferFamily == graphicsFamily)
-        {
-            // The graphics queue waits for this batch, so make the copy visible.
-            barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-            barrier.dstAccessMask =
-                VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
-        }
-        else
-        {
-            // Release the image; the next graphics submission acquires it.
-            barrier.dstStageMask = VK_PIPELINE_STAGE_2_NONE;
-            barrier.dstAccessMask = VK_ACCESS_2_NONE;
-            barrier.srcQueueFamilyIndex = transferFamily;
-            barrier.dstQueueFamilyIndex = graphicsFamily;
-        }
-
-        vkCmdPipelineBarrier2(command, &dependency);
     }
 
     VkCommandBuffer VulkanUploadQueue::AcquireTransferCommand()
