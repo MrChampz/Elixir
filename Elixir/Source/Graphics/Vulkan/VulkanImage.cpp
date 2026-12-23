@@ -4,6 +4,7 @@
 #include <Graphics/Vulkan/VulkanBuffer.h>
 #include <Graphics/Vulkan/VulkanCommandBuffer.h>
 #include <Graphics/Vulkan/VulkanGraphicsContext.h>
+#include <Graphics/Vulkan/VulkanUploadQueue.h>
 #include <Graphics/Vulkan/Utils.h>
 
 namespace Elixir::Vulkan
@@ -38,8 +39,13 @@ namespace Elixir::Vulkan
 
         if (!imageView && !image) return;
 
+        // A graphics submission that has not acquired the image yet must not use it.
+        if (const auto uploadQueue = m_Context->GetUploadQueue())
+            uploadQueue->ForgetImage(image);
+
         const auto device = m_Context->GetDevice();
         const auto allocator = m_Context->GetAllocator();
+
         m_Context->DeferResourceRelease([device, allocator, imageView, image, allocation]()
         {
             if (imageView)

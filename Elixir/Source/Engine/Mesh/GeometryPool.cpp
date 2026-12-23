@@ -93,7 +93,7 @@ namespace Elixir
     {
         EE_PROFILE_ZONE_SCOPED()
         EE_PROFILE_ZONE_VALUE(
-            static_cast<uint64_t>(vertexCount) * stride + indices.size() * sizeof(uint32_t)
+            (uint64_t)vertexCount * stride + indices.size() * sizeof(uint32_t)
         )
 
         if (!vertices ||
@@ -110,47 +110,22 @@ namespace Elixir
         const auto geometry = allocation.Get();
         if (!geometry) return {};
 
-        const auto staging = StagingBuffer::Create(
-            &m_GraphicsContext,
-            size_t(vertexCount) * stride,
-            vertices
+        // A free range has no pending GPU work, so the transfer queue can write it.
+        SBufferUpload upload;
+        upload.Destination = m_VertexBuffer.get();
+        upload.Offset = size_t(geometry->VertexOffset) * stride;
+        upload.Data = std::span(
+            static_cast<const Byte*>(vertices),
+            size_t(vertexCount) * stride
         );
+        upload.IsDestinationUnusedByGPU = true;
 
-        if (!staging || !staging->IsValid())
+        const auto uploaded = m_GraphicsContext.Upload(upload);
+        if (!uploaded.IsValid())
         {
-            EE_CORE_ERROR("GeometryPool failed to create its upload buffer.")
+            EE_CORE_ERROR("GeometryPool failed to upload its vertices.")
             return {};
         }
-
-        const auto cmd = m_GraphicsContext.GetUploadCommandBuffer();
-        if (!cmd) return {};
-
-        cmd->Begin();
-        m_VertexBuffer->Barrier(
-            cmd,
-            EPipelineStage::Transfer,
-            EPipelineAccess::TransferWrite
-        );
-
-        SBufferCopy copy{
-            .SrcOffset = 0,
-            .DstOffset = size_t(geometry->VertexOffset) * stride,
-            .Size = size_t(vertexCount) * stride
-        };
-        staging->Copy(cmd, m_VertexBuffer, std::span{ &copy, 1 });
-
-        auto dstStage = EPipelineStage::VertexInput;
-        auto dstAccess = EPipelineAccess::VertexAttributeRead;
-
-        if (HasAnyFlags(m_VertexBuffer->GetUsage(), EBufferUsage::StorageBuffer))
-        {
-            dstStage |= EPipelineStage::ComputeShader;
-            dstAccess |= EPipelineAccess::ShaderRead;
-        }
-
-        m_VertexBuffer->Barrier(cmd, dstStage, dstAccess);
-
-        cmd->Flush();
 
         if (!indices.empty())
         {

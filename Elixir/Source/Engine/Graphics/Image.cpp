@@ -507,27 +507,24 @@ namespace Elixir
             return;
 
         EE_PROFILE_ZONE_SCOPED_NAMED("Image Upload")
-        EE_PROFILE_ZONE_VALUE(static_cast<uint64_t>(pixels ? uploadSize : 0))
+        EE_PROFILE_ZONE_VALUE((uint64_t)(pixels ? uploadSize : 0))
 
-        Ref<StagingBuffer> staging;
+        SImageUpload imageUpload;
+        imageUpload.Destination = this;
+        imageUpload.Regions = upload.Regions;
+        imageUpload.FinalLayout = info.InitialLayout;
+        imageUpload.GenerateMipmaps =
+            info.MipmapMode == EImageMipmapMode::SimpleAverage && m_MipLevels > 1;
+
         if (pixels)
-            staging = StagingBuffer::Create(m_GraphicsContext, uploadSize, pixels);
+            imageUpload.Data = { static_cast<const Byte*>(pixels), uploadSize };
 
-        const auto cmd = m_GraphicsContext->GetUploadCommandBuffer();
-        cmd->Begin();
+        m_UploadSyncPoint = m_GraphicsContext->Upload(imageUpload);
 
-        if (staging)
-        {
-            Transition(cmd, EImageLayout::TransferDst);
-            CopyFrom(cmd, staging, upload.Regions);
-        }
-
-        if (info.MipmapMode == EImageMipmapMode::SimpleAverage && m_MipLevels > 1)
-            GenerateMipmaps(cmd.get(), info.InitialLayout);
-        else
-            Transition(cmd, info.InitialLayout);
-
-        cmd->Flush();
+        // Graphics uploads record with this image, so it must live until they complete.
+        const bool isGraphicsUpload = m_UploadSyncPoint.Queue == EQueueType::Graphics;
+        if (isGraphicsUpload && !m_GraphicsContext->IsRenderThread())
+            m_GraphicsContext->Wait(m_UploadSyncPoint);
     }
 
     void Image::Resize(const Extent3D& extent)

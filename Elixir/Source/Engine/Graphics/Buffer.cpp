@@ -15,19 +15,19 @@ namespace Elixir
     void Buffer::Fill(const uint32_t data, const int32_t offset, const size_t size)
     {
         EE_PROFILE_ZONE_SCOPED()
-        const auto cmd = m_GraphicsContext->GetUploadCommandBuffer();
-        cmd->Begin();
-        Fill(cmd, data, offset, size);
-        cmd->Flush();
+        m_GraphicsContext->Upload([&](const Ref<CommandBuffer>& cmd)
+        {
+            Fill(cmd, data, offset, size);
+        });
     }
 
     void Buffer::Clear()
     {
         EE_PROFILE_ZONE_SCOPED()
-        const auto cmd = m_GraphicsContext->GetUploadCommandBuffer();
-        cmd->Begin();
-        Clear(cmd);
-        cmd->Flush();
+        m_GraphicsContext->Upload([&](const Ref<CommandBuffer>& cmd)
+        {
+            Clear(cmd);
+        });
     }
 
     void Buffer::Clear(const Ref<CommandBuffer>& cmd)

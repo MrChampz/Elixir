@@ -173,8 +173,17 @@ namespace Elixir::Vulkan
     {
         EE_PROFILE_ZONE_SCOPED()
 
-        const auto bufferInfo = Initializers::BufferCreateInfo(info);
+        auto bufferInfo = Initializers::BufferCreateInfo(info);
         const auto allocInfo = Initializers::AllocationCreateInfo(info.AllocationInfo);
+
+        // The transfer queue writes buffers that the graphics queue uses.
+        const auto families = m_GraphicsContext->GetBufferQueueFamilies();
+        if (families.size() > 1)
+        {
+            bufferInfo.sharingMode = VK_SHARING_MODE_CONCURRENT;
+            bufferInfo.queueFamilyIndexCount = (uint32_t)families.size();
+            bufferInfo.pQueueFamilyIndices = families.data();
+        }
 
         VK_CHECK_RESULT(
             vmaCreateBuffer(
@@ -199,22 +208,22 @@ namespace Elixir::Vulkan
         if (buffer.Data)
         {
             EE_PROFILE_ZONE_SCOPED_NAMED("Buffer Upload")
-            EE_PROFILE_ZONE_VALUE(static_cast<uint64_t>(buffer.Size))
+            EE_PROFILE_ZONE_VALUE((uint64_t)buffer.Size)
 
-            auto cmd = m_GraphicsContext->GetUploadCommandBuffer();
-            const auto staging = StagingBuffer::Create(
-                m_GraphicsContext,
-                buffer.Size,
-                buffer.Data
-            );
+            // No GPU work knows the new buffer, so the transfer queue can write it.
+            SBufferUpload upload;
+            upload.Destination = this;
+            upload.Data = { static_cast<const Byte*>(buffer.Data), buffer.Size };
+            upload.IsDestinationUnusedByGPU = true;
 
-            cmd->Begin();
-            cmd->CopyBuffer(staging, this);
-            cmd->Flush();
+            this->m_UploadSyncPoint = m_GraphicsContext->Upload(upload);
         }
         else
         {
-            Base::Clear();
+            SBufferFill fill;
+            fill.Destination = this;
+            fill.IsDestinationUnusedByGPU = true;
+            this->m_UploadSyncPoint = m_GraphicsContext->Upload(fill);
         }
     }
 

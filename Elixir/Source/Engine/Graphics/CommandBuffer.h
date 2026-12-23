@@ -3,8 +3,6 @@
 #include <Engine/Graphics/GraphicsContext.h>
 #include <Engine/Graphics/GraphicsTypes.h>
 
-#include <string_view>
-
 namespace Elixir
 {
     class Texture;
@@ -175,6 +173,10 @@ namespace Elixir
         //     uint32_t indexCount = 0
         // ) = 0;
 
+        /**
+         * @brief Submit this primary command buffer and wait until the GPU completes it.
+         * @pre Call on the rendering thread. Other threads must use GraphicsContext::Upload().
+         */
         virtual void Flush() = 0;
 
         [[nodiscard]] ECommandBufferLevel GetLevel() const { return m_Level; }

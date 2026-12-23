@@ -6,14 +6,91 @@
 #include <Engine/Graphics/Memory.h>
 #include <Engine/Graphics/GraphicsTypes.h>
 #include <Engine/Graphics/CommandBuffer.h>
+#include <Engine/Graphics/SyncPoint.h>
 
 namespace Elixir
 {
+    class Buffer;
+
     struct SBufferCreateInfo
     {
         SBuffer Buffer;
         EBufferUsage Usage;
         SAllocationInfo AllocationInfo;
+    };
+
+    /**
+     * @brief Copy of host data into a buffer.
+     *
+     * The data is copied into staging memory before GraphicsContext::Upload returns, so the
+     * caller can release it right away.
+     */
+    struct SBufferUpload
+    {
+        /** Buffer that receives the data. */
+        Buffer* Destination = nullptr;
+
+        /** Byte offset in the destination where the copy starts. */
+        size_t Offset = 0;
+
+        /** Bytes to copy. */
+        std::span<const Byte> Data;
+
+        /**
+         * Pipeline stages of the next use, for an upload on the graphics queue. None leaves
+         * the tracked state at the transfer write, so the next barrier waits for the copy.
+         */
+        EPipelineStage FinalStage = EPipelineStage::None;
+
+        /** Memory accesses of the next use, for an upload on the graphics queue. */
+        EPipelineAccess FinalAccess = EPipelineAccess::None;
+
+        /**
+         * True when no submitted GPU work can still access the destination range. The rest
+         * of the buffer can be in use. The engine does not check this promise: a wrong value
+         * causes a data race on the GPU.
+         *
+         * When true, the transfer queue writes the range, and the destination only needs to
+         * stay alive until the upload is published. When false, the graphics queue records
+         * the copy, and the destination must stay alive until the upload completes.
+         */
+        bool IsDestinationUnusedByGPU = false;
+    };
+
+    /**
+     * @brief Fill of a buffer range with a repeated 32-bit value.
+     */
+    struct SBufferFill
+    {
+        /** Buffer to fill. */
+        Buffer* Destination = nullptr;
+
+        /** Byte offset where the fill starts. It must be a multiple of 4. */
+        size_t Offset = 0;
+
+        /** Bytes to fill, a multiple of 4. Zero fills until the end of the buffer. */
+        size_t Size = 0;
+
+        /** Value repeated over the range. */
+        uint32_t Value = 0;
+
+        /** Pipeline stages of the next use, for a fill on the graphics queue. */
+        EPipelineStage FinalStage = EPipelineStage::None;
+
+        /** Memory accesses of the next use, for a fill on the graphics queue. */
+        EPipelineAccess FinalAccess = EPipelineAccess::None;
+
+        /** True when no submitted GPU work can still access the range. See SBufferUpload. */
+        bool IsDestinationUnusedByGPU = false;
+
+        /**
+         * @brief Tell whether the range starts and ends on a multiple of the value size.
+         * @return True when the offset and the size are aligned. A size of zero is aligned.
+         */
+        bool IsAligned() const
+        {
+            return Offset % sizeof(Value) == 0 && Size % sizeof(Value) == 0;
+        }
     };
 
     class ELIXIR_API Buffer
@@ -61,7 +138,24 @@ namespace Elixir
          */
         virtual void Clear(const Ref<CommandBuffer>& cmd);
 
+        /**
+         * @brief Record a barrier from the last recorded use of this buffer to the next one.
+         *
+         * The last use follows recording order, so only the rendering thread can call this.
+         *
+         * @param cmd Recording command buffer that receives the barrier.
+         * @param stage Pipeline stages of the next use.
+         * @param access Memory accesses of the next use.
+         */
         void Barrier(const Ref<CommandBuffer>& cmd, EPipelineStage stage, EPipelineAccess access);
+
+        /**
+         * @brief Record a barrier from the last recorded use of this buffer to the next one.
+         * @param cmd Recording command buffer that receives the barrier.
+         * @param stage Pipeline stages of the next use.
+         * @param access Memory accesses of the next use.
+         * @pre Call on the rendering thread.
+         */
         virtual void Barrier(const CommandBuffer* cmd, EPipelineStage stage, EPipelineAccess access) = 0;
 
         virtual void Copy(
@@ -98,6 +192,13 @@ namespace Elixir
 
         [[nodiscard]] const SAllocationInfo& GetAllocationInfo() const { return m_AllocationInfo; }
 
+        /**
+         * @brief Get the sync point of the initial upload.
+         * @return The point to wait for before the host reads data that the GPU wrote, or an
+         * invalid point when the buffer had no initial upload.
+         */
+        SSyncPoint GetUploadSyncPoint() const { return m_UploadSyncPoint; }
+
         bool operator==(const Buffer& other) const
         {
             return m_UUID == other.m_UUID;
@@ -127,6 +228,9 @@ namespace Elixir
 
         EPipelineStage m_PipelineStage = EPipelineStage::None;
         EPipelineAccess m_PipelineAccess = EPipelineAccess::None;
+
+        /** Set once during construction, before the buffer is shared. */
+        SSyncPoint m_UploadSyncPoint;
 
         EBufferUsage m_Usage;
         size_t m_Size;

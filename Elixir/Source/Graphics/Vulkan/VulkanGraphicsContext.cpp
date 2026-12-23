@@ -6,6 +6,7 @@
 #include <Graphics/Vulkan/VulkanCommandPool.h>
 #include <Graphics/Vulkan/VulkanImage.h>
 #include <Graphics/Vulkan/VulkanProfiler.h>
+#include <Graphics/Vulkan/VulkanUploadQueue.h>
 #include <Graphics/Vulkan/Converters.h>
 #include <Graphics/Vulkan/Utils.h>
 
@@ -136,6 +137,7 @@ namespace Elixir
             // The queue is idle after the drain, and the device still exists.
             m_Profiler.reset();
 
+            m_UploadQueue.reset();
             m_CommandPoolManager.reset();
 
             m_RenderTarget.reset();
@@ -180,8 +182,12 @@ namespace Elixir
 
         m_FrameSemaphore.acquire();
 
-        if (!EnqueueRenderTask([this, callback]()
+        const bool success = EnqueueRenderTask([this, callback]()
         {
+            // Submit before the frame so waiting threads do not depend on later frames.
+            m_UploadQueue->SubmitPending();
+            ReleaseReachedResources();
+
             if (!Prepare())
             {
                 m_FrameSemaphore.release();
@@ -195,7 +201,9 @@ namespace Elixir
             Present();
 
             m_FrameSemaphore.release();
-        }))
+        });
+
+        if (!success)
         {
             m_FrameSemaphore.release();
         }
@@ -216,7 +224,14 @@ namespace Elixir
 
         m_Executor->ShutdownRenderPool();
 
+        // Stop the transfer thread before the device goes idle, so no work follows.
+        m_UploadQueue->Shutdown();
         WaitDeviceIdle();
+        m_UploadQueue->ReleaseAfterIdle();
+
+        for (auto& release : std::exchange(m_SyncPointReleases, {}))
+            m_DeferredReleases.Release(std::move(release.Task));
+
         m_DeferredReleases.FlushAllFrames();
 
         {
@@ -306,19 +321,95 @@ namespace Elixir
         return true;
     }
 
+    bool VulkanGraphicsContext::Upload(
+        std::function<void(const Ref<CommandBuffer>&)> record
+    ) const
+    {
+        if (!m_UploadQueue)
+        {
+            EE_CORE_ERROR("Could not upload because the graphics context is not initialized.")
+            return false;
+        }
+
+        return m_UploadQueue->Upload(std::move(record));
+    }
+
+    SSyncPoint VulkanGraphicsContext::Upload(const SBufferUpload& upload) const
+    {
+        if (!m_UploadQueue)
+        {
+            EE_CORE_ERROR("Could not upload because the graphics context is not initialized.")
+            return {};
+        }
+
+        return m_UploadQueue->Upload(upload);
+    }
+
+    SSyncPoint VulkanGraphicsContext::Upload(const SBufferFill& fill) const
+    {
+        if (!m_UploadQueue)
+        {
+            EE_CORE_ERROR("Could not upload because the graphics context is not initialized.")
+            return {};
+        }
+
+        return m_UploadQueue->Upload(fill);
+    }
+
+    SSyncPoint VulkanGraphicsContext::Upload(const SImageUpload& upload) const
+    {
+        if (!m_UploadQueue)
+        {
+            EE_CORE_ERROR("Could not upload because the graphics context is not initialized.")
+            return {};
+        }
+
+        return m_UploadQueue->Upload(upload);
+    }
+
+    bool VulkanGraphicsContext::IsComplete(const SSyncPoint point) const
+    {
+        return m_UploadQueue && m_UploadQueue->IsComplete(point);
+    }
+
+    bool VulkanGraphicsContext::Wait(const SSyncPoint point) const
+    {
+        return m_UploadQueue && m_UploadQueue->Wait(point);
+    }
+
     bool VulkanGraphicsContext::DeferResourceRelease(std::function<void()> task) const
     {
         if (!task) return false;
 
+        // Uploads published before this call can still write the resource.
+        SUploadSyncPoints syncPoints;
+        if (m_UploadQueue)
+            syncPoints = m_UploadQueue->GetLastPublishedSyncPoints();
+
+        const auto release = [this, syncPoints](std::function<void()> releaseTask)
+        {
+            if (!m_UploadQueue || m_UploadQueue->IsReached(syncPoints))
+            {
+                m_DeferredReleases.Release(std::move(releaseTask));
+                return;
+            }
+
+            m_SyncPointReleases.push_back({
+                .Graphics = syncPoints.Graphics,
+                .Transfer = syncPoints.Transfer,
+                .Task = std::move(releaseTask),
+            });
+        };
+
         if (IsRenderThread())
         {
-            m_DeferredReleases.Release(std::move(task));
+            release(std::move(task));
             return true;
         }
 
-        const auto enqueued = EnqueueRenderTask([this, task]()
+        const auto enqueued = EnqueueRenderTask([release, task]()
         {
-            m_DeferredReleases.Release(task);
+            release(task);
         });
 
         if (enqueued) return true;
@@ -383,12 +474,196 @@ namespace Elixir
     void VulkanGraphicsContext::WaitDeviceIdle() const
     {
         EE_PROFILE_ZONE_SCOPED()
+        std::scoped_lock lock(m_GraphicsQueueMutex, m_TransferQueueMutex);
         VK_CHECK_RESULT(vkDeviceWaitIdle(m_Device));
+    }
+
+    std::mutex& VulkanGraphicsContext::GetQueueMutex(const EQueueType queue) const
+    {
+        if (queue == EQueueType::Transfer && m_TransferQueue != m_GraphicsQueue)
+            return m_TransferQueueMutex;
+
+        return m_GraphicsQueueMutex;
+    }
+
+    VkResult VulkanGraphicsContext::SubmitToGraphicsQueue(
+        const SGraphicsSubmitPrefix& prefix,
+        const std::span<const VkCommandBuffer> commands,
+        const std::span<const VkSemaphoreSubmitInfo> waits,
+        const std::span<const VkSemaphoreSubmitInfo> signals,
+        const VkFence fence
+    ) const
+    {
+        EE_PROFILE_ZONE_SCOPED()
+
+        std::vector<VkCommandBufferSubmitInfo> commandInfos;
+        commandInfos.reserve(commands.size() + 1);
+
+        const auto addCommand = [&commandInfos](const VkCommandBuffer command)
+        {
+            VkCommandBufferSubmitInfo info = {};
+            info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+            info.commandBuffer = command;
+
+            commandInfos.push_back(info);
+        };
+
+        if (prefix.Acquires)
+        {
+            const auto acquires = std::static_pointer_cast<VulkanCommandBuffer>(
+                prefix.Acquires
+            );
+            addCommand(acquires->GetVulkanCommandBuffer());
+        }
+
+        for (const auto command : commands)
+            addCommand(command);
+
+        std::vector waitInfos(waits.begin(), waits.end());
+
+        if (prefix.TransferValue != 0)
+        {
+            VkSemaphoreSubmitInfo transferWait = {};
+            transferWait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+            transferWait.semaphore = m_UploadQueue->GetTimeline(EQueueType::Transfer);
+            transferWait.value = prefix.TransferValue;
+            transferWait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+
+            waitInfos.push_back(transferWait);
+        }
+
+        VkSubmitInfo2 submitInfo = {};
+        submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+        submitInfo.waitSemaphoreInfoCount = static_cast<uint32_t>(waitInfos.size());
+        submitInfo.pWaitSemaphoreInfos = waitInfos.data();
+        submitInfo.commandBufferInfoCount = static_cast<uint32_t>(commandInfos.size());
+        submitInfo.pCommandBufferInfos = commandInfos.data();
+        submitInfo.signalSemaphoreInfoCount = static_cast<uint32_t>(signals.size());
+        submitInfo.pSignalSemaphoreInfos = signals.data();
+
+        std::scoped_lock lock(GetQueueMutex(EQueueType::Graphics));
+        return vkQueueSubmit2(m_GraphicsQueue, 1, &submitInfo, fence);
+    }
+
+    bool VulkanGraphicsContext::SubmitGraphicsAndWait(const VkCommandBuffer command) const
+    {
+        EE_PROFILE_ZONE_SCOPED()
+        EE_CORE_ASSERT(IsRenderThread(), "Only the rendering thread can submit graphics work.")
+
+        VkFenceCreateInfo fenceInfo = {};
+        fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+
+        VkFence fence = VK_NULL_HANDLE;
+        const auto fenceResult = vkCreateFence(m_Device, &fenceInfo, nullptr, &fence);
+        if (fenceResult != VK_SUCCESS)
+        {
+            EE_CORE_ERROR("Upload fence failed: {0}.", Utils::GetErrorString(fenceResult))
+            return false;
+        }
+
+        const auto prefix = m_UploadQueue->PrepareGraphicsSubmit();
+        const auto submitResult = SubmitToGraphicsQueue(
+            prefix,
+            { &command, 1 },
+            {},
+            {},
+            fence
+        );
+
+        bool completed = submitResult == VK_SUCCESS;
+        if (completed)
+        {
+            GraphicsStats::RecordUploadSubmit();
+
+            EE_PROFILE_ZONE_SCOPED_NAMED("Wait Upload Fence")
+            const auto start = std::chrono::steady_clock::now();
+            const auto waitResult = vkWaitForFences(m_Device, 1, &fence, VK_TRUE, UINT64_MAX);
+            GraphicsStats::RecordUploadFenceWait(std::chrono::steady_clock::now() - start);
+
+            completed = waitResult == VK_SUCCESS;
+            if (!completed)
+                EE_CORE_ERROR("Upload wait failed: {0}.", Utils::GetErrorString(waitResult))
+        }
+        else
+        {
+            EE_CORE_ERROR("Upload submit failed: {0}.", Utils::GetErrorString(submitResult))
+        }
+
+        vkDestroyFence(m_Device, fence, nullptr);
+
+        // A failed submission never runs the acquires, so they can be reused as well.
+        m_UploadQueue->RecycleCommand(prefix.Acquires);
+
+        return completed;
+    }
+
+    void VulkanGraphicsContext::ReleaseReachedResources() const
+    {
+        if (m_SyncPointReleases.empty() || !m_UploadQueue)
+            return;
+
+        std::vector<std::function<void()>> reached;
+        std::erase_if(m_SyncPointReleases, [this, &reached](SSyncPointRelease& release)
+        {
+            const SUploadSyncPoints syncPoints = {
+                .Graphics = release.Graphics,
+                .Transfer = release.Transfer,
+            };
+
+            if (!m_UploadQueue->IsReached(syncPoints))
+                return false;
+
+            reached.push_back(std::move(release.Task));
+            return true;
+        });
+
+        // Releases can request other releases, so pass them on after the list changed.
+        for (auto& task : reached)
+            m_DeferredReleases.Release(std::move(task));
+    }
+
+    uint32_t VulkanGraphicsContext::SelectTransferQueueFamily(const vkb::Device& device) const
+    {
+        const char* disabled = std::getenv("EE_DISABLE_TRANSFER_QUEUE");
+        if (disabled && std::string_view(disabled) == "1")
+            return m_GraphicsQueueFamily;
+
+        const auto transferFamily = device.get_queue_index(vkb::QueueType::transfer);
+        if (transferFamily) return transferFamily.value();
+
+        const auto& families = device.queue_families;
+        for (uint32_t i = 0; i < families.size(); ++i)
+        {
+            const bool hasGraphics = (families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0;
+            if (hasGraphics && i != m_GraphicsQueueFamily)
+                return i;
+        }
+
+        return m_GraphicsQueueFamily;
     }
 
     void VulkanGraphicsContext::WaitForSubmittedFrames() const
     {
-        EE_CORE_ASSERT(IsRenderThread(), "Submitted frame fences must be waited on the rendering thread.")
+        EE_CORE_ASSERT(
+            IsRenderThread(),
+            "Submitted frame fences must be waited on the rendering thread."
+        )
+
+        if (m_UploadQueue && !m_SyncPointReleases.empty())
+        {
+            SUploadSyncPoints syncPoints;
+            auto& graphicsValue = syncPoints.Graphics.Value;
+            auto& transferValue = syncPoints.Transfer.Value;
+
+            for (const auto& release : m_SyncPointReleases)
+            {
+                graphicsValue = std::max(graphicsValue, release.Graphics.Value);
+                transferValue = std::max(transferValue, release.Transfer.Value);
+            }
+
+            m_UploadQueue->WaitFor(syncPoints);
+            ReleaseReachedResources();
+        }
 
         for (uint32_t i = 0; i < m_Frames.size(); ++i)
         {
@@ -456,6 +731,7 @@ namespace Elixir
         features12.descriptorBindingSampledImageUpdateAfterBind = true;
         features12.descriptorBindingUniformBufferUpdateAfterBind = true;
         features12.descriptorBindingUpdateUnusedWhilePending = true;
+        features12.timelineSemaphore = true;
 
         vkb::PhysicalDeviceSelector selector{ vkbInstance };
 		auto physicalDeviceResult = selector
@@ -488,6 +764,23 @@ namespace Elixir
         auto graphicsQueueFamily = vkbDevice.get_queue_index(vkb::QueueType::graphics);
         LogError(graphicsQueueFamily);
 		m_GraphicsQueueFamily = graphicsQueueFamily.value();
+
+        // The device builder creates one queue in every family.
+        m_TransferQueueFamily = SelectTransferQueueFamily(vkbDevice);
+        if (m_TransferQueueFamily == m_GraphicsQueueFamily)
+            m_TransferQueue = m_GraphicsQueue;
+        else
+            vkGetDeviceQueue(m_Device, m_TransferQueueFamily, 0, &m_TransferQueue);
+
+        m_BufferQueueFamilies = { m_GraphicsQueueFamily };
+        if (m_TransferQueueFamily != m_GraphicsQueueFamily)
+            m_BufferQueueFamilies.push_back(m_TransferQueueFamily);
+
+        EE_CORE_INFO(
+            "Vulkan queues: graphics family {0}, transfer family {1}.",
+            m_GraphicsQueueFamily,
+            m_TransferQueueFamily
+        )
     }
 
     void VulkanGraphicsContext::InitAllocator()
@@ -519,6 +812,7 @@ namespace Elixir
     {
         EE_PROFILE_ZONE_SCOPED()
         m_CommandPoolManager = CreateScope<VulkanCommandPoolManager>(this);
+        m_UploadQueue = CreateScope<VulkanUploadQueue>(*this);
     }
 
     void VulkanGraphicsContext::InitSyncStructures()
@@ -837,13 +1131,17 @@ namespace Elixir
 
         m_Profiler->EndFrame();
         m_MainCommandBuffer->End();
+
+        const auto prefix = m_UploadQueue->PrepareGraphicsSubmit();
         m_MainCommandBuffer->Submit(
+            prefix,
             frame.SwapchainSemaphore,
             swapchain.RenderSemaphore,
             frame.RenderFence
         );
         m_IsFrameRecording = false;
 
+        m_CommandPoolManager->RecycleCommandBuffer(prefix.Acquires);
         m_CommandPoolManager->RecycleCommandBuffer(m_MainCommandBuffer);
 
         VkPresentInfoKHR presentInfo = {};
@@ -858,6 +1156,7 @@ namespace Elixir
         VkResult result;
         {
             EE_PROFILE_ZONE_SCOPED_NAMED("Queue Present")
+            std::scoped_lock lock(GetQueueMutex(EQueueType::Graphics));
             result = vkQueuePresentKHR(m_GraphicsQueue, &presentInfo);
         }
 
@@ -879,5 +1178,4 @@ namespace Elixir
 
         EE_PROFILE_FRAME_MARK_NAMED(EE_PROFILE_RENDER)
     }
-
 }

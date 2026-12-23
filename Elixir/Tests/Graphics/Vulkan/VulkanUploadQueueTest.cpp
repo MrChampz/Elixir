@@ -1,0 +1,374 @@
+#include <gtest/gtest.h>
+#include <Engine/Graphics/CommandBuffer.h>
+#include <Engine/Graphics/Image.h>
+#include <Engine/Mesh/GeometryPool.h>
+#include <Graphics/Vulkan/VulkanBuffer.h>
+#include <Graphics/Vulkan/VulkanGraphicsContext.h>
+#include "VulkanTestContext.h"
+
+using namespace Elixir;
+using namespace Elixir::Vulkan;
+
+namespace
+{
+    constexpr size_t VALUE_COUNT = 256;
+    using Values = std::array<uint32_t, VALUE_COUNT>;
+
+    /** Collects Vulkan validation errors until it is destroyed. */
+    class ValidationErrors final
+    {
+      public:
+        explicit ValidationErrors(const VulkanGraphicsContext& context)
+            : m_Instance(context.GetInstance())
+        {
+            const auto create = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(
+                m_Instance,
+                "vkCreateDebugUtilsMessengerEXT"
+            );
+            if (!create) return;
+
+            VkDebugUtilsMessengerCreateInfoEXT info{
+                VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT
+            };
+            info.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+            info.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
+            info.pUserData = this;
+            info.pfnUserCallback = [](
+                VkDebugUtilsMessageSeverityFlagBitsEXT,
+                VkDebugUtilsMessageTypeFlagsEXT,
+                const VkDebugUtilsMessengerCallbackDataEXT* data,
+                void* userData
+            ) -> VkBool32
+            {
+                auto* errors = static_cast<ValidationErrors*>(userData);
+                std::scoped_lock lock(errors->m_Mutex);
+                errors->m_Messages.emplace_back(data->pMessage);
+                return VK_FALSE;
+            };
+            create(m_Instance, &info, nullptr, &m_Messenger);
+        }
+
+        ~ValidationErrors()
+        {
+            const auto destroy = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(
+                m_Instance,
+                "vkDestroyDebugUtilsMessengerEXT"
+            );
+            if (destroy && m_Messenger)
+                destroy(m_Instance, m_Messenger, nullptr);
+        }
+
+        bool IsAvailable() const { return m_Messenger != VK_NULL_HANDLE; }
+
+        std::vector<std::string> Get()
+        {
+            std::scoped_lock lock(m_Mutex);
+            return m_Messages;
+        }
+
+      private:
+        VkInstance m_Instance;
+        VkDebugUtilsMessengerEXT m_Messenger = VK_NULL_HANDLE;
+        std::mutex m_Mutex;
+        std::vector<std::string> m_Messages;
+    };
+
+    Values MakeValues(const uint32_t seed)
+    {
+        Values values{};
+        for (uint32_t i = 0; i < values.size(); ++i)
+            values[i] = seed * 7'919 + i;
+        return values;
+    }
+
+    Ref<Buffer> CreateBuffer(const GraphicsContext* context, const Values& values)
+    {
+        // Initialize the data in place because copying an SBuffer duplicates its ownership.
+        const SBufferCreateInfo info{
+            .Buffer = SBuffer(static_cast<const void*>(values.data()), sizeof(values)),
+            .Usage = EBufferUsage::TransferSrc | EBufferUsage::TransferDst,
+        };
+        return Buffer::Create(context, info);
+    }
+
+    /** Copies a buffer to host memory; returns no value when the upload is rejected. */
+    std::optional<Values> Read(const GraphicsContext* context, const Ref<Buffer>& buffer)
+    {
+        auto info = StagingBuffer::CreateBufferInfo(sizeof(Values), nullptr);
+        info.Usage = EBufferUsage::TransferDst;
+        const Ref<StagingBuffer> readback = CreateRef<VulkanStagingBuffer>(context, info);
+
+        const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& cmd)
+        {
+            buffer->Barrier(cmd, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
+            buffer->Copy(cmd, readback);
+        });
+        if (!uploaded) return std::nullopt;
+
+        Values values{};
+        std::memcpy(values.data(), readback->Map(), sizeof(values));
+        readback->Unmap();
+        return values;
+    }
+}
+
+TEST(VulkanUploadQueueTest, SeveralThreadsUploadWhileFramesRender)
+{
+    constexpr uint32_t threadCount = 4;
+    constexpr uint32_t uploadCount = 48;
+
+    auto* context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*static_cast<VulkanGraphicsContext*>(context));
+    if (!errors.IsAvailable())
+        GTEST_SKIP() << "Requires Vulkan validation messages.";
+
+    GeometryPool pool(*context, { 1'024, 1'024, sizeof(SStaticMeshVertex) });
+    ASSERT_TRUE(pool.IsValid());
+
+    std::atomic running = threadCount;
+    std::atomic mismatches = 0u;
+    std::atomic rejectedGeometry = 0u;
+    std::vector<std::thread> threads;
+
+    for (uint32_t thread = 0; thread < threadCount; ++thread)
+    {
+        threads.emplace_back([&, thread]
+        {
+            SStaticMeshData mesh;
+            mesh.Vertices.resize(3);
+            mesh.Indices = { 0, 1, 2 };
+
+            for (uint32_t i = 0; i < uploadCount; ++i)
+            {
+                const auto expected = MakeValues(thread * uploadCount + i);
+                const auto buffer = CreateBuffer(context, expected);
+                if (Read(context, buffer) != expected)
+                    ++mismatches;
+
+                // All threads record barriers for the same vertex buffer.
+                const auto allocation = pool.Upload(mesh);
+                if (!allocation.Get())
+                    ++rejectedGeometry;
+            }
+
+            --running;
+        });
+    }
+
+    std::atomic frames = 0u;
+    while (running > 0)
+        context->RenderFrame([&] { ++frames; });
+
+    for (auto& thread : threads)
+        thread.join();
+
+    const auto completed = context->RunRenderTaskAndWait([&]
+    {
+        context->WaitForSubmittedFrames();
+    });
+    ASSERT_TRUE(completed);
+
+    EXPECT_GT(frames, 0u);
+    EXPECT_EQ(mismatches, 0u);
+    EXPECT_EQ(rejectedGeometry, 0u);
+    for (const auto& error : errors.Get())
+        ADD_FAILURE() << error;
+}
+
+TEST(VulkanUploadQueueTest, RecordsPublishedUploadsOnTheRenderingThread)
+{
+    auto* context = VulkanTestContext::Get().GetGraphicsContext();
+    ASSERT_FALSE(context->IsRenderThread());
+
+    bool recordedOnRenderThread = false;
+    const auto uploaded = context->Upload([&](const Ref<CommandBuffer>&)
+    {
+        recordedOnRenderThread = context->IsRenderThread();
+    });
+
+    EXPECT_TRUE(uploaded);
+    EXPECT_TRUE(recordedOnRenderThread);
+    EXPECT_FALSE(context->Upload(std::function<void(const Ref<CommandBuffer>&)>{}));
+}
+
+TEST(VulkanUploadQueueTest, RenderingThreadUploadsWithoutWaitingForItself)
+{
+    auto* context = VulkanTestContext::Get().GetGraphicsContext();
+    const auto expected = MakeValues(1);
+    std::optional<Values> actual;
+
+    const auto completed = context->RunRenderTaskAndWait([&]
+    {
+        actual = Read(context, CreateBuffer(context, expected));
+    });
+
+    ASSERT_TRUE(completed);
+    EXPECT_EQ(actual, expected);
+}
+
+TEST(VulkanUploadQueueTest, FlushOutsideTheRenderingThreadDoesNotSubmit)
+{
+    auto* context = VulkanTestContext::Get().GetGraphicsContext();
+    const auto expected = MakeValues(2);
+    const auto buffer = CreateBuffer(context, expected);
+
+    const auto cmd = context->GetUploadCommandBuffer();
+    cmd->Begin();
+    buffer->Fill(cmd, 0);
+    cmd->Flush();
+
+    EXPECT_EQ(Read(context, buffer), expected);
+}
+
+TEST(VulkanUploadQueueTest, InitialBufferDataCompletesOnTheTransferTimeline)
+{
+    auto* context = VulkanTestContext::Get().GetGraphicsContext();
+    const auto expected = MakeValues(3);
+    const auto buffer = CreateBuffer(context, expected);
+
+    const auto point = buffer->GetUploadSyncPoint();
+    ASSERT_TRUE(point.IsValid());
+    EXPECT_EQ(point.Queue, EQueueType::Transfer);
+    EXPECT_TRUE(context->Wait(point));
+    EXPECT_TRUE(context->IsComplete(point));
+    EXPECT_EQ(Read(context, buffer), expected);
+}
+
+TEST(VulkanUploadQueueTest, TypedUploadsWriteBuffersInUseOnTheGraphicsQueue)
+{
+    auto* context = VulkanTestContext::Get().GetGraphicsContext();
+    const auto buffer = CreateBuffer(context, MakeValues(4));
+    auto expected = MakeValues(5);
+
+    SBufferUpload upload;
+    upload.Destination = buffer.get();
+    upload.Data = std::as_bytes(std::span(expected));
+
+    const auto uploaded = context->Upload(upload);
+    ASSERT_TRUE(uploaded.IsValid());
+    EXPECT_EQ(uploaded.Queue, EQueueType::Graphics);
+    EXPECT_TRUE(context->Wait(uploaded));
+
+    SBufferFill fill;
+    fill.Destination = buffer.get();
+    fill.Offset = 4 * sizeof(uint32_t);
+    fill.Size = 4 * sizeof(uint32_t);
+    fill.Value = 7;
+
+    const auto filled = context->Upload(fill);
+    ASSERT_TRUE(filled.IsValid());
+    EXPECT_TRUE(context->Wait(filled));
+    EXPECT_TRUE(context->IsComplete(filled));
+
+    std::fill_n(expected.begin() + 4, 4, 7u);
+    EXPECT_EQ(Read(context, buffer), expected);
+}
+
+TEST(VulkanUploadQueueTest, InvalidSyncPointsNeverComplete)
+{
+    auto* context = VulkanTestContext::Get().GetGraphicsContext();
+
+    EXPECT_FALSE(context->IsComplete({}));
+    EXPECT_FALSE(context->Wait({}));
+
+    SBufferUpload upload;
+    EXPECT_FALSE(context->Upload(upload).IsValid());
+}
+
+TEST(VulkanUploadQueueTest, RenderingThreadCannotWaitForLaterWorkDuringAFrame)
+{
+    auto* context = VulkanTestContext::Get().GetGraphicsContext();
+    std::promise<bool> waited;
+    auto result = waited.get_future();
+
+    context->RenderFrame([&]
+    {
+        waited.set_value(context->Wait({ EQueueType::Graphics, UINT64_MAX }));
+    });
+
+    ASSERT_EQ(result.wait_for(std::chrono::seconds(10)), std::future_status::ready);
+    EXPECT_FALSE(result.get());
+}
+
+TEST(VulkanUploadQueueTest, ResourcesCanBeDestroyedRightAfterTheirUpload)
+{
+    auto* context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*static_cast<VulkanGraphicsContext*>(context));
+    if (!errors.IsAvailable())
+        GTEST_SKIP() << "Vulkan debug utils are not available.";
+
+    std::array<uint8_t, 8 * 8 * 4> pixels;
+    pixels.fill(200);
+
+    auto worker = std::async(std::launch::async, [&]
+    {
+        for (uint32_t i = 0; i < 16; ++i)
+        {
+            CreateBuffer(context, MakeValues(i)).reset();
+
+            SImageCreateInfo info{
+                .Width = 8, .Height = 8,
+                .Format = EImageFormat::R8G8B8A8_UNORM,
+                .Usage = EImageUsage::Sampled,
+                .InitialLayout = EImageLayout::ShaderReadOnly,
+                .InitialData = pixels.data(),
+            };
+            Image::Create(context, info).reset();
+        }
+    });
+    worker.get();
+
+    // Frames acquire uploaded images and run the deferred releases.
+    std::atomic frames = 0;
+    for (uint32_t i = 0; i < 4; ++i)
+        context->RenderFrame([&] { ++frames; });
+
+    context->RunRenderTaskAndWait([&] { context->WaitForSubmittedFrames(); });
+    context->WaitDeviceIdle();
+
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
+TEST(VulkanUploadQueueTest, ShutdownCompletesAcceptedUploadsAndRejectsLaterOnes)
+{
+    // Shutdown is permanent, so run it in a separate process.
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+
+    const auto shutDown = []
+    {
+        auto* context = VulkanTestContext::Get().GetGraphicsContext();
+        std::promise<void> started;
+        std::atomic accepted = false;
+        std::atomic rejected = false;
+        std::vector<std::thread> threads;
+
+        context->EnqueueRenderTask([&]
+        {
+            threads.emplace_back([&]
+            {
+                accepted = context->Upload([](const Ref<CommandBuffer>&) {});
+            });
+
+            // The first upload waits in the queue while this task occupies the thread.
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+            threads.emplace_back([&]
+            {
+                while (context->EnqueueRenderTask([] {}))
+                    std::this_thread::yield();
+
+                rejected = !context->Upload([](const Ref<CommandBuffer>&) {});
+            });
+            started.set_value();
+        });
+
+        started.get_future().wait();
+        context->DrainRenderQueue();
+        for (auto& thread : threads)
+            thread.join();
+
+        std::_Exit(accepted && rejected ? 0 : 1);
+    };
+
+    EXPECT_EXIT(shutDown(), testing::ExitedWithCode(0), "");
+}
