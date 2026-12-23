@@ -639,9 +639,11 @@ namespace Elixir
                 staging->Transition(cmd, EImageLayout::TransferSrc);
             });
 
-            // Keep the original storage when its contents could not be saved.
+            // Keep the original storage when its contents could not be saved. The recorded
+            // transition never ran, so the storage is still in its original layout.
             if (!copied)
             {
+                m_Layout = originalLayout;
                 EE_CORE_ERROR("Could not resize an image because copying its contents failed.")
                 return;
             }
@@ -680,8 +682,12 @@ namespace Elixir
                 Transition(cmd, originalLayout);
             });
 
+            // The new storage is still in its initial layout on the GPU.
             if (!restored)
+            {
+                m_Layout = EImageLayout::Undefined;
                 EE_CORE_ERROR("Could not restore the contents of a resized image.")
+            }
         }
     }
 }

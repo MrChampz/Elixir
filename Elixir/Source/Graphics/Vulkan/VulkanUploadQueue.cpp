@@ -244,7 +244,6 @@ namespace Elixir::Vulkan
 
         // The image is new, so no recorded command reads its tracked layout yet.
         image->m_Layout = upload.FinalLayout;
-        image->m_DescriptorInfo.imageLayout = request.FinalLayout;
 
         return PublishTransfer(std::move(request));
     }

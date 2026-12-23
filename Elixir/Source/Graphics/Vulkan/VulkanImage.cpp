@@ -35,8 +35,6 @@ namespace Elixir::Vulkan
         const auto image = std::exchange(m_Image, VK_NULL_HANDLE);
         const auto allocation = std::exchange(m_Allocation, VK_NULL_HANDLE);
 
-        m_DescriptorInfo = {};
-
         if (!imageView && !image) return;
 
         // A graphics submission that has not acquired the image yet must not use it.
@@ -118,10 +116,15 @@ namespace Elixir::Vulkan
             );
         }
 
-        m_DescriptorInfo = {};
-        m_DescriptorInfo.imageLayout = Converters::GetImageLayout(m_Layout);
-        m_DescriptorInfo.imageView = m_ImageView;
         ++m_ResourceGeneration;
+    }
+
+    VkDescriptorImageInfo VulkanImage::GetVulkanDescriptorInfo() const
+    {
+        return {
+            .imageView = m_ImageView,
+            .imageLayout = Converters::GetImageLayout(m_Layout),
+        };
     }
 
     void VulkanImage::Transition(const CommandBuffer* cmd, const EImageLayout layout)
@@ -151,7 +154,6 @@ namespace Elixir::Vulkan
         );
 
         m_Layout = layout;
-        m_DescriptorInfo.imageLayout = Converters::GetImageLayout(layout);
     }
 
     void VulkanImage::Barrier(const CommandBuffer* cmd)
@@ -310,6 +312,5 @@ namespace Elixir::Vulkan
         );
 
         m_Layout = finalLayout;
-        m_DescriptorInfo.imageLayout = targetLayout;
     }
 }
