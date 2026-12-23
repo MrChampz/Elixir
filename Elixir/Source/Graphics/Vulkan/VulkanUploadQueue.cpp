@@ -1074,6 +1074,14 @@ namespace Elixir::Vulkan
             m_FailedPoints.push_back({ queue, value });
         }
 
+        // Earlier batches still run, and reaching this value would mark them as complete.
+        if (!WaitForValue(queue, value - 1))
+        {
+            // Without the earlier batches, the timeline cannot advance safely.
+            EE_CORE_ERROR("Could not skip a failed upload on its timeline.")
+            return;
+        }
+
         // Signal from the host so waiters and later submissions do not wait forever.
         VkSemaphoreSignalInfo signalInfo = {};
         signalInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
