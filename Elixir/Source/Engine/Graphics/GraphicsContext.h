@@ -196,16 +196,6 @@ namespace Elixir
             std::string_view name = {}
         ) const = 0;
 
-        /**
-         * @brief Get a primary command buffer for work submitted outside a frame.
-         *
-         * Use Upload() from other threads. CommandBuffer::Flush() submits this command buffer
-         * and is only valid on the rendering thread.
-         *
-         * @return A primary command buffer that belongs to the calling thread.
-         */
-        virtual Ref<CommandBuffer> GetUploadCommandBuffer() const = 0;
-
         virtual void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd) const = 0;
 
         /**

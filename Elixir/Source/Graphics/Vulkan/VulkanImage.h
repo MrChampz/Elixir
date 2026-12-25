@@ -72,7 +72,7 @@ namespace Elixir::Vulkan
         uint64_t GetVulkanResourceGeneration() const { return m_ResourceGeneration; }
 
         /** @brief Returns the current view and layout; samplers are bound separately. */
-        const VkDescriptorImageInfo& GetVulkanDescriptorInfo() const { return m_DescriptorInfo; }
+        VkDescriptorImageInfo GetVulkanDescriptorInfo() const;
 
       protected:
         /** @brief Releases storage after all GPU work that uses it has completed. */
@@ -96,7 +96,6 @@ namespace Elixir::Vulkan
 
         VkImage m_Image = VK_NULL_HANDLE;
         VkImageView m_ImageView = VK_NULL_HANDLE;
-        VkDescriptorImageInfo m_DescriptorInfo{};
         VmaAllocation m_Allocation = VK_NULL_HANDLE;
         uint64_t m_ResourceGeneration = 0;
 

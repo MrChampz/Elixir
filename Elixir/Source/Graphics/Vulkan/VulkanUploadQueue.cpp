@@ -299,7 +299,6 @@ namespace Elixir::Vulkan
 
         // The image is new, so no recorded command reads its tracked layout yet.
         image->m_Layout = upload.FinalLayout;
-        image->m_DescriptorInfo.imageLayout = request.FinalLayout;
 
         return PublishTransfer(std::move(request));
     }
@@ -1122,7 +1121,7 @@ namespace Elixir::Vulkan
     Ref<CommandBuffer> VulkanUploadQueue::AcquireGraphicsCommand()
     {
         if (m_AvailableGraphicsCommands.empty())
-            return m_GraphicsContext.GetUploadCommandBuffer();
+            return m_GraphicsContext.GetPrimaryCommandBuffer();
 
         auto command = std::move(m_AvailableGraphicsCommands.back());
         m_AvailableGraphicsCommands.pop_back();

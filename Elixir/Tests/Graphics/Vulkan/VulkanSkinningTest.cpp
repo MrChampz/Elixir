@@ -146,7 +146,7 @@ TEST(VulkanSkinningTest, BatchedComputeMatchesCpuWithSharedSourceAndIndependentP
                 output.GetVertexBuffer(),
                 EPipelineStage::Transfer, EPipelineAccess::TransferRead));
             compute->End();
-            const auto cmd = context->GetUploadCommandBuffer();
+            const auto cmd = context->GetPrimaryCommandBuffer();
             cmd->Begin();
             cmd->ExecuteCommands(std::span{&compute, 1});
             output.GetVertexBuffer()->Copy(cmd, readback);
@@ -241,7 +241,7 @@ TEST(VulkanSkinningTest, VertexOnlyGeometryWorksWithAndWithoutAnIndexBuffer)
             const Ref<StagingBuffer> readback =
                 CreateRef<Vulkan::VulkanStagingBuffer>(context, info);
             ASSERT_TRUE(readback->IsValid());
-            const auto cmd = context->GetUploadCommandBuffer();
+            const auto cmd = context->GetPrimaryCommandBuffer();
             cmd->Begin();
             pool.GetVertexBuffer()->Barrier(
                 cmd,
@@ -346,7 +346,7 @@ TEST(VulkanSkinningTest, RejectsVertexBuffersWithoutStorageUsage)
         ShaderLoader loader(context);
         SkinningPass pass(*context, loader);
         ASSERT_TRUE(pass.IsValid());
-        const auto cmd = context->GetUploadCommandBuffer();
+        const auto cmd = context->GetPrimaryCommandBuffer();
         cmd->Begin();
         EXPECT_FALSE(pass.Record(cmd, batch, source.GetVertexBuffer(), output.GetVertexBuffer()));
         cmd->End();
@@ -393,7 +393,7 @@ TEST(VulkanSkinningTest, ProcessesOneThousandIndependentCharactersInOneBatch)
         auto info = StagingBuffer::CreateBufferInfo(output.GetVertexBuffer()->GetSize(), nullptr);
         info.Usage = EBufferUsage::TransferDst;
         Ref<StagingBuffer> readback = CreateRef<Vulkan::VulkanStagingBuffer>(context, info);
-        const auto cmd = context->GetUploadCommandBuffer();
+        const auto cmd = context->GetPrimaryCommandBuffer();
         cmd->Begin();
         ASSERT_TRUE(pass.Record(cmd, batch,
             source.GetVertexBuffer(),
@@ -487,7 +487,7 @@ TEST(VulkanSkinningTest, TwoBoneIKPoseReachesComputeSkinning)
         auto info = StagingBuffer::CreateBufferInfo(output.GetVertexBuffer()->GetSize(), nullptr);
         info.Usage = EBufferUsage::TransferDst;
         Ref<StagingBuffer> readback = CreateRef<Vulkan::VulkanStagingBuffer>(context, info);
-        const auto cmd = context->GetUploadCommandBuffer();
+        const auto cmd = context->GetPrimaryCommandBuffer();
         cmd->Begin();
         ASSERT_TRUE(pass.Record(cmd, batch, source.GetVertexBuffer(), output.GetVertexBuffer(),
             EPipelineStage::Transfer, EPipelineAccess::TransferRead));

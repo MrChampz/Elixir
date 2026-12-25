@@ -702,7 +702,7 @@ namespace Elixir
         void ApplyPendingResize();
 
         // Recreates storage on the rendering thread.
-        void ResizeOnRenderThread(const Ref<CommandBuffer>& cmd, const Extent3D& extent);
+        void ResizeOnRenderThread(const Extent3D& extent);
     };
 
 }

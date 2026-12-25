@@ -46,7 +46,6 @@ namespace
         {
             return nullptr;
         }
-        Ref<CommandBuffer> GetUploadCommandBuffer() const override { return nullptr; }
         void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>&) const override {}
         Extent3D GetSwapchainExtent() const override { return {}; }
         uint64_t GetMaxStorageBufferRange() const override { return 0; }
