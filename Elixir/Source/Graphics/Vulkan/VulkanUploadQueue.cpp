@@ -940,17 +940,18 @@ namespace Elixir::Vulkan
         beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 
-        vkBeginCommandBuffer(batch.Command, &beginInfo);
-
-        m_TransferRecorder.Record(batch.Command, requests);
+        auto result = vkBeginCommandBuffer(batch.Command, &beginInfo);
+        if (result == VK_SUCCESS)
+        {
+            m_TransferRecorder.Record(batch.Command, requests);
+            result = vkEndCommandBuffer(batch.Command);
+        }
 
         for (auto& request : requests)
         {
             if (request.Staging)
                 batch.Staging.push_back(std::move(request.Staging));
         }
-
-        vkEndCommandBuffer(batch.Command);
 
         VkCommandBufferSubmitInfo commandInfo = {};
         commandInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
@@ -969,7 +970,7 @@ namespace Elixir::Vulkan
         submitInfo.signalSemaphoreInfoCount = 1;
         submitInfo.pSignalSemaphoreInfos = &signal;
 
-        VkResult result;
+        if (result == VK_SUCCESS)
         {
             EE_PROFILE_ZONE_SCOPED_NAMED("Transfer Queue Submit")
             std::scoped_lock queueLock(m_GraphicsContext.GetQueueMutex(EQueueType::Transfer));
@@ -983,7 +984,7 @@ namespace Elixir::Vulkan
 
         if (result != VK_SUCCESS)
         {
-            EE_CORE_ERROR("Transfer upload submit failed: {0}.", Utils::GetErrorString(result))
+            EE_CORE_ERROR("Transfer upload failed: {0}.", Utils::GetErrorString(result))
             FailValue(EQueueType::Transfer, value);
         }
         else
