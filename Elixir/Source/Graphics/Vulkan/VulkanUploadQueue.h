@@ -348,7 +348,8 @@ namespace Elixir::Vulkan
          * @brief Signal a value from the host after its submission failed.
          *
          * Blocks until the GPU completes the batches submitted before it, so the timeline
-         * never passes work that is still running.
+         * never passes work that is still running. Retries while memory is exhausted, because
+         * a value that is never signaled would block its waiters forever.
          *
          * @param queue Timeline of the value.
          * @param value Value that no submission will signal.

@@ -20,6 +20,45 @@ namespace Elixir::Vulkan
         /** Time between checks for completed transfer batches while some are in flight. */
         constexpr auto TRANSFER_RECYCLE_INTERVAL = std::chrono::milliseconds(2);
 
+        /** Time between attempts of a call that ran out of memory. */
+        constexpr auto OUT_OF_MEMORY_RETRY_INTERVAL = std::chrono::milliseconds(10);
+
+        /**
+         * @brief Check whether a call failed only because memory ran out.
+         * @param result Result of the call.
+         */
+        bool IsOutOfMemory(const VkResult result)
+        {
+            return result == VK_ERROR_OUT_OF_HOST_MEMORY ||
+                result == VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        }
+
+        /**
+         * @brief Repeat a timeline call until it no longer runs out of memory.
+         *
+         * Giving up would leave the timeline behind and block its waiters forever.
+         *
+         * @tparam TCall Callable that returns a VkResult.
+         * @param call Vulkan call to repeat.
+         * @return The first result that is not an out-of-memory error.
+         */
+        template <typename TCall>
+        VkResult RetryWhileOutOfMemory(const TCall& call)
+        {
+            auto result = call();
+
+            if (IsOutOfMemory(result))
+                EE_CORE_ERROR("Upload timeline is out of memory. Retrying.")
+
+            while (IsOutOfMemory(result))
+            {
+                std::this_thread::sleep_for(OUT_OF_MEMORY_RETRY_INTERVAL);
+                result = call();
+            }
+
+            return result;
+        }
+
         /**
          * @brief Create a timeline semaphore.
          * @param device Device that owns the semaphore.
@@ -985,7 +1024,12 @@ namespace Elixir::Vulkan
         signalInfo.semaphore = GetTimeline(queue);
         signalInfo.value = value;
 
-        const auto result = vkSignalSemaphore(m_GraphicsContext.GetDevice(), &signalInfo);
+        const auto device = m_GraphicsContext.GetDevice();
+        const auto result = RetryWhileOutOfMemory([device, &signalInfo]
+        {
+            return vkSignalSemaphore(device, &signalInfo);
+        });
+
         if (result != VK_SUCCESS)
             EE_CORE_ERROR("Upload timeline signal failed: {0}.", Utils::GetErrorString(result))
     }
@@ -1038,7 +1082,11 @@ namespace Elixir::Vulkan
         waitInfo.pValues = &value;
 
         const auto device = m_GraphicsContext.GetDevice();
-        const auto result = vkWaitSemaphores(device, &waitInfo, UINT64_MAX);
+        const auto result = RetryWhileOutOfMemory([device, &waitInfo]
+        {
+            return vkWaitSemaphores(device, &waitInfo, UINT64_MAX);
+        });
+
         if (result != VK_SUCCESS)
         {
             EE_CORE_ERROR("Upload wait failed: {0}.", Utils::GetErrorString(result))
