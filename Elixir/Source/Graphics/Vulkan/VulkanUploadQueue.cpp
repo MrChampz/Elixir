@@ -419,7 +419,7 @@ namespace Elixir::Vulkan
         {
             std::scoped_lock lock(m_GraphicsMutex);
             requests.swap(m_PendingGraphics);
-            value = std::exchange(m_OpenGraphicsValue, 0);
+            value = std::exchange(m_PendingGraphicsBatchValue, 0);
         }
 
         if (requests.empty())
@@ -444,7 +444,9 @@ namespace Elixir::Vulkan
 
             // The transfer thread records quickly, so wait for it on the CPU.
             while (m_SubmittedTransferValue < target && !m_IsTransferThreadStopped)
+            {
                 m_TransferSubmitted.wait(lock);
+            }
         }
 
         SGraphicsSubmitPrefix prefix;
@@ -454,7 +456,18 @@ namespace Elixir::Vulkan
         const bool isSameFamily = m_GraphicsContext.GetTransferQueueFamily() ==
             m_GraphicsContext.GetGraphicsQueueFamily();
 
-        if (!acquires.empty() && !isSameFamily)
+        if (isSameFamily)
+        {
+            // Successful batches already moved their images to the final layout.
+            const auto isUploaded = [this](const SImageAcquire& acquire)
+            {
+                return !IsFailed({ EQueueType::Transfer, acquire.Value });
+            };
+
+            std::erase_if(acquires, isUploaded);
+        }
+
+        if (!acquires.empty())
             prefix.Acquires = RecordAcquires(acquires);
 
         return prefix;
@@ -580,12 +593,12 @@ namespace Elixir::Vulkan
             }
         }
 
-        if (m_OpenGraphicsValue == 0)
-            m_OpenGraphicsValue = m_NextGraphicsValue.fetch_add(1);
+        if (m_PendingGraphicsBatchValue == 0)
+            m_PendingGraphicsBatchValue = m_NextGraphicsValue.fetch_add(1);
 
         m_PendingGraphics.push_back(std::move(request));
 
-        return { EQueueType::Graphics, m_OpenGraphicsValue };
+        return { EQueueType::Graphics, m_PendingGraphicsBatchValue };
     }
 
     SSyncPoint VulkanUploadQueue::PublishTransfer(STransferRequest request)
@@ -600,12 +613,13 @@ namespace Elixir::Vulkan
                 return {};
             }
 
-            if (m_OpenTransferValue == 0)
-                m_OpenTransferValue = m_NextTransferValue.fetch_add(1);
+            if (m_PendingTransferBatchValue == 0)
+                m_PendingTransferBatchValue = m_NextTransferValue.fetch_add(1);
 
             if (request.Kind == ETransferKind::CopyImage)
             {
                 m_PendingAcquires.push_back({
+                    .Value = m_PendingTransferBatchValue,
                     .Image = request.Image,
                     .Range = request.ImageRange,
                     .FinalLayout = request.FinalLayout,
@@ -613,7 +627,7 @@ namespace Elixir::Vulkan
             }
 
             m_PendingTransfer.push_back(std::move(request));
-            point = { EQueueType::Transfer, m_OpenTransferValue };
+            point = { EQueueType::Transfer, m_PendingTransferBatchValue };
         }
 
         m_TransferPublished.notify_one();
@@ -829,6 +843,14 @@ namespace Elixir::Vulkan
             barrier.image = acquire.Image;
             barrier.subresourceRange = acquire.Range;
 
+            if (IsFailed({ EQueueType::Transfer, acquire.Value }))
+            {
+                // The transfer queue never owned the image, so only set its layout.
+                barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            }
+
             barriers.push_back(barrier);
         }
 
@@ -881,7 +903,7 @@ namespace Elixir::Vulkan
             std::vector<STransferRequest> requests;
             requests.swap(m_PendingTransfer);
 
-            const auto value = std::exchange(m_OpenTransferValue, 0);
+            const auto value = std::exchange(m_PendingTransferBatchValue, 0);
             lock.unlock();
 
             RecycleTransferBatches();

@@ -222,9 +222,12 @@ namespace Elixir::Vulkan
         static constexpr uint64_t COMPLETED_VALUE = 1;
         static constexpr uint64_t FIRST_VALUE = 2;
 
-        /** Image released by the transfer queue that a graphics submission must acquire. */
+        /** Uploaded image that a graphics submission must acquire before using it. */
         struct SImageAcquire
         {
+            /** Transfer value of the batch that uploads the image. */
+            uint64_t Value = 0;
+
             VkImage Image = VK_NULL_HANDLE;
             VkImageSubresourceRange Range{};
             VkImageLayout FinalLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -394,11 +397,11 @@ namespace Elixir::Vulkan
         VkSemaphore m_GraphicsTimeline = VK_NULL_HANDLE;
         VkSemaphore m_TransferTimeline = VK_NULL_HANDLE;
 
-        /** Protects the graphics lane's pending work, open value, and task flag. */
+        /** Protects the graphics lane's pending batch and task flag. */
         std::mutex m_GraphicsMutex;
         std::vector<SGraphicsRequest> m_PendingGraphics;
         std::atomic<uint64_t> m_NextGraphicsValue{ FIRST_VALUE };
-        uint64_t m_OpenGraphicsValue = 0;
+        uint64_t m_PendingGraphicsBatchValue = 0;
         bool m_IsGraphicsTaskQueued = false;
 
         /** Highest graphics value submitted; used only by the rendering thread. */
@@ -411,13 +414,13 @@ namespace Elixir::Vulkan
         std::vector<SGraphicsBatch> m_GraphicsBatches;
         std::vector<Ref<CommandBuffer>> m_AvailableGraphicsCommands;
 
-        /** Protects the transfer lane's pending work, open value, and thread state. */
+        /** Protects the transfer lane's pending batch and thread state. */
         mutable std::mutex m_TransferMutex;
         std::condition_variable m_TransferPublished;
         std::condition_variable m_TransferSubmitted;
         std::vector<STransferRequest> m_PendingTransfer;
         std::atomic<uint64_t> m_NextTransferValue{FIRST_VALUE};
-        uint64_t m_OpenTransferValue = 0;
+        uint64_t m_PendingTransferBatchValue = 0;
         uint64_t m_SubmittedTransferValue = 1;
         bool m_IsStopping = false;
         bool m_IsTransferThreadStopped = false;
