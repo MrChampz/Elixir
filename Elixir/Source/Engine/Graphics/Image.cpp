@@ -523,8 +523,14 @@ namespace Elixir
 
         // Graphics uploads record with this image, so it must live until they complete.
         const bool isGraphicsUpload = m_UploadSyncPoint.Queue == EQueueType::Graphics;
-        if (isGraphicsUpload && !m_GraphicsContext->IsRenderThread())
-            m_GraphicsContext->Wait(m_UploadSyncPoint);
+        bool isAccepted = m_UploadSyncPoint.IsValid();
+
+        if (isAccepted && isGraphicsUpload && !m_GraphicsContext->IsRenderThread())
+            isAccepted = m_GraphicsContext->Wait(m_UploadSyncPoint);
+
+        // Create returns null for an image without storage.
+        if (!isAccepted)
+            Destroy();
     }
 
     void Image::Resize(const Extent3D& extent)

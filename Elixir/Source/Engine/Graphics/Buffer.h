@@ -195,7 +195,8 @@ namespace Elixir
         /**
          * @brief Get the sync point of the initial upload.
          * @return The point to wait for before the host reads data that the GPU wrote, or an
-         * invalid point when the buffer had no initial upload.
+         * invalid point when the buffer had no initial upload. A buffer created without data
+         * also has an invalid point when its initial fill was rejected.
          */
         SSyncPoint GetUploadSyncPoint() const { return m_UploadSyncPoint; }
 
@@ -207,6 +208,13 @@ namespace Elixir
         Buffer& operator=(const Buffer&) = delete;
         Buffer& operator=(Buffer&&) = delete;
 
+        /**
+         * @brief Create a buffer.
+         * @param context Graphics context that owns the buffer.
+         * @param info Buffer data, usage flags, and memory preferences.
+         * @return The buffer, or null when its storage cannot be created or its initial data
+         * is rejected.
+         */
         static Ref<Buffer> Create(
             const GraphicsContext* context,
             const SBufferCreateInfo& info
@@ -301,6 +309,8 @@ namespace Elixir
          * @param context Graphics context that owns the buffer.
          * @param size Buffer capacity in bytes.
          * @param data Initial bytes to upload, or null to leave contents uninitialized.
+         * @return The buffer, or null when its storage cannot be created or its initial data
+         * is rejected.
          */
         static Ref<VertexBuffer> Create(
             const GraphicsContext* context,
@@ -312,7 +322,8 @@ namespace Elixir
          * @brief Create a vertex buffer with explicit uses, such as storage access.
          * @param context Graphics context that owns the buffer.
          * @param info Buffer data, explicit usage flags, and memory preferences.
-         * @return An empty reference if VertexBuffer usage is missing.
+         * @return An empty reference if VertexBuffer usage is missing, the storage cannot
+         * be created, or the initial data is rejected.
          */
         static Ref<VertexBuffer> Create(
             const GraphicsContext* context,
@@ -378,6 +389,15 @@ namespace Elixir
 
         [[nodiscard]] EIndexType GetIndexType() const { return m_IndexType; }
 
+        /**
+         * @brief Create an index buffer with transfer support and device-local memory.
+         * @param context Graphics context that owns the buffer.
+         * @param size Buffer capacity in bytes.
+         * @param data Initial bytes to upload, or null to leave the contents uninitialized.
+         * @param type Integer type of the indices.
+         * @return The buffer, or null when its storage cannot be created or its initial data
+         * is rejected.
+         */
         static Ref<IndexBuffer> Create(
             const GraphicsContext* context,
             size_t size,
@@ -457,6 +477,8 @@ namespace Elixir
          * @param context Graphics context that owns the buffer.
          * @param size Buffer capacity in bytes.
          * @param data Initial bytes to upload, or null to leave the contents uninitialized.
+         * @return The buffer, or null when its storage cannot be created or its initial data
+         * is rejected.
          */
         static Ref<StorageBuffer> Create(
             const GraphicsContext* context,
@@ -468,7 +490,8 @@ namespace Elixir
          * @brief Create a storage buffer with explicitly combined usage flags.
          * @param context Graphics context that owns the buffer.
          * @param info Size, initial data, usage flags, and memory preferences.
-         * @return An empty reference if the storage usage flag is missing.
+         * @return An empty reference if the storage usage flag is missing, the storage cannot
+         * be created, or the initial data is rejected.
          */
         static Ref<StorageBuffer> Create(
             const GraphicsContext* context,

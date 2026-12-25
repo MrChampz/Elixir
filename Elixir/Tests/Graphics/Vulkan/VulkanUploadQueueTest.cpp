@@ -641,3 +641,30 @@ TEST(VulkanUploadQueueTest, ShutdownCompletesAcceptedUploadsAndRejectsLaterOnes)
 
     EXPECT_EXIT(shutDown(), testing::ExitedWithCode(0), "");
 }
+
+TEST(VulkanUploadQueueTest, ImageCreationFailsWhenItsInitialUploadIsRejected)
+{
+    // Stopping the render queue is permanent, so run it in a separate process.
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+
+    const auto createAfterStop = []
+    {
+        auto* context = VulkanTestContext::Get().GetGraphicsContext();
+        const SImageCreateInfo info{
+            .Width = 4,
+            .Height = 4,
+            .Format = EImageFormat::R8G8B8A8_UNORM,
+            .Usage = EImageUsage::Sampled,
+            .InitialLayout = EImageLayout::General,
+        };
+
+        // An image without data changes its layout on the rendering thread.
+        const bool created = Image::Create(context, info) != nullptr;
+        context->DrainRenderQueue();
+        const bool rejected = Image::Create(context, info) == nullptr;
+
+        std::_Exit(created && rejected ? 0 : 1);
+    };
+
+    EXPECT_EXIT(createAfterStop(), testing::ExitedWithCode(0), "");
+}

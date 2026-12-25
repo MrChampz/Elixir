@@ -240,6 +240,10 @@ namespace Elixir::Vulkan
             upload.IsDestinationUnusedByGPU = true;
 
             this->m_UploadSyncPoint = m_GraphicsContext->Upload(upload);
+
+            // Create returns null for a buffer without storage.
+            if (!this->m_UploadSyncPoint.IsValid())
+                Destroy();
         }
         else
         {
@@ -369,7 +373,7 @@ namespace Elixir::Vulkan
         VulkanVertexBuffer::InitBuffer(info.Buffer);
         VulkanVertexBuffer::CreateDescriptorInfo();
 
-        if (HasAnyFlags(info.Usage, EBufferUsage::ShaderDeviceAddress))
+        if (IsValid() && HasAnyFlags(info.Usage, EBufferUsage::ShaderDeviceAddress))
             CreateBufferAddress();
     }
 
