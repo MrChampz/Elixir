@@ -189,6 +189,9 @@ namespace Elixir::Aether::Rendering
             vertices.data()
         );
 
+        EE_CORE_ASSERT(m_MeshVertexBuffer, "Aether vertex buffer is null..")
+        if (!m_MeshVertexBuffer) return;
+
         const auto* layout = FindGraphicsLayout(EParticleStateLayout::CoreV1);
         EE_CORE_ASSERT(layout, "Aether CoreV1 graphics layout is missing.")
         if (!layout) return;

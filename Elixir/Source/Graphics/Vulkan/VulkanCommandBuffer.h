@@ -122,7 +122,20 @@ namespace Elixir::Vulkan
 
       protected:
         void AllocateCommandBuffer();
-        void Submit(VkSemaphore swapchainSemaphore, VkSemaphore renderSemaphore, VkFence renderFence);
+
+        /**
+         * @brief Submit the frame after the pending upload work.
+         * @param prefix Upload work that runs first, from PrepareGraphicsSubmit.
+         * @param swapchainSemaphore Semaphore signaled when the swapchain image is ready.
+         * @param renderSemaphore Semaphore to signal when rendering completes.
+         * @param renderFence Fence to signal when the frame completes.
+         */
+        void Submit(
+            const SGraphicsSubmitPrefix& prefix,
+            VkSemaphore swapchainSemaphore,
+            VkSemaphore renderSemaphore,
+            VkFence renderFence
+        );
 
       private:
         bool m_Ended;

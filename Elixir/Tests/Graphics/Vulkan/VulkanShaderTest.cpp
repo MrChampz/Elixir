@@ -272,19 +272,27 @@ TEST(VulkanShaderTest, InitialBurstRunsOnceAndPeriodicAndTriggeredBurstsKeepThei
     {
         time[0].x = dt;
         params->UpdateData(time.data(), sizeof(time));
-        const auto cmd = context->GetUploadCommandBuffer();
-        cmd->Begin();
-        states->Barrier(cmd, EPipelineStage::ComputeShader, EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite);
-        requests->Barrier(cmd, EPipelineStage::ComputeShader, EPipelineAccess::ShaderWrite);
-        pipeline->Bind(cmd);
-        cmd->Dispatch(1);
-        const VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
-            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
-        vkCmdPipelineBarrier(static_cast<VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
-            1, &barrier, 0, nullptr, 0, nullptr);
-        cmd->End();
-        cmd->Flush();
+        const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& cmd)
+        {
+            states->Barrier(
+                cmd,
+                EPipelineStage::ComputeShader,
+                EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite
+            );
+            requests->Barrier(
+                cmd,
+                EPipelineStage::ComputeShader,
+                EPipelineAccess::ShaderWrite
+            );
+            pipeline->Bind(cmd);
+            cmd->Dispatch(1);
+            const VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+                VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+            vkCmdPipelineBarrier(static_cast<VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
+                1, &barrier, 0, nullptr, 0, nullptr);
+        });
+        ASSERT_TRUE(uploaded);
         std::memcpy(request.data(), requests->Map(), sizeof(request));
         requests->Unmap();
     };
@@ -324,17 +332,17 @@ TEST(VulkanShaderTest, InitialBurstRunsOnceAndPeriodicAndTriggeredBurstsKeepThei
     emitters->UpdateData(emitter.data(), sizeof(emitter));
     scheduler[2] = 1;
     schedulers->UpdateData(scheduler.data(), sizeof(scheduler));
-    const auto reset = context->GetUploadCommandBuffer();
-    reset->Begin();
-    states->Barrier(
-        reset,
-        EPipelineStage::ComputeShader,
-        EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite
-    );
-    initPipeline->Bind(reset);
-    reset->Dispatch(1);
-    reset->End();
-    reset->Flush();
+    const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& reset)
+    {
+        states->Barrier(
+            reset,
+            EPipelineStage::ComputeShader,
+            EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite
+        );
+        initPipeline->Bind(reset);
+        reset->Dispatch(1);
+    });
+    ASSERT_TRUE(uploaded);
     scheduler[2] = 0;
     schedulers->UpdateData(scheduler.data(), sizeof(scheduler));
     // Delay counts down without consuming or repeating a one-shot burst.
@@ -436,17 +444,17 @@ TEST(VulkanShaderTest, LifetimeDeathPolicyPreservesSimulationNormalizedAgeAndExp
     shader->BindStorageBuffer("constants", constants);
     shader->BindStorageBuffer("parameters", parameters);
     shader->BindConstantBuffer("cbParams", params);
-    const auto cmd = context->GetUploadCommandBuffer();
-    cmd->Begin();
-    pipeline->Bind(cmd);
-    cmd->Dispatch(1);
-    const VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
-        VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
-    vkCmdPipelineBarrier(static_cast<VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
-        1, &barrier, 0, nullptr, 0, nullptr);
-    cmd->End();
-    cmd->Flush();
+    const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& cmd)
+    {
+        pipeline->Bind(cmd);
+        cmd->Dispatch(1);
+        const VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+        vkCmdPipelineBarrier(static_cast<VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
+            1, &barrier, 0, nullptr, 0, nullptr);
+    });
+    ASSERT_TRUE(uploaded);
     std::memcpy(roots.data(), particles->Map(), sizeof(roots));
     particles->Unmap();
     EXPECT_EQ(roots[5].w, 1); // persistent particle remains alive
@@ -605,19 +613,24 @@ TEST(VulkanShaderTest, ConvertsRuntimeScalarParametersToUIntWithAndWithoutCache)
         SCOPED_TRACE(value);
         const std::array<uint32_t, 2> words{std::bit_cast<uint32_t>(value), UINT32_MAX};
         parameters->UpdateData(words.data(), sizeof(words));
-        const auto command = context->GetUploadCommandBuffer();
-        command->Begin();
-        parameters->Barrier(
-            command,
-            EPipelineStage::ComputeShader,
-            EPipelineAccess::ShaderRead
-        );
-        output->Barrier(command, EPipelineStage::ComputeShader, EPipelineAccess::ShaderWrite);
-        pipeline->Bind(command);
-        command->Dispatch(1);
-        output->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
-        output->Copy(command, readback);
-        command->Flush();
+        const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& command)
+        {
+            parameters->Barrier(
+                command,
+                EPipelineStage::ComputeShader,
+                EPipelineAccess::ShaderRead
+            );
+            output->Barrier(
+                command,
+                EPipelineStage::ComputeShader,
+                EPipelineAccess::ShaderWrite
+            );
+            pipeline->Bind(command);
+            command->Dispatch(1);
+            output->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
+            output->Copy(command, readback);
+        });
+        ASSERT_TRUE(uploaded);
         std::array<uint32_t, 4> result{};
         std::memcpy(result.data(), readback->Map(), sizeof(result));
         readback->Unmap();
@@ -700,19 +713,24 @@ TEST(VulkanShaderTest, ComposedCurlNoisePreservesForceAndRuntimeBindings)
         words[0] = std::bit_cast<uint32_t>(value.x);
         words[1] = std::bit_cast<uint32_t>(value.y);
         parameters->UpdateData(words.data(), words.size() * sizeof(uint32_t));
-        const auto command = context->GetUploadCommandBuffer();
-        command->Begin();
-        parameters->Barrier(
-            command,
-            EPipelineStage::ComputeShader,
-            EPipelineAccess::ShaderRead
-        );
-        output->Barrier(command, EPipelineStage::ComputeShader, EPipelineAccess::ShaderWrite);
-        pipeline->Bind(command);
-        command->Dispatch(1);
-        output->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
-        output->Copy(command, readback);
-        command->Flush();
+        const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& command)
+        {
+            parameters->Barrier(
+                command,
+                EPipelineStage::ComputeShader,
+                EPipelineAccess::ShaderRead
+            );
+            output->Barrier(
+                command,
+                EPipelineStage::ComputeShader,
+                EPipelineAccess::ShaderWrite
+            );
+            pipeline->Bind(command);
+            command->Dispatch(1);
+            output->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
+            output->Copy(command, readback);
+        });
+        ASSERT_TRUE(uploaded);
         std::array<glm::vec4, 3> result{};
         std::memcpy(result.data(), readback->Map(), sizeof(result));
         readback->Unmap();
@@ -788,26 +806,26 @@ TEST(VulkanShaderTest, AtlasSamplingClampsCellsAndInterpolatesWithoutBleeding)
     shader->BindSampler("linearClamp", sampler);
     shader->BindStorageBuffer("results", output);
     const auto pipeline = ComputePipeline::Create(context, {.Shader = shader});
-    const auto cmd = context->GetUploadCommandBuffer();
-    cmd->Begin();
-    pipeline->Bind(cmd);
-    cmd->Dispatch(1);
-    const VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
-        VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
-    vkCmdPipelineBarrier(
-        static_cast<VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-        VK_PIPELINE_STAGE_HOST_BIT,
-        0,
-        1,
-        &barrier,
-        0,
-        nullptr,
-        0,
-        nullptr
-    );
-    cmd->End();
-    cmd->Flush();
+    const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& cmd)
+    {
+        pipeline->Bind(cmd);
+        cmd->Dispatch(1);
+        const VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+        vkCmdPipelineBarrier(
+            static_cast<VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_HOST_BIT,
+            0,
+            1,
+            &barrier,
+            0,
+            nullptr,
+            0,
+            nullptr
+        );
+    });
+    ASSERT_TRUE(uploaded);
     std::memcpy(values.data(), output->Map(), sizeof(values));
     output->Unmap();
     const std::array<glm::vec4, 16> expected{
@@ -878,26 +896,26 @@ TEST(VulkanShaderTest, NonDivisibleAtlasGridsKeepFilteringInsideTexelCells)
         shader->BindSampler("linearClamp", sampler);
         shader->BindStorageBuffer("results", output);
         const auto pipeline = ComputePipeline::Create(context, {.Shader = shader});
-        const auto cmd = context->GetUploadCommandBuffer();
-        cmd->Begin();
-        pipeline->Bind(cmd);
-        cmd->Dispatch(1);
-        const VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
-            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
-        vkCmdPipelineBarrier(
-            static_cast<VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            VK_PIPELINE_STAGE_HOST_BIT,
-            0,
-            1,
-            &barrier,
-            0,
-            nullptr,
-            0,
-            nullptr
-        );
-        cmd->End();
-        cmd->Flush();
+        const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& cmd)
+        {
+            pipeline->Bind(cmd);
+            cmd->Dispatch(1);
+            const VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+                VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+            vkCmdPipelineBarrier(
+                static_cast<VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                VK_PIPELINE_STAGE_HOST_BIT,
+                0,
+                1,
+                &barrier,
+                0,
+                nullptr,
+                0,
+                nullptr
+            );
+        });
+        ASSERT_TRUE(uploaded);
         std::memcpy(values.data(), output->Map(), byteCount);
         output->Unmap();
         for (uint32_t frame = 0; frame < frames; ++frame)
@@ -989,26 +1007,26 @@ TEST(VulkanShaderTest, SurfaceAndParticleDirectLightingUsesTheSharedBRDF)
     const auto output = DynamicStorageBuffer::Create(context, sizeof(values), values.data());
     shader->BindStorageBuffer("results", output);
     const auto pipeline = ComputePipeline::Create(context, {.Shader = shader});
-    const auto cmd = context->GetUploadCommandBuffer();
-    cmd->Begin();
-    pipeline->Bind(cmd);
-    cmd->Dispatch(1);
-    const VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
-        VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
-    vkCmdPipelineBarrier(
-        static_cast<VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-        VK_PIPELINE_STAGE_HOST_BIT,
-        0,
-        1,
-        &barrier,
-        0,
-        nullptr,
-        0,
-        nullptr
-    );
-    cmd->End();
-    cmd->Flush();
+    const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& cmd)
+    {
+        pipeline->Bind(cmd);
+        cmd->Dispatch(1);
+        const VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+        vkCmdPipelineBarrier(
+            static_cast<VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_HOST_BIT,
+            0,
+            1,
+            &barrier,
+            0,
+            nullptr,
+            0,
+            nullptr
+        );
+    });
+    ASSERT_TRUE(uploaded);
     std::memcpy(values.data(), output->Map(), sizeof(values));
     output->Unmap();
     for (uint32_t component = 0; component < 3; ++component)
@@ -1034,26 +1052,26 @@ TEST(VulkanShaderTest, SpriteVertexUVsUseTopLeftOriginForBothCoordinateChannels)
     const auto output = DynamicStorageBuffer::Create(context, sizeof(values), values.data());
     shader->BindStorageBuffer("results", output);
     const auto pipeline = ComputePipeline::Create(context, {.Shader = shader});
-    const auto cmd = context->GetUploadCommandBuffer();
-    cmd->Begin();
-    pipeline->Bind(cmd);
-    cmd->Dispatch(1);
-    const VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
-        VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
-    vkCmdPipelineBarrier(
-        static_cast<VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-        VK_PIPELINE_STAGE_HOST_BIT,
-        0,
-        1,
-        &barrier,
-        0,
-        nullptr,
-        0,
-        nullptr
-    );
-    cmd->End();
-    cmd->Flush();
+    const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& cmd)
+    {
+        pipeline->Bind(cmd);
+        cmd->Dispatch(1);
+        const VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+        vkCmdPipelineBarrier(
+            static_cast<VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_HOST_BIT,
+            0,
+            1,
+            &barrier,
+            0,
+            nullptr,
+            0,
+            nullptr
+        );
+    });
+    ASSERT_TRUE(uploaded);
     std::memcpy(values.data(), output->Map(), sizeof(values));
     output->Unmap();
     const std::array<glm::vec4, 6> expected{

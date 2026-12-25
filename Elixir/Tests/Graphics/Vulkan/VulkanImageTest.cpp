@@ -32,29 +32,33 @@ class VulkanImageTest : public testing::Test
         bufferInfo.Usage = EBufferUsage::TransferDst;
         bufferInfo.AllocationInfo.RequiredFlags = EMemoryProperty::HostVisible | EMemoryProperty::HostCoherent;
         const Ref<StagingBuffer> buffer = CreateRef<VulkanStagingBuffer>(Context, bufferInfo);
-        auto cmd = Context->GetUploadCommandBuffer();
-        const auto layout = image->GetLayout();
-        cmd->Begin();
-        image->Transition(cmd, EImageLayout::TransferSrc);
-        VkBufferImageCopy region{};
-        region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level, layer, 1 };
-        const auto extent = image->GetMipExtent(level);
-        region.imageExtent = { extent.Width, extent.Height, extent.Depth };
-        vkCmdCopyImageToBuffer(
-            static_cast<VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
-            TryToGetVulkanImageHandle(image.get()), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-            static_cast<const VulkanStagingBuffer*>(buffer.get())->GetVulkanBuffer(), 1, &region
-        );
-        VkMemoryBarrier barrier{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-        vkCmdPipelineBarrier(
-            static_cast<VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
-            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
-            1, &barrier, 0, nullptr, 0, nullptr
-        );
-        image->Transition(cmd, layout);
-        cmd->Flush();
+        const auto uploaded = Context->Upload([&](const Ref<CommandBuffer>& cmd)
+        {
+            const auto layout = image->GetLayout();
+            image->Transition(cmd, EImageLayout::TransferSrc);
+            VkBufferImageCopy region{};
+            const VkImageAspectFlags aspect = image->GetAspect() == EImageAspect::Depth
+                ? VK_IMAGE_ASPECT_DEPTH_BIT
+                : VK_IMAGE_ASPECT_COLOR_BIT;
+            region.imageSubresource = { aspect, level, layer, 1 };
+            const auto extent = image->GetMipExtent(level);
+            region.imageExtent = { extent.Width, extent.Height, extent.Depth };
+            vkCmdCopyImageToBuffer(
+                static_cast<VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
+                TryToGetVulkanImageHandle(image.get()), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                static_cast<const VulkanStagingBuffer*>(buffer.get())->GetVulkanBuffer(), 1, &region
+            );
+            VkMemoryBarrier barrier{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+            barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+            vkCmdPipelineBarrier(
+                static_cast<VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
+                1, &barrier, 0, nullptr, 0, nullptr
+            );
+            image->Transition(cmd, layout);
+        });
+        EXPECT_TRUE(uploaded);
         const auto* data = static_cast<const uint8_t*>(buffer->Map());
         std::vector<uint8_t> result(data, data + image->GetMipSize(level));
         buffer->Unmap();
@@ -136,6 +140,30 @@ TEST_F(VulkanImageTest, DepthImagesUseTheSameBackend)
         EXPECT_EQ(image->GetLayout(), info.InitialLayout);
         EXPECT_EQ(image->GetAspect(), stencil ? EImageAspect::Depth | EImageAspect::Stencil : EImageAspect::Depth);
     }
+}
+
+TEST_F(VulkanImageTest, DepthDataIsUploadedOnTheGraphicsQueue)
+{
+    std::array<float, 16 * 8> depths{};
+    for (size_t i = 0; i < depths.size(); ++i)
+        depths[i] = (float)i / (float)depths.size();
+
+    const auto image = Image::Create(Context, {
+        .Width = 16, .Height = 8, .Format = EImageFormat::D32_SFLOAT,
+        .Usage = EImageUsage::Sampled | EImageUsage::DepthStencilAttachment |
+            EImageUsage::TransferSrc | EImageUsage::TransferDst,
+        .InitialLayout = EImageLayout::ShaderReadOnly,
+        .InitialData = depths.data(),
+    });
+    ASSERT_NE(TryToGetVulkanImage(image.get()), nullptr);
+
+    // A transfer queue without graphics support cannot copy depth data.
+    ASSERT_TRUE(image->GetUploadSyncPoint().IsValid());
+    EXPECT_EQ(image->GetUploadSyncPoint().Queue, EQueueType::Graphics);
+
+    const auto pixels = ReadMip(image, 0);
+    ASSERT_EQ(pixels.size(), sizeof(depths));
+    EXPECT_EQ(std::memcmp(pixels.data(), depths.data(), sizeof(depths)), 0);
 }
 
 TEST_F(VulkanImageTest, TextureOwnsAnInitializedImageAndMetadata)
@@ -441,10 +469,11 @@ TEST_F(VulkanImageTest, TransitionUpdatesTheDescriptorLayout)
     info.Usage |= EImageUsage::TransferDst;
     info.InitialLayout = EImageLayout::TransferDst;
     const auto image = Image::Create(Context, info);
-    const auto cmd = Context->GetUploadCommandBuffer();
-    cmd->Begin();
-    image->Transition(cmd, EImageLayout::ShaderReadOnly);
-    cmd->Flush();
+    const auto uploaded = Context->Upload([&](const Ref<CommandBuffer>& cmd)
+    {
+        image->Transition(cmd, EImageLayout::ShaderReadOnly);
+    });
+    ASSERT_TRUE(uploaded);
     EXPECT_EQ(image->GetLayout(), EImageLayout::ShaderReadOnly);
     EXPECT_EQ(TryToGetVulkanImage(image.get())->GetVulkanDescriptorInfo().imageLayout,
               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -485,10 +514,11 @@ TEST_F(VulkanImageTest, CopyDoesNotChangeDestinationExtent)
         .Usage = EImageUsage::Sampled | EImageUsage::TransferDst,
         .InitialLayout = EImageLayout::TransferDst,
     });
-    auto cmd = Context->GetUploadCommandBuffer();
-    cmd->Begin();
-    source->Copy(cmd, target, { 4, 4, 1 }, { 2, 2, 1 });
-    cmd->Flush();
+    const auto uploaded = Context->Upload([&](const Ref<CommandBuffer>& cmd)
+    {
+        source->Copy(cmd, target, { 4, 4, 1 }, { 2, 2, 1 });
+    });
+    ASSERT_TRUE(uploaded);
     EXPECT_EQ(target->GetWidth(), 4u);
     EXPECT_EQ(target->GetHeight(), 4u);
 }

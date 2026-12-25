@@ -83,22 +83,22 @@ TEST(ParticlesConstraintsTest, SolvesInterleavedParticleChainsAndPreservesLifecy
     const auto dispatch = [&]()
     {
         const auto upload = StagingBuffer::Create(context, sizeof(points), points.data());
-        const auto command = context->GetUploadCommandBuffer();
-        command->Begin();
-        buffer->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferWrite);
-        command->CopyBuffer(upload, buffer);
-        buffer->Barrier(
-            command,
-            EPipelineStage::ComputeShader,
-            EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite
-        );
-        pipeline->Bind(command);
-        shader->SetPushConstant(command, "pc", &pc, sizeof(pc));
-        command->Dispatch(1);
-        buffer->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
-        buffer->Copy(command, readback);
-        command->End();
-        command->Flush();
+        const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& command)
+        {
+            buffer->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferWrite);
+            command->CopyBuffer(upload, buffer);
+            buffer->Barrier(
+                command,
+                EPipelineStage::ComputeShader,
+                EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite
+            );
+            pipeline->Bind(command);
+            shader->SetPushConstant(command, "pc", &pc, sizeof(pc));
+            command->Dispatch(1);
+            buffer->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
+            buffer->Copy(command, readback);
+        });
+        ASSERT_TRUE(uploaded);
         std::memcpy(points.data(), readback->Map(), sizeof(points));
         readback->Unmap();
     };
@@ -254,17 +254,26 @@ TEST(ParticlesConstraintsTest, TubeReadsParticlePositionsAndRejectsBrokenConnect
     const auto dispatch = [&]()
     {
         const auto upload = StagingBuffer::Create(context, sizeof(points), points.data());
-        const auto command = context->GetUploadCommandBuffer();
-        command->Begin();
-        input->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferWrite);
-        command->CopyBuffer(upload, input);
-        input->Barrier(command, EPipelineStage::ComputeShader, EPipelineAccess::ShaderRead);
-        output->Barrier(command, EPipelineStage::ComputeShader, EPipelineAccess::ShaderWrite);
-        pipeline->Bind(command);
-        command->Dispatch(1);
-        output->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
-        output->Copy(command, readback);
-        command->Flush();
+        const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& command)
+        {
+            input->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferWrite);
+            command->CopyBuffer(upload, input);
+            input->Barrier(
+                command,
+                EPipelineStage::ComputeShader,
+                EPipelineAccess::ShaderRead
+            );
+            output->Barrier(
+                command,
+                EPipelineStage::ComputeShader,
+                EPipelineAccess::ShaderWrite
+            );
+            pipeline->Bind(command);
+            command->Dispatch(1);
+            output->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
+            output->Copy(command, readback);
+        });
+        ASSERT_TRUE(uploaded);
         std::memcpy(result.data(), readback->Map(), sizeof(result));
         readback->Unmap();
     };
@@ -357,26 +366,26 @@ TEST(ParticlesConstraintsTest, SolverAlternatesModulesForRibbonAndStrandEmitters
     limits.ParticleCapacity = 16;
     Aether::Simulation::Simulator simulator(context, &loader, limits);
     simulator.BeginFrame(Timestep(1.0f / 60));
-    const auto command = context->GetUploadCommandBuffer();
-    command->Begin();
-    const auto frame = simulator.Simulate(submission, command);
-    ASSERT_TRUE(frame);
-    ASSERT_EQ(frame->GetItems().size(), 2u);
-    ASSERT_EQ(frame->GetResources().size(), 1u);
-    const auto& particles = frame->GetResources()[0].ParticleStateBuffer;
     std::array<SConnectionParticle, 4> result{};
     auto info = StagingBuffer::CreateBufferInfo(sizeof(result), nullptr);
     info.Usage = EBufferUsage::TransferDst;
     const Ref<StagingBuffer> readback = CreateRef<VulkanStagingBuffer>(context, info);
-    std::array<SBufferCopy, 1> regions{{{
-        .SrcOffset = frame->GetItems()[0].Allocation.Particles.Offset *
-            sizeof(SConnectionParticle),
-        .Size = sizeof(result),
-    }}};
-    particles->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
-    particles->Copy(command, readback, regions);
-    command->End();
-    command->Flush();
+    const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& command)
+    {
+        const auto frame = simulator.Simulate(submission, command);
+        ASSERT_TRUE(frame);
+        ASSERT_EQ(frame->GetItems().size(), 2u);
+        ASSERT_EQ(frame->GetResources().size(), 1u);
+        const auto& particles = frame->GetResources()[0].ParticleStateBuffer;
+        std::array<SBufferCopy, 1> regions{{{
+            .SrcOffset = frame->GetItems()[0].Allocation.Particles.Offset *
+                sizeof(SConnectionParticle),
+            .Size = sizeof(result),
+        }}};
+        particles->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
+        particles->Copy(command, readback, regions);
+    });
+    ASSERT_TRUE(uploaded);
     std::memcpy(result.data(), readback->Map(), sizeof(result));
     readback->Unmap();
     EXPECT_NEAR(result[0].PositionSize.y, 0, 0.00001f);
@@ -425,22 +434,22 @@ TEST(ParticlesConstraintsTest, SimulatorUploadsDelayedBurstAndLifetimeFieldsAtSh
     for (size_t step = 0; step < steps.size(); ++step)
     {
         simulator.BeginFrame(Timestep(steps[step]));
-        const auto command = context->GetUploadCommandBuffer();
-        command->Begin();
-        const auto frame = simulator.Simulate(submission, command);
-        ASSERT_TRUE(frame);
-        ASSERT_EQ(frame->GetItems().size(), 1u);
-        ASSERT_EQ(frame->GetResources().size(), 1u);
-        const auto& buffer = frame->GetResources()[0].ParticleStateBuffer;
-        std::array<SBufferCopy, 1> regions{{{
-            .SrcOffset = frame->GetItems()[0].Allocation.Particles.Offset *
-                sizeof(SConnectionParticle),
-            .Size = sizeof(particles)
-        }}};
-        buffer->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
-        buffer->Copy(command, readback, regions);
-        command->End();
-        command->Flush();
+        const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& command)
+        {
+            const auto frame = simulator.Simulate(submission, command);
+            ASSERT_TRUE(frame);
+            ASSERT_EQ(frame->GetItems().size(), 1u);
+            ASSERT_EQ(frame->GetResources().size(), 1u);
+            const auto& buffer = frame->GetResources()[0].ParticleStateBuffer;
+            std::array<SBufferCopy, 1> regions{{{
+                .SrcOffset = frame->GetItems()[0].Allocation.Particles.Offset *
+                    sizeof(SConnectionParticle),
+                .Size = sizeof(particles)
+            }}};
+            buffer->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
+            buffer->Copy(command, readback, regions);
+        });
+        ASSERT_TRUE(uploaded);
         std::memcpy(particles.data(), readback->Map(), sizeof(particles));
         readback->Unmap();
         uint32_t alive = 0;

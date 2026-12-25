@@ -3,10 +3,6 @@
 #include <Engine/Core/Core.h>
 #include <Engine/Graphics/Buffer.h>
 
-#include <mutex>
-#include <optional>
-#include <span>
-
 namespace Elixir
 {
     class Image;
@@ -196,6 +192,29 @@ namespace Elixir
         }
     };
 
+    /**
+     * @brief Copy of host data into a new image.
+     *
+     * The data is copied into staging memory before GraphicsContext::Upload returns.
+     */
+    struct SImageUpload
+    {
+        /** Image that receives the data. It must not be used by the GPU yet. */
+        Image* Destination = nullptr;
+
+        /** Bytes to copy. Empty only moves the image to its final layout. */
+        std::span<const Byte> Data;
+
+        /** Regions to copy. Empty copies the whole base level of every array layer. */
+        std::span<const SBufferImageCopy> Regions;
+
+        /** Layout of the whole image after the upload. */
+        EImageLayout FinalLayout = EImageLayout::Undefined;
+
+        /** True to generate the other mip levels from the base level on the GPU. */
+        bool GenerateMipmaps = false;
+    };
+
     /** @brief Supplies tightly packed pixels for one mip level and array layer. */
     struct SImageMipData
     {
@@ -275,6 +294,7 @@ namespace Elixir
          * @brief Records a layout transition for all mip levels and layers.
          * @param cmd Recording command buffer that receives the transition.
          * @param layout Target layout for all mip levels and array layers.
+         * @pre Call on the rendering thread, because the layout follows recording order.
          */
         void Transition(const Ref<CommandBuffer>& cmd, EImageLayout layout);
 
@@ -282,6 +302,7 @@ namespace Elixir
          * @brief Records a layout transition for all mip levels and layers.
          * @param cmd Recording command buffer that receives the transition.
          * @param layout Target layout for all mip levels and array layers.
+         * @pre Call on the rendering thread, because the layout follows recording order.
          */
         virtual void Transition(const CommandBuffer* cmd, EImageLayout layout) = 0;
 
@@ -496,6 +517,13 @@ namespace Elixir
         /** @brief Returns the base-level dimensions in texels. */
         Extent3D GetExtent() const { return m_Extent; }
 
+        /**
+         * @brief Get the sync point of the initial upload.
+         * @return The point to wait for before reading the image on the host, or an invalid
+         * point when the image had no initial upload.
+         */
+        SSyncPoint GetUploadSyncPoint() const { return m_UploadSyncPoint; }
+
         /** @brief Returns the base-level width in texels. */
         uint32_t GetWidth() const { return m_Extent.Width; }
 
@@ -558,6 +586,8 @@ namespace Elixir
          * @param context Graphics context used to create the image; must outlive it.
          * @param info Image description; supplied pixel storage must remain valid until this
          * call returns.
+         * @return The image, or null when the description is invalid, the storage cannot be
+         * created, or the initial upload is rejected.
          */
         static Ref<Image> Create(const GraphicsContext* context, SImageCreateInfo info);
 
@@ -639,6 +669,9 @@ namespace Elixir
         size_t m_Size;
 
         SAllocationInfo m_AllocationInfo;
+
+        /** Set once by Initialize, before the image is shared. */
+        SSyncPoint m_UploadSyncPoint;
 
         const GraphicsContext* m_GraphicsContext;
 

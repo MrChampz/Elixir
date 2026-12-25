@@ -350,11 +350,11 @@ TEST_F(VulkanBufferTest, VulkanBuffer_DestroyAfterCopy)
     const auto staging = StagingBuffer::Create(Context, info.Buffer.Size);
     const auto target = Buffer::Create(Context, info);
 
-    const auto cmd = Context->GetUploadCommandBuffer();
-    cmd->Begin();
-    staging->Copy(cmd, target);
-    cmd->End();
-    cmd->Flush();
+    const auto uploaded = Context->Upload([&](const Ref<CommandBuffer>& cmd)
+    {
+        staging->Copy(cmd, target);
+    });
+    ASSERT_TRUE(uploaded);
 }
 
 TEST_F(VulkanBufferTest, BufferReleasedWhileRecordingOutlivesTheSubmittedFrame)

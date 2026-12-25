@@ -7,10 +7,10 @@
 #include "VulkanBuffer.h"
 #include "VulkanPipeline.h"
 #include "VulkanShader.h"
+#include "VulkanUploadQueue.h"
 
 #include <Engine/Instrumentation/GraphicsStats.h>
 
-#include <chrono>
 
 namespace Elixir::Vulkan
 {
@@ -449,35 +449,15 @@ namespace Elixir::Vulkan
     {
         EE_PROFILE_ZONE_SCOPED()
 
-        const auto device = m_GraphicsContext->GetDevice();
-        const auto graphicsQueue = m_GraphicsContext->GetGraphicsQueue();
-
         End();
 
-        VkSubmitInfo submitInfo = {};
-        submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-        submitInfo.signalSemaphoreCount = 0;
-        submitInfo.waitSemaphoreCount = 0;
-        submitInfo.commandBufferCount = 1;
-        submitInfo.pCommandBuffers = &m_CommandBuffer;
-
-        VkFenceCreateInfo fenceInfo = {};
-        fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-
-        VkFence fence;
-        VK_CHECK_RESULT(vkCreateFence(device, &fenceInfo, nullptr, &fence));
-
-        VK_CHECK_RESULT(vkQueueSubmit(graphicsQueue, 1, &submitInfo, fence));
-        GraphicsStats::RecordUploadSubmit();
-
+        if (!m_GraphicsContext->IsRenderThread())
         {
-            EE_PROFILE_ZONE_SCOPED_NAMED("Wait Upload Fence")
-            const auto start = std::chrono::steady_clock::now();
-            VK_CHECK_RESULT(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX));
-            GraphicsStats::RecordUploadFenceWait(std::chrono::steady_clock::now() - start);
+            EE_CORE_ERROR("Only the rendering thread can flush commands. Use Upload().")
+            return;
         }
 
-        vkDestroyFence(device, fence, nullptr);
+        m_GraphicsContext->SubmitGraphicsAndWait(m_CommandBuffer);
     }
 
     void VulkanCommandBuffer::AllocateCommandBuffer()
@@ -499,6 +479,7 @@ namespace Elixir::Vulkan
     }
 
     void VulkanCommandBuffer::Submit(
+        const SGraphicsSubmitPrefix& prefix,
         const VkSemaphore swapchainSemaphore,
         const VkSemaphore renderSemaphore,
         const VkFence renderFence
@@ -507,15 +488,7 @@ namespace Elixir::Vulkan
         EE_PROFILE_ZONE_SCOPED()
         EE_CORE_ASSERT(!IsSecondary(), "Secondary command buffers cannot be submitted!")
 
-        const auto graphicsQueue = m_GraphicsContext->GetGraphicsQueue();
-
         End();
-
-        VkCommandBufferSubmitInfo cmdInfo = {};
-        cmdInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
-        cmdInfo.pNext = nullptr;
-        cmdInfo.commandBuffer = m_CommandBuffer;
-        cmdInfo.deviceMask = 0;
 
         VkSemaphoreSubmitInfo waitInfo = {};
         waitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
@@ -533,17 +506,15 @@ namespace Elixir::Vulkan
         signalInfo.deviceIndex = 0;
         signalInfo.value = 0;
 
-        VkSubmitInfo2 submitInfo = {};
-        submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
-        submitInfo.pNext = nullptr;
-        submitInfo.waitSemaphoreInfoCount = 1;
-        submitInfo.pWaitSemaphoreInfos = &waitInfo;
-        submitInfo.signalSemaphoreInfoCount = 1;
-        submitInfo.pSignalSemaphoreInfos = &signalInfo;
-        submitInfo.commandBufferInfoCount = 1;
-        submitInfo.pCommandBufferInfos = &cmdInfo;
-
-        VK_CHECK_RESULT(vkQueueSubmit2(graphicsQueue, 1, &submitInfo, renderFence));
+        VK_CHECK_RESULT(
+            m_GraphicsContext->SubmitToGraphicsQueue(
+                prefix,
+                { &m_CommandBuffer, 1 },
+                { &waitInfo, 1 },
+                { &signalInfo, 1 },
+                renderFence
+            )
+        );
         GraphicsStats::RecordFrameSubmit();
     }
 }

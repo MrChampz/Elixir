@@ -19,7 +19,7 @@ namespace Elixir::Vulkan
         virtual void Fill(
             const Ref<CommandBuffer>& cmd,
             uint32_t data,
-            int32_t offset = 0,
+            size_t offset = 0,
             size_t size = 0
         ) override;
 

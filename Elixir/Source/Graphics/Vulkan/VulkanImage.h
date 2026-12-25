@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Engine/Graphics/Image.h>
+
 #include <vulkan/vulkan.h>
 #include <vk_mem_alloc.h>
 
@@ -8,6 +9,7 @@ namespace Elixir::Vulkan
 {
     class VulkanGraphicsContext;
     class VulkanImage;
+    class VulkanUploadQueue;
 
     /** Returns the native image handle, or null for a null image. */
     ELIXIR_API VkImage TryToGetVulkanImageHandle(const Image* image);
@@ -18,6 +20,8 @@ namespace Elixir::Vulkan
     /** @brief Implements image storage and device operations for Vulkan. */
     class ELIXIR_API VulkanImage final : public Image
     {
+        friend class VulkanUploadQueue;
+
       public:
         /**
          * Stores the description resolved by Image::Create without allocating resources.

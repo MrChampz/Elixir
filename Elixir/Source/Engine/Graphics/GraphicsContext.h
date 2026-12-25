@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Engine/Graphics/Shader/ShaderBackend.h>
+#include <Engine/Graphics/SyncPoint.h>
 
 #include <glm/glm.hpp>
 
@@ -13,6 +14,9 @@ namespace Elixir
     class Image;
     class CommandBuffer;
     class Pipeline;
+    struct SBufferUpload;
+    struct SBufferFill;
+    struct SImageUpload;
 
     enum class EGraphicsAPI
     {
@@ -41,10 +45,97 @@ namespace Elixir
         virtual bool RunRenderTaskAndWait(std::function<void()> task) const = 0;
 
         /**
+         * @brief Copy data into a buffer without waiting for the GPU.
+         *
+         * Any thread can call this function. It copies the data into staging memory and
+         * returns a sync point that completes when the copy is visible to later GPU work.
+         * Later frames and uploads wait for it on the GPU, so callers wait only when the CPU
+         * needs the result.
+         *
+         * A range that the GPU does not use is written on the transfer queue, and the
+         * returned point is on that queue. Otherwise the rendering thread records the copy
+         * on the graphics queue: keep the destination alive until the point completes. When
+         * the rendering thread itself makes such an upload, it submits the copy separately
+         * from the frame and waits for the GPU before this function returns.
+         *
+         * Uploads on the graphics queue run in the order of their calls, with one exception:
+         * an upload that the rendering thread makes during a frame runs before the uploads
+         * of other threads that are still pending. Those run after the frame, so do not
+         * write the same range from both.
+         *
+         * @param upload Destination, data, and the state of the next use.
+         * @return The point to wait for, or an invalid point when the upload is rejected.
+         */
+        virtual SSyncPoint Upload(const SBufferUpload& upload) const = 0;
+
+        /**
+         * @brief Fill a buffer range without waiting for the GPU.
+         *
+         * Follows the same rules as the buffer upload.
+         *
+         * @param fill Destination, range, value, and the state of the next use.
+         * @return The point to wait for, or an invalid point when the fill is rejected.
+         */
+        virtual SSyncPoint Upload(const SBufferFill& fill) const = 0;
+
+        /**
+         * @brief Copy data into a new image and move it to its final layout.
+         *
+         * Follows the same rules as the buffer upload. The image must not be used by the GPU
+         * yet. Uploads without data, with mipmap generation, or of depth or stencil data run
+         * on the graphics queue.
+         *
+         * @param upload Destination, data, regions, and final layout.
+         * @return The point to wait for, or an invalid point when the upload is rejected.
+         */
+        virtual SSyncPoint Upload(const SImageUpload& upload) const = 0;
+
+        /**
+         * @brief Tell whether the GPU work of a sync point completed successfully.
+         * @param point Point returned by an upload.
+         * @return False while the work runs, after it failed, and for an invalid point.
+         */
+        virtual bool IsComplete(SSyncPoint point) const = 0;
+
+        /**
+         * @brief Block until the GPU work of a sync point completes.
+         *
+         * The calling thread must not hold a lock that the rendering thread needs. On the
+         * rendering thread, waiting for work of the frame being recorded fails.
+         *
+         * @param point Point returned by an upload.
+         * @return True when the work completed successfully.
+         */
+        virtual bool Wait(SSyncPoint point) const = 0;
+
+        /**
+         * @brief Record commands on the rendering thread, submit them, and wait for the GPU.
+         *
+         * Use this only for work that the typed uploads cannot describe, such as reading a
+         * buffer back to the host. The rendering thread records the commands on the graphics
+         * queue, and can combine calls from several threads in one submission. A call from
+         * the rendering thread submits immediately, in the order that the buffer upload
+         * describes.
+         *
+         * The calling thread must not hold a lock that the rendering thread needs. Keep every
+         * resource that the commands use alive until this function returns.
+         *
+         * @param record Function that records the commands. It must not end or flush the
+         * command buffer, or block.
+         * @return False if the rendering thread no longer accepts work or the submission
+         * fails.
+         */
+        virtual bool Upload(std::function<void(const Ref<CommandBuffer>&)> record) const = 0;
+
+        /**
          * @brief Runs a resource-release task after submitted frames complete.
+         *
+         * Backends also wait for every upload published before the call, so a resource can be
+         * destroyed while its upload is still pending.
          *
          * Backends can defer the task without blocking. The default implementation waits
          * for submitted frames and then runs the task.
+         *
          * @param task Resource-release task.
          * @return True when the task was accepted.
          */
@@ -104,7 +195,17 @@ namespace Elixir
         virtual Ref<CommandBuffer> GetSecondaryCommandBuffer(
             std::string_view name = {}
         ) const = 0;
+
+        /**
+         * @brief Get a primary command buffer for work submitted outside a frame.
+         *
+         * Use Upload() from other threads. CommandBuffer::Flush() submits this command buffer
+         * and is only valid on the rendering thread.
+         *
+         * @return A primary command buffer that belongs to the calling thread.
+         */
         virtual Ref<CommandBuffer> GetUploadCommandBuffer() const = 0;
+
         virtual void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd) const = 0;
 
         /**

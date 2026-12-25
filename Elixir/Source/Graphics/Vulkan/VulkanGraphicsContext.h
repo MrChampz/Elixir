@@ -14,11 +14,18 @@
 #include <vulkan/vulkan.h>
 #include <vk_mem_alloc.h>
 
+namespace vkb
+{
+    struct Device;
+}
+
 namespace Elixir::Vulkan
 {
     class VulkanCommandBuffer;
     class VulkanCommandPoolManager;
     class VulkanProfiler;
+    class VulkanUploadQueue;
+    struct SGraphicsSubmitPrefix;
     using Elixir::GraphicsContext;
 
     struct SFrameData
@@ -50,12 +57,20 @@ namespace Elixir::Vulkan
         bool EnqueueRenderTask(std::function<void()> task) const override;
         bool RunRenderTaskAndWait(std::function<void()> task) const override;
 
+        bool Upload(std::function<void(const Ref<CommandBuffer>&)> record) const override;
+        SSyncPoint Upload(const SBufferUpload& upload) const override;
+        SSyncPoint Upload(const SBufferFill& fill) const override;
+        SSyncPoint Upload(const SImageUpload& upload) const override;
+        bool IsComplete(SSyncPoint point) const override;
+        bool Wait(SSyncPoint point) const override;
+
         /**
          * @brief Runs a resource-release task after submitted frames complete.
          *
-         * During shutdown, the task waits until the rendering thread stops. After that, it runs
-         * on the calling thread, or on the thread that is already running releases. Two tasks
-         * never run at the same time.
+         * The task also waits for every upload published before the call. During shutdown,
+         * the task waits until the rendering thread stops. After that, it runs on the calling
+         * thread, or on the thread that is already running releases. Two tasks never run at
+         * the same time.
          *
          * @param task Resource-release task.
          * @return False only when the task is empty.
@@ -104,10 +119,82 @@ namespace Elixir::Vulkan
         VkInstance GetInstance() const { return m_Instance; }
         VkPhysicalDevice GetGPU() const { return m_GPU; }
         VkDevice GetDevice() const { return m_Device; }
+
+        /**
+         * @brief Get the queue that submits and presents frames.
+         * @return The graphics queue; only the rendering thread can submit to it.
+         */
         VkQueue GetGraphicsQueue() const { return m_GraphicsQueue; }
+
         uint32_t GetGraphicsQueueFamily() const { return m_GraphicsQueueFamily; }
+
+        /**
+         * @brief Get the queue that runs transfer uploads.
+         *
+         * Without a transfer family other than the graphics family, or when the
+         * EE_DISABLE_TRANSFER_QUEUE environment variable is 1, this is the graphics queue.
+         *
+         * @return The transfer queue; lock GetQueueMutex(EQueueType::Transfer) to use it.
+         */
         VkQueue GetTransferQueue() const { return m_TransferQueue; }
+
         uint32_t GetTransferQueueFamily() const { return m_TransferQueueFamily; }
+
+        /**
+         * @brief Get the mutex that guards a queue.
+         *
+         * Lock it around every submission, presentation, and wait on the queue. A queue
+         * shared by several types has one mutex.
+         *
+         * @param queue Type of the queue.
+         * @return The mutex of that queue.
+         */
+        std::mutex& GetQueueMutex(EQueueType queue) const;
+
+        /**
+         * @brief Get the queue families that share every buffer.
+         * @return One family, or the graphics and transfer families when they differ.
+         */
+        std::span<const uint32_t> GetBufferQueueFamilies() const
+        {
+            return m_BufferQueueFamilies;
+        }
+
+        /**
+         * @brief Submit commands to the graphics queue after the pending upload work.
+         *
+         * Run the image acquires of the prefix first and wait for its transfer value. If the
+         * submission fails, the next one runs those acquires.
+         *
+         * @param prefix Result of VulkanUploadQueue::PrepareGraphicsSubmit.
+         * @param commands Primary command buffers to run after the prefix.
+         * @param waits Other semaphores to wait for.
+         * @param signals Semaphores to signal.
+         * @param fence Fence to signal, or a null handle.
+         * @return The result of the submission.
+         */
+        VkResult SubmitToGraphicsQueue(
+            const SGraphicsSubmitPrefix& prefix,
+            std::span<const VkCommandBuffer> commands,
+            std::span<const VkSemaphoreSubmitInfo> waits,
+            std::span<const VkSemaphoreSubmitInfo> signals,
+            VkFence fence
+        ) const;
+
+        /**
+         * @brief Submit one command buffer to the graphics queue and wait for the GPU.
+         * @param command Ended primary command buffer.
+         * @return True when the submission and the wait succeed.
+         * @pre Call on the rendering thread.
+         */
+        bool SubmitGraphicsAndWait(VkCommandBuffer command) const;
+
+        /**
+         * @brief Get the upload queue.
+         * @return The queue, or null before Init and after Shutdown.
+         */
+        VulkanUploadQueue* GetUploadQueue() const { return m_UploadQueue.get(); }
+
         VmaAllocator GetAllocator() const { return m_Allocator; }
         Ref<VulkanDescriptorPool> GetDescriptorPool() const { return m_DescriptorPool; }
         Ref<VulkanBindlessDescriptorPool> GetBindlessDescriptorPool() const { return m_BindlessDescriptorPool; }
@@ -128,6 +215,16 @@ namespace Elixir::Vulkan
          * @pre The caller set m_IsRunningReleases and does not hold m_RenderQueueMutex.
          */
         void RunHeldReleases() const;
+
+        /** @brief Pass on the releases whose uploads completed, on the rendering thread. */
+        void ReleaseReachedResources() const;
+
+        /**
+         * @brief Pick the queue family for transfer uploads.
+         * @param device Device whose queue families are considered.
+         * @return A family other than the graphics family, or the graphics family.
+         */
+        uint32_t SelectTransferQueueFamily(const vkb::Device& device) const;
 
         void InitVulkan();
         void InitAllocator();
@@ -172,11 +269,15 @@ namespace Elixir::Vulkan
         uint32_t m_CurrentSwapchainImageIndex = 0;
         bool m_SwapchainRecreateRequested = false;
 
+        std::vector<uint32_t> m_BufferQueueFamilies;
+
         VkQueue m_GraphicsQueue;
         uint32_t m_GraphicsQueueFamily;
+        mutable std::mutex m_GraphicsQueueMutex;
 
         VkQueue m_TransferQueue;
         uint32_t m_TransferQueueFamily;
+        mutable std::mutex m_TransferQueueMutex;
 
         VmaAllocator m_Allocator;
         Ref<VulkanDescriptorPool> m_DescriptorPool;
@@ -184,6 +285,7 @@ namespace Elixir::Vulkan
 
         Scope<VulkanCommandPoolManager> m_CommandPoolManager;
         Scope<VulkanProfiler> m_Profiler;
+        Scope<VulkanUploadQueue> m_UploadQueue;
         Ref<VulkanCommandBuffer> m_MainCommandBuffer;
         bool m_IsFrameRecording = false;
 
@@ -198,6 +300,17 @@ namespace Elixir::Vulkan
 
         /** Protects render task admission and the releases held during shutdown. */
         mutable std::mutex m_RenderQueueMutex;
+
+        /** Release that waits for uploads before the frames that use the resource. */
+        struct SSyncPointRelease
+        {
+            SSyncPoint Graphics;
+            SSyncPoint Transfer;
+            std::function<void()> Task;
+        };
+
+        /** Releases whose uploads run; used only by the rendering thread. */
+        mutable std::vector<SSyncPointRelease> m_SyncPointReleases;
 
         /** Releases requested after the queue closed that have not started yet. */
         mutable std::vector<std::function<void()>> m_HeldReleases;

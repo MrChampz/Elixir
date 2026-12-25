@@ -75,15 +75,20 @@ TEST(VulkanShaderTest, BezierLoopMatchesCpuAcrossSegmentsAndCompensatesSpawnBatc
         SCOPED_TRACE(time);
         STestParameters pc{time};
         shader->SetPushConstant("pc", &pc, sizeof(pc));
-        const auto command = context->GetUploadCommandBuffer();
-        command->Begin();
-        output->Barrier(command, EPipelineStage::ComputeShader, EPipelineAccess::ShaderWrite);
-        pipeline->Bind(command);
-        shader->SetPushConstant(command, "pc", &pc, sizeof(pc));
-        command->Dispatch(1);
-        output->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
-        output->Copy(command, readback);
-        command->Flush();
+        const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& command)
+        {
+            output->Barrier(
+                command,
+                EPipelineStage::ComputeShader,
+                EPipelineAccess::ShaderWrite
+            );
+            pipeline->Bind(command);
+            shader->SetPushConstant(command, "pc", &pc, sizeof(pc));
+            command->Dispatch(1);
+            output->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
+            output->Copy(command, readback);
+        });
+        ASSERT_TRUE(uploaded);
         std::memcpy(results.data(), readback->Map(), sizeof(results));
         readback->Unmap();
         for (uint32_t index = 0; index < pc.SpawnCount; ++index)
@@ -200,15 +205,16 @@ TEST(VulkanShaderTest, PathPrimitivesBroadcastDivideAndWrapVectorComponents)
         uint32_t Padding = 0;
     };
     STestParameters pc;
-    const auto command = context->GetUploadCommandBuffer();
-    command->Begin();
-    output->Barrier(command, EPipelineStage::ComputeShader, EPipelineAccess::ShaderWrite);
-    pipeline->Bind(command);
-    shader->SetPushConstant(command, "pc", &pc, sizeof(pc));
-    command->Dispatch(1);
-    output->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
-    output->Copy(command, readback);
-    command->Flush();
+    const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& command)
+    {
+        output->Barrier(command, EPipelineStage::ComputeShader, EPipelineAccess::ShaderWrite);
+        pipeline->Bind(command);
+        shader->SetPushConstant(command, "pc", &pc, sizeof(pc));
+        command->Dispatch(1);
+        output->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
+        output->Copy(command, readback);
+    });
+    ASSERT_TRUE(uploaded);
     std::memcpy(results.data(), readback->Map(), sizeof(results));
     readback->Unmap();
     EXPECT_EQ(glm::vec3(results[0]), glm::vec3(0.5f));
@@ -275,15 +281,20 @@ namespace
             float Alive;
         };
         STestParameters pc{time, alive};
-        const auto command = context->GetUploadCommandBuffer();
-        command->Begin();
-        output->Barrier(command, EPipelineStage::ComputeShader, EPipelineAccess::ShaderWrite);
-        pipeline->Bind(command);
-        shader->SetPushConstant(command, "pc", &pc, sizeof(pc));
-        command->Dispatch(1);
-        output->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
-        output->Copy(command, readback);
-        command->Flush();
+        const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& command)
+        {
+            output->Barrier(
+                command,
+                EPipelineStage::ComputeShader,
+                EPipelineAccess::ShaderWrite
+            );
+            pipeline->Bind(command);
+            shader->SetPushConstant(command, "pc", &pc, sizeof(pc));
+            command->Dispatch(1);
+            output->Barrier(command, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
+            output->Copy(command, readback);
+        });
+        if (!uploaded) return std::nullopt;
         std::memcpy(results.data(), readback->Map(), sizeof(results));
         readback->Unmap();
         return results;
