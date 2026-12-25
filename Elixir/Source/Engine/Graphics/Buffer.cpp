@@ -12,7 +12,7 @@ namespace Elixir
 
     /* Buffer */
 
-    void Buffer::Fill(const uint32_t data, const int32_t offset, const size_t size)
+    void Buffer::Fill(const uint32_t data, const size_t offset, const size_t size)
     {
         EE_PROFILE_ZONE_SCOPED()
         m_GraphicsContext->Upload([&](const Ref<CommandBuffer>& cmd)
@@ -76,7 +76,10 @@ namespace Elixir
         switch (context->GetAPI())
         {
             case EGraphicsAPI::Vulkan:
-                return CreateRef<Vulkan::VulkanBuffer>(context, info);
+            {
+                const auto buffer = CreateRef<Vulkan::VulkanBuffer>(context, info);
+                return buffer->IsValid() ? buffer : nullptr;
+            }
             default:
                 EE_CORE_ASSERT(false, "Unknown GraphicsAPI!")
                 return nullptr;
@@ -196,7 +199,10 @@ namespace Elixir
         switch (context->GetAPI())
         {
             case EGraphicsAPI::Vulkan:
-                return CreateRef<Vulkan::VulkanVertexBuffer>(context, info);
+            {
+                const auto buffer = CreateRef<Vulkan::VulkanVertexBuffer>(context, info);
+                return buffer->IsValid() ? buffer : nullptr;
+            }
             default:
                 EE_CORE_ASSERT(false, "Unknown GraphicsAPI!")
                 return nullptr;
@@ -206,7 +212,7 @@ namespace Elixir
     SBufferCreateInfo VertexBuffer::CreateBufferInfo(const size_t size, const void* data)
     {
         return {
-            .Buffer = SBuffer(data, size),
+            .Buffer = data ? SBuffer(data, size) : SBuffer(size),
             .Usage = VERTEX_BUFFER_USAGE,
             .AllocationInfo = {
                 .PreferredFlags = EMemoryProperty::DeviceLocal
@@ -329,12 +335,11 @@ namespace Elixir
         switch (context->GetAPI())
         {
             case EGraphicsAPI::Vulkan:
-                return CreateRef<Vulkan::VulkanIndexBuffer>(
-                    context,
-                    size,
-                    data,
-                    type
-                );
+            {
+                const auto buffer =
+                    CreateRef<Vulkan::VulkanIndexBuffer>(context, size, data, type);
+                return buffer->IsValid() ? buffer : nullptr;
+            }
             default:
                 EE_CORE_ASSERT(false, "Unknown GraphicsAPI!")
                 return nullptr;
@@ -344,7 +349,7 @@ namespace Elixir
     SBufferCreateInfo IndexBuffer::CreateBufferInfo(const size_t size, const void* data)
     {
         return {
-            .Buffer = SBuffer(data, size),
+            .Buffer = data ? SBuffer(data, size) : SBuffer(size),
             .Usage = INDEX_BUFFER_USAGE,
             .AllocationInfo = {
                 .PreferredFlags = EMemoryProperty::DeviceLocal
@@ -482,7 +487,10 @@ namespace Elixir
         switch (context->GetAPI())
         {
             case EGraphicsAPI::Vulkan:
-                return CreateRef<Vulkan::VulkanStorageBuffer>(context, info);
+            {
+                const auto buffer = CreateRef<Vulkan::VulkanStorageBuffer>(context, info);
+                return buffer->IsValid() ? buffer : nullptr;
+            }
             default:
                 EE_CORE_ASSERT(false, "Unknown GraphicsAPI!")
                 return nullptr;
@@ -492,7 +500,7 @@ namespace Elixir
     SBufferCreateInfo StorageBuffer::CreateBufferInfo(const size_t size, const void* data)
     {
         return {
-            .Buffer = SBuffer(data, size),
+            .Buffer = data ? SBuffer(data, size) : SBuffer(size),
             .Usage = STORAGE_BUFFER_USAGE,
             .AllocationInfo = {
                 .PreferredFlags = EMemoryProperty::DeviceLocal

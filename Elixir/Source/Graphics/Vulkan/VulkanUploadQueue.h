@@ -2,6 +2,7 @@
 
 #include <Engine/Core/Core.h>
 #include <Engine/Graphics/SyncPoint.h>
+#include <Graphics/Vulkan/VulkanTransferRecorder.h>
 
 #include <vulkan/vulkan.h>
 
@@ -52,7 +53,8 @@ namespace Elixir::Vulkan
      * The graphics lane records with the resources' own commands, so only the rendering
      * thread records it. Work published by other threads is submitted between frames and
      * signals the graphics timeline. Work published by the rendering thread is submitted at
-     * once and completes before the upload returns.
+     * once and completes before the upload returns. Work that other threads published before
+     * it runs first, except during a frame: that work is submitted after the frame.
      *
      * Every graphics submission first waits for the transfer work published before it and
      * acquires the images that the transfer queue released, so later commands can use them.
@@ -157,10 +159,30 @@ namespace Elixir::Vulkan
         SGraphicsSubmitPrefix PrepareGraphicsSubmit();
 
         /**
+         * @brief Queue the last prepared image acquires again after their submission failed.
+         *
+         * The next graphics submission then acquires those images.
+         *
+         * @pre Call on the rendering thread, before preparing another submission.
+         */
+        void RestoreAcquires();
+
+        /**
+         * @brief Tell whether a graphics submission may still have to acquire an image.
+         *
+         * An acquire of the last prepared submission counts, because it returns to the queue
+         * when that submission fails.
+         *
+         * @param image Image handle to look up.
+         * @return True when the image has a pending or a prepared acquire.
+         */
+        bool HasPendingAcquire(VkImage image) const;
+
+        /**
          * @brief Drop the pending acquire of an image that is being destroyed.
          *
-         * Call before the image's release is deferred. An acquire that a submission already
-         * recorded is covered by that release.
+         * Call after the GPU completes the commands that use the image. Submissions made
+         * before this call can still be acquiring it, so wait for them before destroying it.
          *
          * @param image Image handle; a null handle is ignored.
          */
@@ -200,32 +222,12 @@ namespace Elixir::Vulkan
         static constexpr uint64_t COMPLETED_VALUE = 1;
         static constexpr uint64_t FIRST_VALUE = 2;
 
-        /** Kind of work on the transfer lane. */
-        enum class ETransferKind : uint8_t
-        {
-            CopyBuffer,
-            FillBuffer,
-            CopyImage,
-        };
-
-        /** Transfer work described with Vulkan handles only. */
-        struct STransferRequest
-        {
-            ETransferKind Kind = ETransferKind::CopyBuffer;
-            VkBuffer Buffer = VK_NULL_HANDLE;
-            VkDeviceSize Offset = 0;
-            VkDeviceSize Size = 0;
-            uint32_t FillValue = 0;
-            VkImage Image = VK_NULL_HANDLE;
-            VkImageSubresourceRange ImageRange{};
-            VkImageLayout FinalLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-            std::vector<VkBufferImageCopy> ImageRegions;
-            Ref<StagingBuffer> Staging;
-        };
-
-        /** Image released by the transfer queue that a graphics submission must acquire. */
+        /** Uploaded image that a graphics submission must acquire before using it. */
         struct SImageAcquire
         {
+            /** Transfer value of the batch that uploads the image. */
+            uint64_t Value = 0;
+
             VkImage Image = VK_NULL_HANDLE;
             VkImageSubresourceRange Range{};
             VkImageLayout FinalLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -277,6 +279,9 @@ namespace Elixir::Vulkan
 
         /**
          * @brief Record graphics work and submit it at once, then wait for the GPU.
+         *
+         * Outside a frame, submit the pending work first to keep the publication order.
+         *
          * @param record Function that records the commands.
          * @return A completed point, or an invalid point when the submission fails.
          * @pre Call on the rendering thread.
@@ -339,48 +344,16 @@ namespace Elixir::Vulkan
          */
         void SubmitTransfer(std::vector<STransferRequest> requests, uint64_t value);
 
-        /**
-         * @brief Record one transfer request.
-         * @param command Recording command buffer of the transfer family.
-         * @param request Work to record.
-         */
-        void RecordTransfer(VkCommandBuffer command, const STransferRequest& request) const;
-
-        /**
-         * @brief Record a copy from staging memory to a buffer.
-         * @param command Recording command buffer of the transfer family.
-         * @param request Buffer copy to record.
-         */
-        static void RecordTransferBufferCopy(
-            VkCommandBuffer command,
-            const STransferRequest& request
-        );
-
-        /**
-         * @brief Record a fill of a buffer range.
-         * @param command Recording command buffer of the transfer family.
-         * @param request Buffer fill to record.
-         */
-        static void RecordTransferBufferFill(
-            VkCommandBuffer command,
-            const STransferRequest& request
-        );
-
-        /**
-         * @brief Record an image copy and hand the image over to the graphics queue.
-         * @param command Recording command buffer of the transfer family.
-         * @param request Image copy to record.
-         */
-        void RecordTransferImageCopy(
-            VkCommandBuffer command,
-            const STransferRequest& request
-        ) const;
-
         /** @brief Get a command buffer of the transfer pool, on the transfer thread. */
         VkCommandBuffer AcquireTransferCommand();
 
         /**
          * @brief Signal a value from the host after its submission failed.
+         *
+         * Blocks until the GPU completes the batches submitted before it, so the timeline
+         * never passes work that is still running. Retries while memory is exhausted, because
+         * a value that is never signaled would block its waiters forever.
+         *
          * @param queue Timeline of the value.
          * @param value Value that no submission will signal.
          */
@@ -419,37 +392,44 @@ namespace Elixir::Vulkan
 
         const VulkanGraphicsContext& m_GraphicsContext;
         Scope<VulkanStagingPool> m_StagingPool;
+        VulkanTransferRecorder m_TransferRecorder;
 
         VkSemaphore m_GraphicsTimeline = VK_NULL_HANDLE;
         VkSemaphore m_TransferTimeline = VK_NULL_HANDLE;
 
-        /** Protects the graphics lane's pending work, open value, and task flag. */
+        /** Protects the graphics lane's pending batch and task flag. */
         std::mutex m_GraphicsMutex;
         std::vector<SGraphicsRequest> m_PendingGraphics;
         std::atomic<uint64_t> m_NextGraphicsValue{ FIRST_VALUE };
-        uint64_t m_OpenGraphicsValue = 0;
+        uint64_t m_PendingGraphicsBatchValue = 0;
         bool m_IsGraphicsTaskQueued = false;
 
         /** Highest graphics value submitted; used only by the rendering thread. */
         uint64_t m_SubmittedGraphicsValue = 1;
 
+        /** True while a published batch records; used only by the rendering thread. */
+        bool m_IsRecordingGraphicsBatch = false;
+
         /** Used only by the rendering thread. */
         std::vector<SGraphicsBatch> m_GraphicsBatches;
         std::vector<Ref<CommandBuffer>> m_AvailableGraphicsCommands;
 
-        /** Protects the transfer lane's pending work, open value, and thread state. */
-        std::mutex m_TransferMutex;
+        /** Protects the transfer lane's pending batch and thread state. */
+        mutable std::mutex m_TransferMutex;
         std::condition_variable m_TransferPublished;
         std::condition_variable m_TransferSubmitted;
         std::vector<STransferRequest> m_PendingTransfer;
         std::atomic<uint64_t> m_NextTransferValue{FIRST_VALUE};
-        uint64_t m_OpenTransferValue = 0;
+        uint64_t m_PendingTransferBatchValue = 0;
         uint64_t m_SubmittedTransferValue = 1;
         bool m_IsStopping = false;
         bool m_IsTransferThreadStopped = false;
 
         /** Images that graphics submissions still have to acquire, under m_TransferMutex. */
         std::vector<SImageAcquire> m_PendingAcquires;
+
+        /** Acquires of the last prepared submission, under m_TransferMutex. */
+        std::vector<SImageAcquire> m_PreparedAcquires;
 
         /** Used only by the transfer thread. */
         VkCommandPool m_TransferPool = VK_NULL_HANDLE;

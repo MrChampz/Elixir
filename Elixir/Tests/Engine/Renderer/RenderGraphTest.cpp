@@ -101,7 +101,7 @@ namespace
         MOCK_METHOD(
             void,
             Fill,
-            (const Ref<CommandBuffer>&, uint32_t, int32_t, size_t),
+            (const Ref<CommandBuffer>&, uint32_t, size_t, size_t),
             (override)
         );
         MOCK_METHOD(

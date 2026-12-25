@@ -586,6 +586,8 @@ namespace Elixir
          * @param context Graphics context used to create the image; must outlive it.
          * @param info Image description; supplied pixel storage must remain valid until this
          * call returns.
+         * @return The image, or null when the description is invalid, the storage cannot be
+         * created, or the initial upload is rejected.
          */
         static Ref<Image> Create(const GraphicsContext* context, SImageCreateInfo info);
 

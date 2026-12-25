@@ -20,6 +20,45 @@ namespace Elixir::Vulkan
         /** Time between checks for completed transfer batches while some are in flight. */
         constexpr auto TRANSFER_RECYCLE_INTERVAL = std::chrono::milliseconds(2);
 
+        /** Time between attempts of a call that ran out of memory. */
+        constexpr auto OUT_OF_MEMORY_RETRY_INTERVAL = std::chrono::milliseconds(10);
+
+        /**
+         * @brief Check whether a call failed only because memory ran out.
+         * @param result Result of the call.
+         */
+        bool IsOutOfMemory(const VkResult result)
+        {
+            return result == VK_ERROR_OUT_OF_HOST_MEMORY ||
+                result == VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        }
+
+        /**
+         * @brief Repeat a timeline call until it no longer runs out of memory.
+         *
+         * Giving up would leave the timeline behind and block its waiters forever.
+         *
+         * @tparam TCall Callable that returns a VkResult.
+         * @param call Vulkan call to repeat.
+         * @return The first result that is not an out-of-memory error.
+         */
+        template <typename TCall>
+        VkResult RetryWhileOutOfMemory(const TCall& call)
+        {
+            auto result = call();
+
+            if (IsOutOfMemory(result))
+                EE_CORE_ERROR("Upload timeline is out of memory. Retrying.")
+
+            while (IsOutOfMemory(result))
+            {
+                std::this_thread::sleep_for(OUT_OF_MEMORY_RETRY_INTERVAL);
+                result = call();
+            }
+
+            return result;
+        }
+
         /**
          * @brief Create a timeline semaphore.
          * @param device Device that owns the semaphore.
@@ -54,19 +93,33 @@ namespace Elixir::Vulkan
         /**
          * @brief Tell whether an upload can write the image on the transfer queue.
          * @param upload Destination, data, and final layout.
-         * @return True for data that needs no mip generation and a final layout to move to.
+         * @return True for color data that needs no mip generation and has a final layout.
          */
         bool CanUploadOnTransfer(const SImageUpload& upload)
         {
             const bool hasFinalLayout = upload.FinalLayout != EImageLayout::Undefined &&
                 upload.FinalLayout != EImageLayout::PreInitialized;
-            return !upload.Data.empty() && !upload.GenerateMipmaps && hasFinalLayout;
+
+            // A queue without graphics support cannot copy depth or stencil data.
+            const bool hasDepthOrStencil = HasAnyFlags(
+                upload.Destination->GetAspect(),
+                EImageAspect::Depth | EImageAspect::Stencil
+            );
+
+            return !upload.Data.empty() &&
+                !upload.GenerateMipmaps &&
+                hasFinalLayout &&
+                !hasDepthOrStencil;
         }
     }
 
     VulkanUploadQueue::VulkanUploadQueue(const VulkanGraphicsContext& context)
       : m_GraphicsContext(context),
-        m_StagingPool(CreateScope<VulkanStagingPool>(context))
+        m_StagingPool(CreateScope<VulkanStagingPool>(context)),
+        m_TransferRecorder(
+            context.GetTransferQueueFamily(),
+            context.GetGraphicsQueueFamily()
+        )
     {
         EE_PROFILE_ZONE_SCOPED()
 
@@ -190,8 +243,10 @@ namespace Elixir::Vulkan
         request.Kind = ETransferKind::FillBuffer;
         request.Buffer = destination;
         request.Offset = fill.Offset;
-        request.Size = fill.Size == 0 ? VK_WHOLE_SIZE : fill.Size;
         request.FillValue = fill.Value;
+
+        // A fill to the end of the buffer leaves out an incomplete last value.
+        request.Size = size / sizeof(fill.Value) * sizeof(fill.Value);
 
         return PublishTransfer(std::move(request));
     }
@@ -363,7 +418,7 @@ namespace Elixir::Vulkan
         {
             std::scoped_lock lock(m_GraphicsMutex);
             requests.swap(m_PendingGraphics);
-            value = std::exchange(m_OpenGraphicsValue, 0);
+            value = std::exchange(m_PendingGraphicsBatchValue, 0);
         }
 
         if (requests.empty())
@@ -380,12 +435,17 @@ namespace Elixir::Vulkan
         uint64_t target = 0;
         {
             std::unique_lock lock(m_TransferMutex);
+
             target = m_NextTransferValue.load() - 1;
+
             acquires.swap(m_PendingAcquires);
+            m_PreparedAcquires = acquires;
 
             // The transfer thread records quickly, so wait for it on the CPU.
             while (m_SubmittedTransferValue < target && !m_IsTransferThreadStopped)
+            {
                 m_TransferSubmitted.wait(lock);
+            }
         }
 
         SGraphicsSubmitPrefix prefix;
@@ -395,21 +455,58 @@ namespace Elixir::Vulkan
         const bool isSameFamily = m_GraphicsContext.GetTransferQueueFamily() ==
             m_GraphicsContext.GetGraphicsQueueFamily();
 
-        if (!acquires.empty() && !isSameFamily)
+        if (isSameFamily)
+        {
+            // Successful batches already moved their images to the final layout.
+            const auto isUploaded = [this](const SImageAcquire& acquire)
+            {
+                return !IsFailed({ EQueueType::Transfer, acquire.Value });
+            };
+
+            std::erase_if(acquires, isUploaded);
+        }
+
+        if (!acquires.empty())
             prefix.Acquires = RecordAcquires(acquires);
 
         return prefix;
+    }
+
+    void VulkanUploadQueue::RestoreAcquires()
+    {
+        std::scoped_lock lock(m_TransferMutex);
+        m_PendingAcquires.insert(
+            m_PendingAcquires.begin(),
+            m_PreparedAcquires.begin(),
+            m_PreparedAcquires.end()
+        );
+        m_PreparedAcquires.clear();
+    }
+
+    bool VulkanUploadQueue::HasPendingAcquire(const VkImage image) const
+    {
+        const auto hasImage = [image](const std::vector<SImageAcquire>& acquires)
+        {
+            const auto acquire = std::ranges::find(acquires, image, &SImageAcquire::Image);
+            return acquire != acquires.end();
+        };
+
+        std::scoped_lock lock(m_TransferMutex);
+        return hasImage(m_PendingAcquires) || hasImage(m_PreparedAcquires);
     }
 
     void VulkanUploadQueue::ForgetImage(const VkImage image)
     {
         if (image == VK_NULL_HANDLE) return;
 
-        std::scoped_lock lock(m_TransferMutex);
-        std::erase_if(m_PendingAcquires, [image](const SImageAcquire& acquire)
+        const auto isSameImage = [image](const SImageAcquire& acquire)
         {
             return acquire.Image == image;
-        });
+        };
+
+        std::scoped_lock lock(m_TransferMutex);
+        std::erase_if(m_PendingAcquires, isSameImage);
+        std::erase_if(m_PreparedAcquires, isSameImage);
     }
 
     void VulkanUploadQueue::RecycleCommand(Ref<CommandBuffer> command)
@@ -495,12 +592,12 @@ namespace Elixir::Vulkan
             }
         }
 
-        if (m_OpenGraphicsValue == 0)
-            m_OpenGraphicsValue = m_NextGraphicsValue.fetch_add(1);
+        if (m_PendingGraphicsBatchValue == 0)
+            m_PendingGraphicsBatchValue = m_NextGraphicsValue.fetch_add(1);
 
         m_PendingGraphics.push_back(std::move(request));
 
-        return { EQueueType::Graphics, m_OpenGraphicsValue };
+        return { EQueueType::Graphics, m_PendingGraphicsBatchValue };
     }
 
     SSyncPoint VulkanUploadQueue::PublishTransfer(STransferRequest request)
@@ -515,12 +612,13 @@ namespace Elixir::Vulkan
                 return {};
             }
 
-            if (m_OpenTransferValue == 0)
-                m_OpenTransferValue = m_NextTransferValue.fetch_add(1);
+            if (m_PendingTransferBatchValue == 0)
+                m_PendingTransferBatchValue = m_NextTransferValue.fetch_add(1);
 
             if (request.Kind == ETransferKind::CopyImage)
             {
                 m_PendingAcquires.push_back({
+                    .Value = m_PendingTransferBatchValue,
                     .Image = request.Image,
                     .Range = request.ImageRange,
                     .FinalLayout = request.FinalLayout,
@@ -528,7 +626,7 @@ namespace Elixir::Vulkan
             }
 
             m_PendingTransfer.push_back(std::move(request));
-            point = { EQueueType::Transfer, m_OpenTransferValue };
+            point = { EQueueType::Transfer, m_PendingTransferBatchValue };
         }
 
         m_TransferPublished.notify_one();
@@ -549,6 +647,8 @@ namespace Elixir::Vulkan
         const auto command = AcquireGraphicsCommand();
         command->Begin();
 
+        m_IsRecordingGraphicsBatch = true;
+
         for (auto& request : requests)
         {
             request.Record(command);
@@ -556,6 +656,7 @@ namespace Elixir::Vulkan
                 batch.Staging.push_back(std::move(request.Staging));
         }
 
+        m_IsRecordingGraphicsBatch = false;
         command->End();
 
         auto prefix = PrepareGraphicsSubmit();
@@ -599,6 +700,12 @@ namespace Elixir::Vulkan
     {
         EE_PROFILE_ZONE_SCOPED()
 
+        // Keep the publication order. During a frame, the pending uploads would record the
+        // resource states of frame commands that are not submitted yet. While a batch
+        // records, a later batch would signal the timeline before it.
+        if (!m_GraphicsContext.IsFrameRecording() && !m_IsRecordingGraphicsBatch)
+            SubmitPending();
+
         const auto command = AcquireGraphicsCommand();
 
         command->Begin();
@@ -621,7 +728,7 @@ namespace Elixir::Vulkan
         Ref<StagingBuffer> staging
     )
     {
-        return [upload, staging](const Ref<CommandBuffer>& cmd)
+        auto record = [upload, staging](const Ref<CommandBuffer>& cmd)
         {
             SBufferCopy region{};
             region.DstOffset = upload.Offset;
@@ -638,28 +745,30 @@ namespace Elixir::Vulkan
             if (upload.FinalStage != EPipelineStage::None)
                 destination->Barrier(cmd, upload.FinalStage, upload.FinalAccess);
         };
+
+        return record;
     }
 
     VulkanUploadQueue::RecordFunction VulkanUploadQueue::RecordBufferFill(
         const SBufferFill& fill
     )
     {
-        return [fill](const Ref<CommandBuffer>& cmd)
+        auto record = [fill](const Ref<CommandBuffer>& cmd)
         {
             auto* destination = fill.Destination;
-            const auto offset = (int32_t)fill.Offset;
-
             destination->Barrier(
                 cmd,
                 EPipelineStage::Transfer,
                 EPipelineAccess::TransferWrite
             );
 
-            destination->Fill(cmd, fill.Value, offset, fill.Size);
+            destination->Fill(cmd, fill.Value, fill.Offset, fill.Size);
 
             if (fill.FinalStage != EPipelineStage::None)
                 destination->Barrier(cmd, fill.FinalStage, fill.FinalAccess);
         };
+
+        return record;
     }
 
     VulkanUploadQueue::RecordFunction VulkanUploadQueue::RecordImageUpload(
@@ -672,7 +781,7 @@ namespace Elixir::Vulkan
         const auto finalLayout = upload.FinalLayout;
         const bool generateMipmaps = upload.GenerateMipmaps && image->GetMipLevels() > 1;
 
-        return [image, staging, regions, finalLayout, generateMipmaps](
+        auto record = [image, staging, regions, finalLayout, generateMipmaps](
             const Ref<CommandBuffer>& cmd
         ) mutable
         {
@@ -687,6 +796,8 @@ namespace Elixir::Vulkan
             else
                 image->Transition(cmd.get(), finalLayout);
         };
+
+        return record;
     }
 
     SSyncPoint VulkanUploadQueue::UploadOnGraphics(
@@ -730,6 +841,14 @@ namespace Elixir::Vulkan
             barrier.dstQueueFamilyIndex = m_GraphicsContext.GetGraphicsQueueFamily();
             barrier.image = acquire.Image;
             barrier.subresourceRange = acquire.Range;
+
+            if (IsFailed({ EQueueType::Transfer, acquire.Value }))
+            {
+                // The transfer queue never owned the image, so only set its layout.
+                barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            }
 
             barriers.push_back(barrier);
         }
@@ -783,7 +902,7 @@ namespace Elixir::Vulkan
             std::vector<STransferRequest> requests;
             requests.swap(m_PendingTransfer);
 
-            const auto value = std::exchange(m_OpenTransferValue, 0);
+            const auto value = std::exchange(m_PendingTransferBatchValue, 0);
             lock.unlock();
 
             RecycleTransferBatches();
@@ -820,16 +939,18 @@ namespace Elixir::Vulkan
         beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 
-        vkBeginCommandBuffer(batch.Command, &beginInfo);
+        auto result = vkBeginCommandBuffer(batch.Command, &beginInfo);
+        if (result == VK_SUCCESS)
+        {
+            m_TransferRecorder.Record(batch.Command, requests);
+            result = vkEndCommandBuffer(batch.Command);
+        }
 
         for (auto& request : requests)
         {
-            RecordTransfer(batch.Command, request);
             if (request.Staging)
                 batch.Staging.push_back(std::move(request.Staging));
         }
-
-        vkEndCommandBuffer(batch.Command);
 
         VkCommandBufferSubmitInfo commandInfo = {};
         commandInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
@@ -848,7 +969,7 @@ namespace Elixir::Vulkan
         submitInfo.signalSemaphoreInfoCount = 1;
         submitInfo.pSignalSemaphoreInfos = &signal;
 
-        VkResult result;
+        if (result == VK_SUCCESS)
         {
             EE_PROFILE_ZONE_SCOPED_NAMED("Transfer Queue Submit")
             std::scoped_lock queueLock(m_GraphicsContext.GetQueueMutex(EQueueType::Transfer));
@@ -862,7 +983,7 @@ namespace Elixir::Vulkan
 
         if (result != VK_SUCCESS)
         {
-            EE_CORE_ERROR("Transfer upload submit failed: {0}.", Utils::GetErrorString(result))
+            EE_CORE_ERROR("Transfer upload failed: {0}.", Utils::GetErrorString(result))
             FailValue(EQueueType::Transfer, value);
         }
         else
@@ -871,120 +992,6 @@ namespace Elixir::Vulkan
         }
 
         m_TransferBatches.push_back(std::move(batch));
-    }
-
-    void VulkanUploadQueue::RecordTransfer(
-        const VkCommandBuffer command,
-        const STransferRequest& request
-    ) const
-    {
-        switch (request.Kind)
-        {
-            case ETransferKind::CopyBuffer:
-            {
-                RecordTransferBufferCopy(command, request);
-                break;
-            }
-            case ETransferKind::FillBuffer:
-            {
-                RecordTransferBufferFill(command, request);
-                break;
-            }
-            case ETransferKind::CopyImage:
-            {
-                RecordTransferImageCopy(command, request);
-                break;
-            }
-        }
-    }
-
-    void VulkanUploadQueue::RecordTransferBufferCopy(
-        const VkCommandBuffer command,
-        const STransferRequest& request
-    )
-    {
-        VkBufferCopy region = {};
-        region.srcOffset = 0;
-        region.dstOffset = request.Offset;
-        region.size = request.Size;
-
-        const auto source = TryToGetVulkanBuffer(request.Staging.get());
-        vkCmdCopyBuffer(command, source, request.Buffer, 1, &region);
-    }
-
-    void VulkanUploadQueue::RecordTransferBufferFill(
-        const VkCommandBuffer command,
-        const STransferRequest& request
-    )
-    {
-        vkCmdFillBuffer(
-            command,
-            request.Buffer,
-            request.Offset,
-            request.Size,
-            request.FillValue
-        );
-    }
-
-    void VulkanUploadQueue::RecordTransferImageCopy(
-        const VkCommandBuffer command,
-        const STransferRequest& request
-    ) const
-    {
-        VkImageMemoryBarrier2 barrier = {};
-        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-        barrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
-        barrier.srcAccessMask = VK_ACCESS_2_NONE;
-        barrier.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-        barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.image = request.Image;
-        barrier.subresourceRange = request.ImageRange;
-
-        VkDependencyInfo dependency = {};
-        dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-        dependency.imageMemoryBarrierCount = 1;
-        dependency.pImageMemoryBarriers = &barrier;
-        vkCmdPipelineBarrier2(command, &dependency);
-
-        const auto source = TryToGetVulkanBuffer(request.Staging.get());
-        vkCmdCopyBufferToImage(
-            command,
-            source,
-            request.Image,
-            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            (uint32_t)request.ImageRegions.size(),
-            request.ImageRegions.data()
-        );
-
-        const auto transferFamily = m_GraphicsContext.GetTransferQueueFamily();
-        const auto graphicsFamily = m_GraphicsContext.GetGraphicsQueueFamily();
-
-        barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-        barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        barrier.newLayout = request.FinalLayout;
-
-        if (transferFamily == graphicsFamily)
-        {
-            // The graphics queue waits for this batch, so make the copy visible.
-            barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-            barrier.dstAccessMask =
-                VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
-        }
-        else
-        {
-            // Release the image; the next graphics submission acquires it.
-            barrier.dstStageMask = VK_PIPELINE_STAGE_2_NONE;
-            barrier.dstAccessMask = VK_ACCESS_2_NONE;
-            barrier.srcQueueFamilyIndex = transferFamily;
-            barrier.dstQueueFamilyIndex = graphicsFamily;
-        }
-
-        vkCmdPipelineBarrier2(command, &dependency);
     }
 
     VkCommandBuffer VulkanUploadQueue::AcquireTransferCommand()
@@ -1025,13 +1032,26 @@ namespace Elixir::Vulkan
             m_FailedPoints.push_back({ queue, value });
         }
 
+        // Earlier batches still run, and reaching this value would mark them as complete.
+        if (!WaitForValue(queue, value - 1))
+        {
+            // Without the earlier batches, the timeline cannot advance safely.
+            EE_CORE_ERROR("Could not skip a failed upload on its timeline.")
+            return;
+        }
+
         // Signal from the host so waiters and later submissions do not wait forever.
         VkSemaphoreSignalInfo signalInfo = {};
         signalInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
         signalInfo.semaphore = GetTimeline(queue);
         signalInfo.value = value;
 
-        const auto result = vkSignalSemaphore(m_GraphicsContext.GetDevice(), &signalInfo);
+        const auto device = m_GraphicsContext.GetDevice();
+        const auto result = RetryWhileOutOfMemory([device, &signalInfo]
+        {
+            return vkSignalSemaphore(device, &signalInfo);
+        });
+
         if (result != VK_SUCCESS)
             EE_CORE_ERROR("Upload timeline signal failed: {0}.", Utils::GetErrorString(result))
     }
@@ -1084,7 +1104,11 @@ namespace Elixir::Vulkan
         waitInfo.pValues = &value;
 
         const auto device = m_GraphicsContext.GetDevice();
-        const auto result = vkWaitSemaphores(device, &waitInfo, UINT64_MAX);
+        const auto result = RetryWhileOutOfMemory([device, &waitInfo]
+        {
+            return vkWaitSemaphores(device, &waitInfo, UINT64_MAX);
+        });
+
         if (result != VK_SUCCESS)
         {
             EE_CORE_ERROR("Upload wait failed: {0}.", Utils::GetErrorString(result))

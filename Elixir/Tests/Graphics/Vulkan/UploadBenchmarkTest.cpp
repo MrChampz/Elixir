@@ -466,7 +466,9 @@ TEST(UploadBenchmarkTest, DISABLED_PublishersUploadWhileRendering)
     // The upload queue sends several pending uploads in one submit.
     EXPECT_GE(stats.UploadSubmits, 1u);
     EXPECT_LE(stats.UploadSubmits, uploads);
-    // The staging pool reuses buffers, so uploads create at most one buffer each.
-    EXPECT_GE(stats.StagingBytes, settings.BufferSize);
-    EXPECT_LE(stats.StagingBytes, uploads * settings.BufferSize);
+    // The staging pool reuses buffers, so uploads create at most one buffer each, or none
+    // after an earlier run. The pool rounds sizes up to a power of two of at least 64 KiB.
+    constexpr size_t minCapacity = 64 * 1024;
+    const auto maxCapacity = std::max(minCapacity, std::bit_ceil(settings.BufferSize));
+    EXPECT_LE(stats.StagingBytes, uploads * maxCapacity);
 }

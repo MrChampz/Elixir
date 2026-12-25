@@ -37,20 +37,33 @@ namespace Elixir::Vulkan
 
         if (!imageView && !image) return;
 
-        // A graphics submission that has not acquired the image yet must not use it.
-        if (const auto uploadQueue = m_Context->GetUploadQueue())
-            uploadQueue->ForgetImage(image);
-
         const auto device = m_Context->GetDevice();
         const auto allocator = m_Context->GetAllocator();
 
-        m_Context->DeferResourceRelease([device, allocator, imageView, image, allocation]()
+        auto destroy = [device, allocator, imageView, image, allocation]()
         {
             if (imageView)
                 vkDestroyImageView(device, imageView, nullptr);
 
             if (image)
                 vmaDestroyImage(allocator, image, allocation);
+        };
+
+        const auto uploadQueue = m_Context->GetUploadQueue();
+        if (!uploadQueue || !uploadQueue->HasPendingAcquire(image))
+        {
+            m_Context->DeferResourceRelease(std::move(destroy));
+            return;
+        }
+
+        // Recorded commands can use the image, so keep its acquire until they complete.
+        m_Context->DeferResourceRelease([context = m_Context, image, destroy]()
+        {
+            if (const auto queue = context->GetUploadQueue())
+                queue->ForgetImage(image);
+
+            // A submission made after the first request can be acquiring the image.
+            context->DeferResourceRelease(destroy);
         });
     }
 

@@ -37,7 +37,10 @@ class VulkanImageTest : public testing::Test
             const auto layout = image->GetLayout();
             image->Transition(cmd, EImageLayout::TransferSrc);
             VkBufferImageCopy region{};
-            region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level, layer, 1 };
+            const VkImageAspectFlags aspect = image->GetAspect() == EImageAspect::Depth
+                ? VK_IMAGE_ASPECT_DEPTH_BIT
+                : VK_IMAGE_ASPECT_COLOR_BIT;
+            region.imageSubresource = { aspect, level, layer, 1 };
             const auto extent = image->GetMipExtent(level);
             region.imageExtent = { extent.Width, extent.Height, extent.Depth };
             vkCmdCopyImageToBuffer(
@@ -137,6 +140,30 @@ TEST_F(VulkanImageTest, DepthImagesUseTheSameBackend)
         EXPECT_EQ(image->GetLayout(), info.InitialLayout);
         EXPECT_EQ(image->GetAspect(), stencil ? EImageAspect::Depth | EImageAspect::Stencil : EImageAspect::Depth);
     }
+}
+
+TEST_F(VulkanImageTest, DepthDataIsUploadedOnTheGraphicsQueue)
+{
+    std::array<float, 16 * 8> depths{};
+    for (size_t i = 0; i < depths.size(); ++i)
+        depths[i] = (float)i / (float)depths.size();
+
+    const auto image = Image::Create(Context, {
+        .Width = 16, .Height = 8, .Format = EImageFormat::D32_SFLOAT,
+        .Usage = EImageUsage::Sampled | EImageUsage::DepthStencilAttachment |
+            EImageUsage::TransferSrc | EImageUsage::TransferDst,
+        .InitialLayout = EImageLayout::ShaderReadOnly,
+        .InitialData = depths.data(),
+    });
+    ASSERT_NE(TryToGetVulkanImage(image.get()), nullptr);
+
+    // A transfer queue without graphics support cannot copy depth data.
+    ASSERT_TRUE(image->GetUploadSyncPoint().IsValid());
+    EXPECT_EQ(image->GetUploadSyncPoint().Queue, EQueueType::Graphics);
+
+    const auto pixels = ReadMip(image, 0);
+    ASSERT_EQ(pixels.size(), sizeof(depths));
+    EXPECT_EQ(std::memcmp(pixels.data(), depths.data(), sizeof(depths)), 0);
 }
 
 TEST_F(VulkanImageTest, TextureOwnsAnInitializedImageAndMetadata)

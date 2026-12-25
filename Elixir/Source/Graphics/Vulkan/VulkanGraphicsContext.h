@@ -173,7 +173,8 @@ namespace Elixir::Vulkan
         /**
          * @brief Submit commands to the graphics queue after the pending upload work.
          *
-         * Run the image acquires of the prefix first and wait for its transfer value.
+         * Run the image acquires of the prefix first and wait for its transfer value. If the
+         * submission fails, the next one runs those acquires.
          *
          * @param prefix Result of VulkanUploadQueue::PrepareGraphicsSubmit.
          * @param commands Primary command buffers to run after the prefix.

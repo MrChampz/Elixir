@@ -35,8 +35,8 @@ namespace Elixir
      * Geometry remains valid until all submitted draws using it complete.
      *
      * Allocate, Get, Upload, and allocation release can run on different threads. Upload
-     * blocks until the rendering thread submits the copy and the GPU completes it. Reset has
-     * its own precondition.
+     * publishes the vertex copy and returns without waiting for the GPU. Later frames and
+     * uploads wait for that copy on the GPU. Reset has its own precondition.
      */
     class ELIXIR_API GeometryPool final
     {
