@@ -62,6 +62,20 @@ namespace Elixir::Vulkan
         virtual void InitBuffer(const SBuffer& buffer);
         virtual void CreateDescriptorInfo();
 
+        /**
+         * @brief Store the pipeline state that the next barrier waits for.
+         * @param stage Pipeline stages that use the buffer.
+         * @param access Accesses that those stages perform.
+         */
+        void SetPipelineState(EPipelineStage stage, EPipelineAccess access);
+
+        /**
+         * Stages and accesses of the last write. Barriers after a read also wait for them,
+         * because MoltenVK does not chain two barriers when the stage between them is idle.
+         */
+        EPipelineStage m_LastWriteStage = EPipelineStage::None;
+        EPipelineAccess m_LastWriteAccess = EPipelineAccess::None;
+
         VkBuffer m_Buffer = VK_NULL_HANDLE;
         VkDescriptorBufferInfo m_DescriptorInfo{};
 
