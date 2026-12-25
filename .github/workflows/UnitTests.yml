@@ -72,13 +72,34 @@ jobs:
       - name: Create build directory
         run: cmake -E make_directory build
 
+      # The key ends with a hash of the cached packages, so the prefix restores the
+      # newest cache. vcpkg ignores packages whose ABI hash no longer matches.
+      - name: Restore vcpkg packages
+        id: vcpkg-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .vcpkg-cache
+          key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ matrix.compiler }}-${{ hashFiles('vcpkg.json') }}-
+          restore-keys: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ matrix.compiler }}-
+
       - name: Configure with CMake
         working-directory: build
         shell: bash
+        env:
+          VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/.vcpkg-cache,readwrite
         run: >
           cmake .. -G Ninja -DCMAKE_BUILD_TYPE=Release
           -DELIXIR_USE_VCPKG=ON
           -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+
+      # Runs before the build, and even if the configuration fails, to keep every
+      # package that vcpkg finished. Skipped when no package was added.
+      - name: Save vcpkg packages
+        if: ${{ !cancelled() && hashFiles('.vcpkg-cache/**') != '' && !endsWith(steps.vcpkg-cache.outputs.cache-matched-key, hashFiles('.vcpkg-cache/**')) }}
+        uses: actions/cache/save@v6
+        with:
+          path: .vcpkg-cache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}${{ hashFiles('.vcpkg-cache/**') }}
 
       - name: Build tests
         working-directory: build
