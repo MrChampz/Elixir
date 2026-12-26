@@ -40,6 +40,63 @@ namespace
         buffer->Unmap();
         return value;
     }
+
+    /**
+     * @brief Checks whether the validation layer reports missing barriers.
+     *
+     * Records a dispatch and a fill of the same buffer without a barrier between them. The
+     * layer logs an error on success. The commands never run.
+     *
+     * @param context Graphics context whose validation is checked.
+     */
+    bool ReportsMissingBarriers(const VulkanGraphicsContext* context)
+    {
+        ValidationErrors errors(*context);
+        const auto record = [context]
+        {
+            ShaderLoader loader(context);
+            const auto shader = loader.LoadShader(
+                ELIXIR_TEST_SHADER_DIR,
+                "BufferBindings",
+                EShaderStage::Compute
+            );
+            ASSERT_TRUE(shader);
+            const auto pipeline = ComputePipeline::Create(context, { .Shader = shader });
+            ASSERT_TRUE(pipeline);
+
+            const SBufferCreateInfo inputInfo{
+                .Buffer = SBuffer(4 * sizeof(uint32_t)),
+                .Usage = EBufferUsage::UniformBuffer |
+                    EBufferUsage::StorageBuffer |
+                    EBufferUsage::TransferDst,
+                .AllocationInfo = { .PreferredFlags = EMemoryProperty::DeviceLocal }
+            };
+            const auto input = Buffer::Create(context, inputInfo);
+            const Ref<Buffer> output = StorageBuffer::Create(context, sizeof(uint32_t));
+            ASSERT_TRUE(input && output);
+
+            shader->BindConstantBuffer("constants", input);
+            shader->BindStorageBuffer("inputValues", input);
+            shader->BindStorageBuffer("outputValues", output);
+
+            const auto cmd = context->GetPrimaryCommandBuffer();
+            cmd->Begin();
+            pipeline->Bind(cmd);
+            cmd->Dispatch(1);
+            input->Fill(cmd, 1);
+            cmd->End();
+            cmd->Reset();
+        };
+        EXPECT_TRUE(context->RunRenderTaskAndWait(record));
+
+        const auto messages = errors.Get();
+        const auto isHazard = [](const std::string& message)
+        {
+            return message.find("hazard") != std::string::npos;
+        };
+        const auto reported = std::ranges::any_of(messages, isHazard);
+        return reported;
+    }
 }
 
 TEST(VulkanRenderGraphTest, SynchronizesBufferPassesAndLaterManualBarriers)
@@ -137,6 +194,9 @@ TEST(VulkanRenderGraphTest, SynchronizesBufferPassesAndLaterManualBarriers)
     };
     ASSERT_TRUE(context->RunRenderTaskAndWait(run));
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+
+    if (!ReportsMissingBarriers(context))
+        GTEST_SKIP() << "Requires Vulkan synchronization validation to check the barriers.";
 }
 
 TEST(VulkanRenderGraphTest, KeepsPlannedReadsAfterABarrierInsideAPass)
@@ -233,6 +293,9 @@ TEST(VulkanRenderGraphTest, KeepsPlannedReadsAfterABarrierInsideAPass)
     };
     ASSERT_TRUE(context->RunRenderTaskAndWait(run));
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+
+    if (!ReportsMissingBarriers(context))
+        GTEST_SKIP() << "Requires Vulkan synchronization validation to check the barriers.";
 }
 
 TEST(VulkanRenderGraphTest, SynchronizesARenderTargetWithACopy)
@@ -339,4 +402,7 @@ TEST(VulkanRenderGraphTest, SynchronizesARenderTargetWithACopy)
     };
     ASSERT_TRUE(context->RunRenderTaskAndWait(run));
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+
+    if (!ReportsMissingBarriers(context))
+        GTEST_SKIP() << "Requires Vulkan synchronization validation to check the barriers.";
 }
