@@ -12,6 +12,19 @@ namespace Elixir::Renderer
     {
         std::atomic<uint64_t> NextGraphGeneration{ 1 };
 
+        /** What an access does with the contents that a resource already has. */
+        enum class EPriorContents : uint8_t
+        {
+            /** Reads them, so they must exist. */
+            Required,
+
+            /** Keeps those that it does not overwrite. */
+            Preserved,
+
+            /** Replaces all of them. */
+            Discarded
+        };
+
         /** Passes that used the current contents of one resource. */
         struct SResourceUsage
         {
@@ -86,6 +99,44 @@ namespace Elixir::Renderer
                     EE_CORE_ERROR(
                         "Render graph: Pass '{}' declares a resource more than once. "
                         "Combine its reads, or declare only the write.",
+                        pass
+                    )
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /**
+         * @brief Checks that a render target is not also declared as an image access.
+         * @param pass Diagnostic pass name.
+         * @param parameters Resources used by the pass.
+         * @return False after logging an error.
+         */
+        bool CheckRenderTarget(
+            const std::string_view pass,
+            const SRGPassParameters& parameters
+        )
+        {
+            for (const auto& access : parameters.Images)
+            {
+                if (HasAnyFlags(access.Access, EResourceAccess::RenderTarget))
+                {
+                    EE_CORE_ERROR(
+                        "Render graph: Pass '{}' must declare its render target as "
+                        "SRGPassParameters::RenderTarget.",
+                        pass
+                    )
+                    return false;
+                }
+
+                if (parameters.RenderTarget &&
+                    parameters.RenderTarget->Image.Index == access.Image.Index)
+                {
+                    EE_CORE_ERROR(
+                        "Render graph: Pass '{}' also declares its render target as an "
+                        "image access.",
                         pass
                     )
                     return false;
@@ -303,8 +354,19 @@ namespace Elixir::Renderer
             }
         }
 
+        if (parameters.RenderTarget && !m_Resources.Find(parameters.RenderTarget->Image))
+        {
+            EE_CORE_ERROR(
+                "Render graph: Pass '{}' uses an invalid or foreign render target handle.",
+                name
+            )
+            m_Failed = true;
+            return {};
+        }
+
         if (!CheckDeclaredOnce(name, parameters.Images, &SRGImageAccess::Image) ||
-            !CheckDeclaredOnce(name, parameters.Buffers, &SRGBufferAccess::Buffer))
+            !CheckDeclaredOnce(name, parameters.Buffers, &SRGBufferAccess::Buffer) ||
+            !CheckRenderTarget(name, parameters))
         {
             m_Failed = true;
             return {};
@@ -339,6 +401,21 @@ namespace Elixir::Renderer
                 resource.Name,
                 *resource.Buffer,
                 access.Access
+            ))
+            {
+                m_Failed = true;
+                return {};
+            }
+        }
+
+        if (parameters.RenderTarget)
+        {
+            const auto& resource = m_Resources.Entries[parameters.RenderTarget->Image.Index];
+            if (!RenderGraphValidator::ValidateImageAccess(
+                name,
+                resource.Name,
+                *resource.Image,
+                EResourceAccess::RenderTarget
             ))
             {
                 m_Failed = true;
@@ -386,20 +463,21 @@ namespace Elixir::Renderer
 
             const auto recordAccess = [&](
                 const uint32_t resourceIndex,
-                const EResourceAccess access
+                const bool writes,
+                const EPriorContents prior
             )
             {
                 const auto& resource = entries[resourceIndex];
                 auto& usage = usages[resourceIndex];
 
-                const auto writes = Utils::IsWriteAccess(access);
-
                 if (usage.Writer.IsValid())
                 {
                     pass.Dependencies.push_back(usage.Writer);
-                    pass.Producers.push_back(usage.Writer);
+                    if (prior != EPriorContents::Discarded)
+                        pass.Producers.push_back(usage.Writer);
                 }
-                else if (!writes && resource.Contents == ERGInitialContents::None)
+                else if (prior == EPriorContents::Required &&
+                    resource.Contents == ERGInitialContents::None)
                 {
                     EE_CORE_ERROR(
                         "Render graph: Pass '{}' reads '{}' before its first write.",
@@ -425,13 +503,33 @@ namespace Elixir::Renderer
 
             for (const auto& access : pass.Parameters.Images)
             {
-                if (!recordAccess(access.Image.Index, access.Access))
+                const auto writes = Utils::IsWriteAccess(access.Access);
+                const auto prior = writes
+                    ? EPriorContents::Preserved
+                    : EPriorContents::Required;
+
+                if (!recordAccess(access.Image.Index, writes, prior))
                     return std::nullopt;
             }
 
             for (const auto& access : pass.Parameters.Buffers)
             {
-                if (!recordAccess(access.Buffer.Index, access.Access))
+                const auto writes = Utils::IsWriteAccess(access.Access);
+                const auto prior = writes
+                    ? EPriorContents::Preserved
+                    : EPriorContents::Required;
+
+                if (!recordAccess(access.Buffer.Index, writes, prior))
+                    return std::nullopt;
+            }
+
+            if (const auto& target = pass.Parameters.RenderTarget)
+            {
+                const auto prior = target->LoadAction == ELoadAction::Load
+                    ? EPriorContents::Required
+                    : EPriorContents::Discarded;
+
+                if (!recordAccess(target->Image.Index, true, prior))
                     return std::nullopt;
             }
 
@@ -549,6 +647,9 @@ namespace Elixir::Renderer
 
             for (const auto& access : pass.Parameters.Buffers)
                 planAccess(index, access.Buffer, access.Access);
+
+            if (const auto& target = pass.Parameters.RenderTarget)
+                planAccess(index, target->Image, EResourceAccess::RenderTarget);
         }
     }
 

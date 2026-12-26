@@ -400,6 +400,22 @@ namespace Elixir::Vulkan::Converters
         return VK_FORMAT_UNDEFINED;
     }
 
+    static VkAttachmentLoadOp GetLoadOp(const ELoadAction action)
+    {
+        switch (action)
+        {
+            case ELoadAction::Load:
+                return VK_ATTACHMENT_LOAD_OP_LOAD;
+            case ELoadAction::Clear:
+                return VK_ATTACHMENT_LOAD_OP_CLEAR;
+            case ELoadAction::NoAction:
+                return VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        }
+
+        EE_CORE_ASSERT(false, "Unknown ELoadAction!")
+        return VK_ATTACHMENT_LOAD_OP_LOAD;
+    }
+
     static VkImageLayout GetImageLayout(const EImageLayout layout)
     {
         switch (layout)

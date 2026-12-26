@@ -158,3 +158,12 @@ TEST(ConvertersTest_GetResourceAccess, CombinesAccesses)
         VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT
     );
 }
+
+TEST(ConvertersTest_GetLoadOp, ConvertsEachAction)
+{
+    using namespace Elixir::Vulkan;
+
+    EXPECT_EQ(Converters::GetLoadOp(ELoadAction::Load), VK_ATTACHMENT_LOAD_OP_LOAD);
+    EXPECT_EQ(Converters::GetLoadOp(ELoadAction::Clear), VK_ATTACHMENT_LOAD_OP_CLEAR);
+    EXPECT_EQ(Converters::GetLoadOp(ELoadAction::NoAction), VK_ATTACHMENT_LOAD_OP_DONT_CARE);
+}
