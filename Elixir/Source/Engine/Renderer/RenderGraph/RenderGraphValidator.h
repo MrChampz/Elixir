@@ -10,7 +10,8 @@ namespace Elixir::Renderer
      *
      * Each check logs the error it finds. A check returns true when it finds no error or when
      * validation is disabled, so a true result does not prove that the use is correct. The
-     * graph and its builder perform the checks that prevent crashes.
+     * graph and its builder always perform the checks that prevent crashes and those that
+     * barrier planning needs, such as missing accesses and duplicate declarations.
      *
      * The flag "RenderGraph.Validation" controls these checks.
      */
