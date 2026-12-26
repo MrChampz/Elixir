@@ -400,6 +400,10 @@ namespace Elixir::Vulkan::Converters
         return VK_FORMAT_UNDEFINED;
     }
 
+    /**
+     * @brief Converts a load action to the matching attachment load operation.
+     * @param action Load action to convert.
+     */
     static VkAttachmentLoadOp GetLoadOp(const ELoadAction action)
     {
         switch (action)
