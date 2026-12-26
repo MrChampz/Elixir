@@ -132,7 +132,7 @@ namespace Elixir::Vulkan::Initializers
             : layout;
         info.loadOp = Converters::GetLoadOp(loadAction);
         info.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        info.clearValue.color = {{ clearColor.r, clearColor.g, clearColor.b, clearColor.a }};
+        info.clearValue.color = Converters::GetClearColor(clearColor, image->GetFormat());
 
         return info;
     }
