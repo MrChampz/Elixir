@@ -196,6 +196,51 @@ namespace Elixir
 
     GENERATE_ENUM_CLASS_OPERATORS(EPipelineAccess)
 
+    /**
+     * @brief Describes where and how the GPU accesses a resource.
+     *
+     * Read accesses can be combined. A write access must be used alone.
+     * When adding a write access, also add it to Graphics::Utils::IsWriteAccess.
+     */
+    enum class EResourceAccess : uint32_t
+    {
+        None                = 0,
+
+        /** Any earlier access. Describes a resource whose previous use is not known. */
+        Unknown             = 1 << 0,
+
+        IndirectBuffer      = 1 << 1,
+        VertexBuffer        = 1 << 2,
+        IndexBuffer         = 1 << 3,
+        ConstantBuffer      = 1 << 4,
+
+        /** Sampled or storage reads in any graphics shader. */
+        ShaderReadGraphics  = 1 << 5,
+
+        /** Sampled or storage reads in a compute shader. */
+        ShaderReadCompute   = 1 << 6,
+
+        /** Storage writes in any graphics shader. The shader can also read the resource. */
+        ShaderWriteGraphics = 1 << 7,
+
+        /** Storage writes in a compute shader. The shader can also read the resource. */
+        ShaderWriteCompute  = 1 << 8,
+
+        /** Color output, including blending with the current contents. */
+        RenderTarget        = 1 << 9,
+
+        /** Depth and stencil tests that do not change the contents. */
+        DepthStencilRead    = 1 << 10,
+
+        /** Depth and stencil tests that can change the contents. */
+        DepthStencilWrite   = 1 << 11,
+
+        TransferSrc         = 1 << 12,
+        TransferDst         = 1 << 13
+    };
+
+    GENERATE_ENUM_CLASS_OPERATORS(EResourceAccess)
+
     enum class EIndexType
     {
         UInt16, UInt32
