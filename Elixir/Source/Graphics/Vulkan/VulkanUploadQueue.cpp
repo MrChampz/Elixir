@@ -17,9 +17,6 @@ namespace Elixir::Vulkan
 {
     namespace
     {
-        /** Time between checks for completed transfer batches while some are in flight. */
-        constexpr auto TRANSFER_RECYCLE_INTERVAL = std::chrono::milliseconds(2);
-
         /**
          * @brief Tell whether an upload can write the image on the transfer queue.
          * @param upload Destination, data, and final layout.
@@ -46,43 +43,14 @@ namespace Elixir::Vulkan
     VulkanUploadQueue::VulkanUploadQueue(const VulkanGraphicsContext& context)
       : m_GraphicsContext(context),
         m_StagingPool(CreateScope<VulkanStagingPool>(context)),
-        m_TransferRecorder(
-            context.GetTransferQueueFamily(),
-            context.GetGraphicsQueueFamily()
-        ),
-        m_GraphicsTimeline(context.GetDevice()),
-        m_TransferTimeline(context.GetDevice())
+        m_TransferLane(context, *m_StagingPool),
+        m_GraphicsTimeline(context.GetDevice())
     {
         EE_PROFILE_ZONE_SCOPED()
 
-        const auto device = m_GraphicsContext.GetDevice();
-
-        VkCommandPoolCreateInfo poolInfo = {};
-        poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-        poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-        poolInfo.queueFamilyIndex = m_GraphicsContext.GetTransferQueueFamily();
-
-        VK_CHECK_RESULT(
-            vkCreateCommandPool(
-                device,
-                &poolInfo,
-                nullptr,
-                &m_TransferPool
-            )
-        );
-
-        const bool isReady = m_GraphicsTimeline.IsValid() &&
-            m_TransferTimeline.IsValid() &&
-            m_TransferPool != VK_NULL_HANDLE;
-
-        if (!isReady)
-        {
-            m_IsStopping = true;
-            m_IsTransferThreadStopped = true;
-            return;
-        }
-
-        m_TransferThread = std::thread([this] { RunTransferThread(); });
+        const bool isReady = m_GraphicsTimeline.IsValid() && m_TransferLane.IsValid();
+        if (isReady)
+            m_TransferLane.Start();
     }
 
     VulkanUploadQueue::~VulkanUploadQueue()
@@ -92,14 +60,7 @@ namespace Elixir::Vulkan
         // The context waits for the device before it destroys this queue.
         m_GraphicsBatches.clear();
         m_AvailableGraphicsCommands.clear();
-        m_TransferBatches.clear();
-        m_AvailableTransferCommands.clear();
         m_StagingPool->Clear();
-
-        const auto device = m_GraphicsContext.GetDevice();
-
-        if (m_TransferPool != VK_NULL_HANDLE)
-            vkDestroyCommandPool(device, m_TransferPool, nullptr);
     }
 
     SSyncPoint VulkanUploadQueue::Upload(const SBufferUpload& upload)
@@ -136,7 +97,7 @@ namespace Elixir::Vulkan
         request.Size = upload.Data.size();
         request.Staging = std::move(staging);
 
-        return PublishTransfer(std::move(request));
+        return m_TransferLane.Publish(std::move(request));
     }
 
     SSyncPoint VulkanUploadQueue::Upload(const SBufferFill& fill)
@@ -172,7 +133,7 @@ namespace Elixir::Vulkan
         // A fill to the end of the buffer leaves out an incomplete last value.
         request.Size = size / sizeof(fill.Value) * sizeof(fill.Value);
 
-        return PublishTransfer(std::move(request));
+        return m_TransferLane.Publish(std::move(request));
     }
 
     SSyncPoint VulkanUploadQueue::Upload(const SImageUpload& upload)
@@ -224,7 +185,7 @@ namespace Elixir::Vulkan
         // The image is new, so no recorded command reads its tracked layout yet.
         image->m_Layout = upload.FinalLayout;
 
-        return PublishTransfer(std::move(request));
+        return m_TransferLane.Publish(std::move(request));
     }
 
     bool VulkanUploadQueue::Upload(RecordFunction record)
@@ -301,21 +262,21 @@ namespace Elixir::Vulkan
     {
         return {
             .Graphics = { EQueueType::Graphics, m_NextGraphicsValue.load() - 1 },
-            .Transfer = { EQueueType::Transfer, m_NextTransferValue.load() - 1 },
+            .Transfer = m_TransferLane.GetLastPublishedSyncPoint(),
         };
     }
 
     bool VulkanUploadQueue::IsReached(const SUploadSyncPoints& syncPoints) const
     {
         return m_GraphicsTimeline.GetReachedValue() >= syncPoints.Graphics.Value &&
-            m_TransferTimeline.GetReachedValue() >= syncPoints.Transfer.Value;
+            m_TransferLane.GetTimeline().GetReachedValue() >= syncPoints.Transfer.Value;
     }
 
     void VulkanUploadQueue::WaitFor(const SUploadSyncPoints& syncPoints)
     {
         EE_PROFILE_ZONE_SCOPED()
 
-        m_TransferTimeline.Wait(syncPoints.Transfer.Value);
+        m_TransferLane.GetTimeline().Wait(syncPoints.Transfer.Value);
 
         // Work published during a frame is submitted after it, so it cannot be waited for.
         if (syncPoints.Graphics.Value > m_SubmittedGraphicsValue)
@@ -357,82 +318,30 @@ namespace Elixir::Vulkan
     {
         EE_PROFILE_ZONE_SCOPED()
 
-        std::vector<SImageAcquire> acquires;
-        uint64_t target = 0;
-        {
-            std::unique_lock lock(m_TransferMutex);
-
-            target = m_NextTransferValue.load() - 1;
-
-            acquires.swap(m_PendingAcquires);
-            m_PreparedAcquires = acquires;
-
-            // The transfer thread records quickly, so wait for it on the CPU.
-            while (m_SubmittedTransferValue < target && !m_IsTransferThreadStopped)
-            {
-                m_TransferSubmitted.wait(lock);
-            }
-        }
+        const auto dependencies = m_TransferLane.PrepareGraphicsSubmit();
 
         SGraphicsSubmitPrefix prefix;
-        if (target > VulkanUploadTimeline::COMPLETED_VALUE)
-            prefix.TransferValue = target;
+        prefix.TransferValue = dependencies.Value;
 
-        const bool isSameFamily = m_GraphicsContext.GetTransferQueueFamily() ==
-            m_GraphicsContext.GetGraphicsQueueFamily();
-
-        if (isSameFamily)
-        {
-            // Successful batches already moved their images to the final layout.
-            const auto isUploaded = [this](const SImageAcquire& acquire)
-            {
-                return !m_TransferTimeline.IsFailed(acquire.Value);
-            };
-
-            std::erase_if(acquires, isUploaded);
-        }
-
-        if (!acquires.empty())
-            prefix.Acquires = RecordAcquires(acquires);
+        if (!dependencies.Acquires.empty())
+            prefix.Acquires = RecordAcquires(dependencies.Acquires);
 
         return prefix;
     }
 
     void VulkanUploadQueue::RestoreAcquires()
     {
-        std::scoped_lock lock(m_TransferMutex);
-        m_PendingAcquires.insert(
-            m_PendingAcquires.begin(),
-            m_PreparedAcquires.begin(),
-            m_PreparedAcquires.end()
-        );
-        m_PreparedAcquires.clear();
+        m_TransferLane.RestoreAcquires();
     }
 
     bool VulkanUploadQueue::HasPendingAcquire(const VkImage image) const
     {
-        const auto hasImage = [image](const std::vector<SImageAcquire>& acquires)
-        {
-            const auto acquire = std::ranges::find(acquires, image, &SImageAcquire::Image);
-            return acquire != acquires.end();
-        };
-
-        std::scoped_lock lock(m_TransferMutex);
-        return hasImage(m_PendingAcquires) || hasImage(m_PreparedAcquires);
+        return m_TransferLane.HasPendingAcquire(image);
     }
 
     void VulkanUploadQueue::ForgetImage(const VkImage image)
     {
-        if (image == VK_NULL_HANDLE) return;
-
-        const auto isSameImage = [image](const SImageAcquire& acquire)
-        {
-            return acquire.Image == image;
-        };
-
-        std::scoped_lock lock(m_TransferMutex);
-        std::erase_if(m_PendingAcquires, isSameImage);
-        std::erase_if(m_PreparedAcquires, isSameImage);
+        m_TransferLane.ForgetImage(image);
     }
 
     void VulkanUploadQueue::RecycleCommand(Ref<CommandBuffer> command)
@@ -460,15 +369,7 @@ namespace Elixir::Vulkan
             )
         }
 
-        {
-            std::scoped_lock lock(m_TransferMutex);
-            m_IsStopping = true;
-        }
-
-        m_TransferPublished.notify_all();
-
-        if (m_TransferThread.joinable())
-            m_TransferThread.join();
+        m_TransferLane.Shutdown();
     }
 
     void VulkanUploadQueue::ReleaseAfterIdle()
@@ -479,15 +380,7 @@ namespace Elixir::Vulkan
                 m_WaitersFinished.wait(lock);
         }
 
-        // Releasing staging buffers queues their destruction with the context.
-        for (auto& batch : m_TransferBatches)
-        {
-            for (auto& staging : batch.Staging)
-                m_StagingPool->Recycle(std::move(staging));
-        }
-
-        m_TransferBatches.clear();
-
+        m_TransferLane.ReleaseAfterIdle();
         RecycleGraphicsBatches();
         m_StagingPool->Clear();
     }
@@ -522,39 +415,6 @@ namespace Elixir::Vulkan
         m_PendingGraphics.push_back(std::move(request));
 
         return { EQueueType::Graphics, m_PendingGraphicsBatchValue };
-    }
-
-    SSyncPoint VulkanUploadQueue::PublishTransfer(STransferRequest request)
-    {
-        SSyncPoint point;
-
-        {
-            std::scoped_lock lock(m_TransferMutex);
-            if (m_IsStopping)
-            {
-                EE_CORE_ERROR("Could not upload because the upload queue stopped.")
-                return {};
-            }
-
-            if (m_PendingTransferBatchValue == 0)
-                m_PendingTransferBatchValue = m_NextTransferValue.fetch_add(1);
-
-            if (request.Kind == ETransferKind::CopyImage)
-            {
-                m_PendingAcquires.push_back({
-                    .Value = m_PendingTransferBatchValue,
-                    .Image = request.Image,
-                    .Range = request.ImageRange,
-                    .FinalLayout = request.FinalLayout,
-                });
-            }
-
-            m_PendingTransfer.push_back(std::move(request));
-            point = { EQueueType::Transfer, m_PendingTransferBatchValue };
-        }
-
-        m_TransferPublished.notify_one();
-        return point;
     }
 
     void VulkanUploadQueue::SubmitGraphics(
@@ -766,7 +626,7 @@ namespace Elixir::Vulkan
             barrier.image = acquire.Image;
             barrier.subresourceRange = acquire.Range;
 
-            if (m_TransferTimeline.IsFailed(acquire.Value))
+            if (m_TransferLane.GetTimeline().IsFailed(acquire.Value))
             {
                 // The transfer queue never owned the image, so only set its layout.
                 barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -794,165 +654,10 @@ namespace Elixir::Vulkan
         return command;
     }
 
-    void VulkanUploadQueue::RunTransferThread()
-    {
-        EE_PROFILE_SET_THREAD_NAME("Upload Thread")
-
-        std::unique_lock lock(m_TransferMutex);
-        while (true)
-        {
-            const auto hasWork = [this]
-            {
-                return m_IsStopping || !m_PendingTransfer.empty();
-            };
-
-            if (m_TransferBatches.empty())
-                m_TransferPublished.wait(lock, hasWork);
-            else
-                m_TransferPublished.wait_for(lock, TRANSFER_RECYCLE_INTERVAL, hasWork);
-
-            if (m_PendingTransfer.empty())
-            {
-                if (m_IsStopping)
-                    break;
-
-                lock.unlock();
-                RecycleTransferBatches();
-                lock.lock();
-
-                continue;
-            }
-
-            std::vector<STransferRequest> requests;
-            requests.swap(m_PendingTransfer);
-
-            const auto value = std::exchange(m_PendingTransferBatchValue, 0);
-            lock.unlock();
-
-            RecycleTransferBatches();
-            SubmitTransfer(std::move(requests), value);
-
-            lock.lock();
-            m_SubmittedTransferValue = value;
-            m_TransferSubmitted.notify_all();
-        }
-
-        m_IsTransferThreadStopped = true;
-        m_TransferSubmitted.notify_all();
-    }
-
-    void VulkanUploadQueue::SubmitTransfer(
-        std::vector<STransferRequest> requests,
-        const uint64_t value
-    )
-    {
-        EE_PROFILE_ZONE_SCOPED()
-        EE_PROFILE_ZONE_VALUE((uint64_t)requests.size())
-
-        STransferBatch batch;
-        batch.Value = value;
-        batch.Command = AcquireTransferCommand();
-
-        if (batch.Command == VK_NULL_HANDLE)
-        {
-            m_TransferTimeline.Fail(value);
-            return;
-        }
-
-        VkCommandBufferBeginInfo beginInfo = {};
-        beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-        beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-
-        auto result = vkBeginCommandBuffer(batch.Command, &beginInfo);
-        if (result == VK_SUCCESS)
-        {
-            m_TransferRecorder.Record(batch.Command, requests);
-            result = vkEndCommandBuffer(batch.Command);
-        }
-
-        for (auto& request : requests)
-        {
-            if (request.Staging)
-                batch.Staging.push_back(std::move(request.Staging));
-        }
-
-        VkCommandBufferSubmitInfo commandInfo = {};
-        commandInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
-        commandInfo.commandBuffer = batch.Command;
-
-        VkSemaphoreSubmitInfo signal = {};
-        signal.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-        signal.semaphore = m_TransferTimeline.GetSemaphore();
-        signal.value = value;
-        signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-
-        VkSubmitInfo2 submitInfo = {};
-        submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
-        submitInfo.commandBufferInfoCount = 1;
-        submitInfo.pCommandBufferInfos = &commandInfo;
-        submitInfo.signalSemaphoreInfoCount = 1;
-        submitInfo.pSignalSemaphoreInfos = &signal;
-
-        if (result == VK_SUCCESS)
-        {
-            EE_PROFILE_ZONE_SCOPED_NAMED("Transfer Queue Submit")
-            std::scoped_lock queueLock(m_GraphicsContext.GetQueueMutex(EQueueType::Transfer));
-            result = vkQueueSubmit2(
-                m_GraphicsContext.GetTransferQueue(),
-                1,
-                &submitInfo,
-                VK_NULL_HANDLE
-            );
-        }
-
-        if (result != VK_SUCCESS)
-        {
-            EE_CORE_ERROR("Transfer upload failed: {0}.", Utils::GetErrorString(result))
-            m_TransferTimeline.Fail(value);
-        }
-        else
-        {
-            GraphicsStats::RecordUploadSubmit();
-        }
-
-        m_TransferBatches.push_back(std::move(batch));
-    }
-
-    VkCommandBuffer VulkanUploadQueue::AcquireTransferCommand()
-    {
-        if (!m_AvailableTransferCommands.empty())
-        {
-            const auto command = m_AvailableTransferCommands.back();
-            m_AvailableTransferCommands.pop_back();
-            return command;
-        }
-
-        VkCommandBufferAllocateInfo allocInfo = {};
-        allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        allocInfo.commandPool = m_TransferPool;
-        allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        allocInfo.commandBufferCount = 1;
-
-        VkCommandBuffer command = VK_NULL_HANDLE;
-        const auto result = vkAllocateCommandBuffers(
-            m_GraphicsContext.GetDevice(),
-            &allocInfo,
-            &command
-        );
-
-        if (result != VK_SUCCESS)
-        {
-            EE_CORE_ERROR("Upload command buffer failed: {0}.", Utils::GetErrorString(result))
-            return VK_NULL_HANDLE;
-        }
-
-        return command;
-    }
-
     const VulkanUploadTimeline& VulkanUploadQueue::SelectTimeline(const EQueueType queue) const
     {
         return queue == EQueueType::Transfer
-            ? m_TransferTimeline
+            ? m_TransferLane.GetTimeline()
             : m_GraphicsTimeline;
     }
 
@@ -984,21 +689,4 @@ namespace Elixir::Vulkan
         });
     }
 
-    void VulkanUploadQueue::RecycleTransferBatches()
-    {
-        const auto reached = m_TransferTimeline.GetReachedValue();
-        std::erase_if(m_TransferBatches, [this, reached](STransferBatch& batch)
-        {
-            if (batch.Value > reached)
-                return false;
-
-            vkResetCommandBuffer(batch.Command, 0);
-            m_AvailableTransferCommands.push_back(batch.Command);
-
-            for (auto& staging : batch.Staging)
-                m_StagingPool->Recycle(std::move(staging));
-
-            return true;
-        });
-    }
 }

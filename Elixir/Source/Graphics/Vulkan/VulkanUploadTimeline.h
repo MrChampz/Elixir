@@ -20,6 +20,9 @@ namespace Elixir::Vulkan
         /** First value of the timeline, so a point with this value is always complete. */
         static constexpr uint64_t COMPLETED_VALUE = 1;
 
+        /** First value that a batch can signal. */
+        static constexpr uint64_t FIRST_VALUE = COMPLETED_VALUE + 1;
+
         /**
          * @brief Create the timeline semaphore.
          * @param device Device that owns the semaphore; must outlive this object.
