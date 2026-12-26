@@ -14,7 +14,13 @@ namespace Elixir::Renderer
         RGExecutionFunc Execute;
 
         /** Earlier passes with RAW, WAR, or WAW hazards on the same resource. */
-        std::vector<RGPassHandle> Dependencies;
+        std::vector<SRGPassHandle> Dependencies;
+
+        /**
+         * Barriers that this pass needs before it executes. Empty for culled passes.
+         * The graph only plans them: callbacks must still record their own barriers.
+         */
+        std::vector<SRGBarrier> Barriers;
 
         /** Whether execution skips this pass because no output needs its results. */
         bool Culled = false;
@@ -40,14 +46,14 @@ namespace Elixir::Renderer
          * @param handle Image handle belonging to this graph and pass.
          * @return The image, or null after logging an error.
          */
-        Ref<Image> GetImage(RGImageHandle handle) const;
+        Ref<Image> GetImage(SRGImageHandle handle) const;
 
         /**
          * @brief Resolves a buffer declared by this pass.
          * @param handle Buffer handle belonging to this graph and pass.
          * @return The buffer, or null after logging an error.
          */
-        Ref<Buffer> GetBuffer(RGBufferHandle handle) const;
+        Ref<Buffer> GetBuffer(SRGBufferHandle handle) const;
 
         RenderGraphPassContext(const RenderGraphPassContext&) = delete;
         RenderGraphPassContext& operator=(const RenderGraphPassContext&) = delete;
@@ -136,14 +142,14 @@ namespace Elixir::Renderer
              * @param handle Image handle to resolve.
              * @return The resource, or null for an invalid, foreign, or buffer handle.
              */
-            const SResource* Find(RGImageHandle handle) const;
+            const SResource* Find(SRGImageHandle handle) const;
 
             /**
              * @brief Finds a registered buffer.
              * @param handle Buffer handle to resolve.
              * @return The resource, or null for an invalid, foreign, or image handle.
              */
-            const SResource* Find(RGBufferHandle handle) const;
+            const SResource* Find(SRGBufferHandle handle) const;
         };
 
         /**

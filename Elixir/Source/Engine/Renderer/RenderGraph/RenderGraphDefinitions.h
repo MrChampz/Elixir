@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Engine/Core/Handle.h>
+#include <Engine/Graphics/GraphicsTypes.h>
 
 namespace Elixir
 {
@@ -14,13 +15,13 @@ namespace Elixir::Renderer
     struct SRGPass;
 
     /** Identifies an image registered in one render graph. */
-    using RGImageHandle = SHandle<Image>;
+    using SRGImageHandle = SHandle<Image>;
 
     /** Identifies a buffer registered in one render graph. */
-    using RGBufferHandle = SHandle<Buffer>;
+    using SRGBufferHandle = SHandle<Buffer>;
 
     /** Identifies a pass declared in one render graph. */
-    using RGPassHandle = SHandle<SRGPass>;
+    using SRGPassHandle = SHandle<SRGPass>;
 
     /** Records one pass. */
     using RGExecutionFunc = std::function<void(const RenderGraphPassContext&)>;
@@ -33,22 +34,6 @@ namespace Elixir::Renderer
 
         /** The resource has no usable contents until a pass writes to it. */
         None
-    };
-
-    /** @brief Declares how a pass accesses a whole resource. */
-    enum class ERGAccess : uint8_t
-    {
-        /** Uses the current contents without changing them. */
-        Read,
-
-        /**
-         * Replaces all prior contents. Earlier passes that only produced those contents
-         * may be culled, so use ReadWrite when any part of them must remain.
-         */
-        Write,
-
-        /** Preserves prior contents, including attachment loads and partial writes. */
-        ReadWrite
     };
 
     /** @brief Controls whether a pass may be removed when its results are unused. */
@@ -64,15 +49,19 @@ namespace Elixir::Renderer
     /** @brief Declares how a pass uses a registered image. */
     struct SRGImageAccess
     {
-        RGImageHandle Image;
-        ERGAccess Access = ERGAccess::Read;
+        SRGImageHandle Image;
+
+        /** GPU access made by the pass. Every pass must set it. */
+        EResourceAccess Access = EResourceAccess::None;
     };
 
     /** @brief Declares how a pass uses a registered buffer. */
     struct SRGBufferAccess
     {
-        RGBufferHandle Buffer;
-        ERGAccess Access = ERGAccess::Read;
+        SRGBufferHandle Buffer;
+
+        /** GPU access made by the pass. Every pass must set it. */
+        EResourceAccess Access = EResourceAccess::None;
     };
 
     /** @brief Lists every graph resource used by a pass, once per resource. */
@@ -80,5 +69,18 @@ namespace Elixir::Renderer
     {
         std::vector<SRGImageAccess> Images;
         std::vector<SRGBufferAccess> Buffers;
+    };
+
+    /** @brief Orders the accesses to one resource before a pass executes. */
+    struct SRGBarrier
+    {
+        /** Image or buffer whose accesses are ordered. */
+        std::variant<SRGImageHandle, SRGBufferHandle> Resource;
+
+        /** Accesses that must finish first. */
+        EResourceAccess Before = EResourceAccess::Unknown;
+
+        /** Accesses that must wait, including those of later passes that only read. */
+        EResourceAccess After = EResourceAccess::None;
     };
 }
