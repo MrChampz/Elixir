@@ -180,17 +180,23 @@ TEST_F(VulkanImageTest, DepthImagesWithoutAttachmentUsageAreUploadedWithoutValid
     for (size_t index = 0; index < depths.size(); ++index)
         depths[index] = static_cast<float>(index) / depths.size();
 
-    const auto depth = Image::Create(Context, {
-        .Width = 4, .Height = 4, .Format = EImageFormat::D32_SFLOAT,
-        .Usage = EImageUsage::Sampled,
-        .InitialLayout = EImageLayout::ShaderReadOnly,
-        .InitialData = depths.data(),
-    });
-    const auto depthStencil = Image::Create(Context, {
-        .Width = 4, .Height = 4, .Format = EImageFormat::D32_SFLOAT_S8_UINT,
-        .Usage = EImageUsage::Sampled,
-        .InitialLayout = EImageLayout::ShaderReadOnly,
-    });
+    const auto depth = Image::Create(
+        Context,
+        {
+            .Width = 4, .Height = 4, .Format = EImageFormat::D32_SFLOAT,
+            .Usage = EImageUsage::Sampled,
+            .InitialLayout = EImageLayout::ShaderReadOnly,
+            .InitialData = depths.data(),
+        }
+    );
+    const auto depthStencil = Image::Create(
+        Context,
+        {
+            .Width = 4, .Height = 4, .Format = EImageFormat::D32_SFLOAT_S8_UINT,
+            .Usage = EImageUsage::Sampled,
+            .InitialLayout = EImageLayout::ShaderReadOnly,
+        }
+    );
     const auto pixels = depth ? ReadMip(depth, 0) : std::vector<uint8_t>{};
     destroyMessenger(instance, messenger, nullptr);
 
@@ -205,10 +211,14 @@ TEST_F(VulkanImageTest, DepthImagesWithoutAttachmentUsageAreUploadedWithoutValid
 
 TEST_F(VulkanImageTest, ColorFormatsCannotBeDepthStencilAttachments)
 {
-    EXPECT_FALSE(Image::Create(Context, {
-        .Width = 4, .Height = 4, .Format = EImageFormat::R8G8B8A8_UNORM,
-        .Usage = EImageUsage::DepthStencilAttachment,
-    }));
+    const auto image = Image::Create(
+        Context,
+        {
+            .Width = 4, .Height = 4, .Format = EImageFormat::R8G8B8A8_UNORM,
+            .Usage = EImageUsage::DepthStencilAttachment,
+        }
+    );
+    EXPECT_FALSE(image);
 }
 
 TEST_F(VulkanImageTest, DepthDataIsUploadedOnTheGraphicsQueue)
