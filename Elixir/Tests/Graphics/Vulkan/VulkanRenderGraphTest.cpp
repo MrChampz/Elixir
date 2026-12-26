@@ -10,6 +10,7 @@ using namespace testing;
 #include <Graphics/Vulkan/VulkanCommandBuffer.h>
 #include <Graphics/Vulkan/VulkanImage.h>
 
+#include "HostReadback.h"
 #include "ValidationErrors.h"
 #include "VulkanTestContext.h"
 
@@ -226,6 +227,7 @@ TEST(VulkanRenderGraphTest, SynchronizesBufferPassesAndLaterManualBarriers)
         output->Barrier(cmd, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
         input->Copy(cmd, inputReadback);
         output->Copy(cmd, outputReadback);
+        MakeCopiesVisibleToHost(cmd);
         cmd->Flush();
 
         EXPECT_EQ(ReadFirstValue(outputReadback), 42u);
@@ -325,6 +327,7 @@ TEST(VulkanRenderGraphTest, KeepsPlannedReadsAfterABarrierInsideAPass)
         input->Fill(cmd, 5);
         output->Barrier(cmd, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
         output->Copy(cmd, outputReadback);
+        MakeCopiesVisibleToHost(cmd);
         cmd->Flush();
 
         EXPECT_EQ(ReadFirstValue(inputReadback), 21u);
@@ -406,6 +409,7 @@ TEST(VulkanRenderGraphTest, SynchronizesARenderTargetWithACopy)
         const auto cmd = context->GetPrimaryCommandBuffer();
         cmd->Begin();
         graph->Execute(cmd);
+        MakeCopiesVisibleToHost(cmd);
         cmd->Flush();
 
         EXPECT_EQ(image->GetLayout(), EImageLayout::General);
@@ -464,6 +468,7 @@ TEST(VulkanRenderGraphTest, ClearsAndLoadsARenderTarget)
         const auto cmd = context->GetPrimaryCommandBuffer();
         cmd->Begin();
         graph->Execute(cmd);
+        MakeCopiesVisibleToHost(cmd);
         cmd->Flush();
 
         EXPECT_EQ(ReadFirstValue(readback), 0xff00ff00u);

@@ -10,6 +10,7 @@ using namespace testing;
 
 #include <glm/gtc/packing.hpp>
 
+#include "HostReadback.h"
 #include "VulkanTestContext.h"
 
 using namespace Elixir::Vulkan;
@@ -78,6 +79,7 @@ namespace
                 1,
                 &region
             );
+            MakeCopiesVisibleToHost(cmd);
             cmd->Flush();
         };
         EXPECT_TRUE(context->RunRenderTaskAndWait(copy));
