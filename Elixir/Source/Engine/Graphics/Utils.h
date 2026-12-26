@@ -324,25 +324,27 @@ namespace Elixir::Graphics::Utils
         return EImageLayout::Undefined;
     }
 
-    static EImageAspect CalculateImageAspect(const EImageUsage usage, const EImageFormat format)
-	{
-		if (usage & EImageUsage::DepthStencilAttachment)
-		{
-			switch (format)
-			{
-			case EImageFormat::D16_UNORM:
-			case EImageFormat::D32_SFLOAT:
-			case EImageFormat::X8_D24_UNORM_PACK32:
-				return EImageAspect::Depth;
-			case EImageFormat::D24_UNORM_S8_UINT:
-			case EImageFormat::D32_SFLOAT_S8_UINT:
-				return EImageAspect::Depth | EImageAspect::Stencil;
-			default:
-			    EE_CORE_ASSERT(false, "Unknown depth ImageFormat!");
-				break;
-			}
-		}
-
-		return EImageAspect::Color;
-	}
+    /**
+     * @brief Get the aspects stored by an image format.
+     *
+     * The aspects depend only on the format. How the image is used does not change them.
+     *
+     * @param format Pixel or compressed-block format.
+     * @return Depth, depth and stencil, or color for every other format.
+     */
+    static EImageAspect CalculateImageAspect(const EImageFormat format)
+    {
+        switch (format)
+        {
+            case EImageFormat::D16_UNORM:
+            case EImageFormat::D32_SFLOAT:
+            case EImageFormat::X8_D24_UNORM_PACK32:
+                return EImageAspect::Depth;
+            case EImageFormat::D24_UNORM_S8_UINT:
+            case EImageFormat::D32_SFLOAT_S8_UINT:
+                return EImageAspect::Depth | EImageAspect::Stencil;
+            default:
+                return EImageAspect::Color;
+        }
+    }
 }

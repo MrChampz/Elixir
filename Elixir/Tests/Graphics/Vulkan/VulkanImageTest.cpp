@@ -37,10 +37,9 @@ class VulkanImageTest : public testing::Test
             const auto layout = image->GetLayout();
             image->Transition(cmd, EImageLayout::TransferSrc);
             VkBufferImageCopy region{};
-            const VkImageAspectFlags aspect = image->GetAspect() == EImageAspect::Depth
-                ? VK_IMAGE_ASPECT_DEPTH_BIT
-                : VK_IMAGE_ASPECT_COLOR_BIT;
-            region.imageSubresource = { aspect, level, layer, 1 };
+            region.imageSubresource = {
+                Converters::GetImageAspect(image->GetAspect()), level, layer, 1
+            };
             const auto extent = image->GetMipExtent(level);
             region.imageExtent = { extent.Width, extent.Height, extent.Depth };
             vkCmdCopyImageToBuffer(
@@ -140,6 +139,86 @@ TEST_F(VulkanImageTest, DepthImagesUseTheSameBackend)
         EXPECT_EQ(image->GetLayout(), info.InitialLayout);
         EXPECT_EQ(image->GetAspect(), stencil ? EImageAspect::Depth | EImageAspect::Stencil : EImageAspect::Depth);
     }
+}
+
+TEST_F(VulkanImageTest, DepthImagesWithoutAttachmentUsageAreUploadedWithoutValidationErrors)
+{
+    const auto instance = static_cast<VulkanGraphicsContext*>(Context)->GetInstance();
+    const auto createMessenger = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(
+        instance,
+        "vkCreateDebugUtilsMessengerEXT"
+    );
+    const auto destroyMessenger = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(
+        instance,
+        "vkDestroyDebugUtilsMessengerEXT"
+    );
+    if (!createMessenger || !destroyMessenger)
+        GTEST_SKIP() << "Requires Vulkan validation messages.";
+
+    std::vector<std::string> errors;
+    VkDebugUtilsMessengerCreateInfoEXT messengerInfo{
+        VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT
+    };
+    messengerInfo.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+    messengerInfo.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
+    messengerInfo.pUserData = &errors;
+    messengerInfo.pfnUserCallback = [](
+        VkDebugUtilsMessageSeverityFlagBitsEXT,
+        VkDebugUtilsMessageTypeFlagsEXT,
+        const VkDebugUtilsMessengerCallbackDataEXT* data,
+        void* userData
+    ) -> VkBool32
+    {
+        static_cast<std::vector<std::string>*>(userData)->emplace_back(data->pMessage);
+        return VK_FALSE;
+    };
+
+    VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
+    ASSERT_EQ(createMessenger(instance, &messengerInfo, nullptr, &messenger), VK_SUCCESS);
+
+    std::array<float, 16> depths;
+    for (size_t index = 0; index < depths.size(); ++index)
+        depths[index] = static_cast<float>(index) / depths.size();
+
+    const auto depth = Image::Create(
+        Context,
+        {
+            .Width = 4, .Height = 4, .Format = EImageFormat::D32_SFLOAT,
+            .Usage = EImageUsage::Sampled,
+            .InitialLayout = EImageLayout::ShaderReadOnly,
+            .InitialData = depths.data(),
+        }
+    );
+    const auto depthStencil = Image::Create(
+        Context,
+        {
+            .Width = 4, .Height = 4, .Format = EImageFormat::D32_SFLOAT_S8_UINT,
+            .Usage = EImageUsage::Sampled,
+            .InitialLayout = EImageLayout::ShaderReadOnly,
+        }
+    );
+    const auto pixels = depth ? ReadMip(depth, 0) : std::vector<uint8_t>{};
+    destroyMessenger(instance, messenger, nullptr);
+
+    ASSERT_TRUE(depth && depthStencil);
+    EXPECT_EQ(depth->GetAspect(), EImageAspect::Depth);
+    EXPECT_EQ(depthStencil->GetAspect(), EImageAspect::Depth | EImageAspect::Stencil);
+    ASSERT_EQ(pixels.size(), sizeof(depths));
+    EXPECT_EQ(std::memcmp(pixels.data(), depths.data(), sizeof(depths)), 0);
+    for (const auto& error : errors)
+        ADD_FAILURE() << error;
+}
+
+TEST_F(VulkanImageTest, ColorFormatsCannotBeDepthStencilAttachments)
+{
+    const auto image = Image::Create(
+        Context,
+        {
+            .Width = 4, .Height = 4, .Format = EImageFormat::R8G8B8A8_UNORM,
+            .Usage = EImageUsage::DepthStencilAttachment,
+        }
+    );
+    EXPECT_FALSE(image);
 }
 
 TEST_F(VulkanImageTest, DepthDataIsUploadedOnTheGraphicsQueue)

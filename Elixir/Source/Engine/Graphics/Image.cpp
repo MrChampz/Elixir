@@ -310,6 +310,13 @@ namespace Elixir
             return nullptr;
         }
 
+        if ((info.Usage & EImageUsage::DepthStencilAttachment) &&
+            Utils::CalculateImageAspect(info.Format) == EImageAspect::Color)
+        {
+            EE_CORE_ERROR("A depth/stencil attachment requires a depth format.")
+            return nullptr;
+        }
+
         if (info.InitialLayout == EImageLayout::PreInitialized)
         {
             EE_CORE_ERROR("PreInitialized is not a final layout for an image created by upload.")
@@ -414,7 +421,7 @@ namespace Elixir
           m_Layout(EImageLayout::Undefined),
           m_Format(info.Format),
           m_Usage(info.Usage),
-          m_Aspect(Utils::CalculateImageAspect(info.Usage, info.Format)),
+          m_Aspect(Utils::CalculateImageAspect(info.Format)),
           m_Extent(info.Width, info.Height, info.Depth),
           m_MipLevels(info.MipLevels),
           m_ArrayLayers(info.ArrayLayers),
