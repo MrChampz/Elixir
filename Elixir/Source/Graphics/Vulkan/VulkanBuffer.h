@@ -10,6 +10,21 @@ namespace Elixir::Vulkan
 {
     VkBuffer TryToGetVulkanBuffer(const Buffer* buffer);
 
+    /**
+     * @brief Updates the uses that the next Buffer::Barrier call waits for.
+     *
+     * A write replaces the earlier uses. A read adds to them.
+     *
+     * @param buffer Vulkan buffer whose barrier was recorded.
+     * @param stages Pipeline stages that use the buffer.
+     * @param accesses Memory accesses that those stages make.
+     */
+    void SetVulkanBufferState(
+        Buffer* buffer,
+        VkPipelineStageFlags2 stages,
+        VkAccessFlags2 accesses
+    );
+
     template <class Base>
     class VulkanBaseBuffer : public Base
     {
@@ -42,6 +57,16 @@ namespace Elixir::Vulkan
             return m_Buffer != VK_NULL_HANDLE;
         }
 
+        /**
+         * @brief Updates the uses that the next barrier waits for.
+         *
+         * A write replaces the earlier uses. A read adds to them.
+         *
+         * @param stages Pipeline stages that use the buffer.
+         * @param accesses Memory accesses that those stages make.
+         */
+        void SetPipelineState(VkPipelineStageFlags2 stages, VkAccessFlags2 accesses);
+
         [[nodiscard]] VkBuffer GetVulkanBuffer() const { return m_Buffer; }
         [[nodiscard]] const VkDescriptorBufferInfo& GetVulkanDescriptorInfo() const
         {
@@ -63,18 +88,12 @@ namespace Elixir::Vulkan
         virtual void CreateDescriptorInfo();
 
         /**
-         * @brief Store the pipeline state that the next barrier waits for.
-         * @param stage Pipeline stages that use the buffer.
-         * @param access Accesses that those stages perform.
+         * Stages and accesses of the last write and of every read after it. Barriers after a
+         * read also wait for the write, because MoltenVK does not chain two barriers when the
+         * stage between them is idle.
          */
-        void SetPipelineState(EPipelineStage stage, EPipelineAccess access);
-
-        /**
-         * Stages and accesses of the last write. Barriers after a read also wait for them,
-         * because MoltenVK does not chain two barriers when the stage between them is idle.
-         */
-        EPipelineStage m_LastWriteStage = EPipelineStage::None;
-        EPipelineAccess m_LastWriteAccess = EPipelineAccess::None;
+        VkPipelineStageFlags2 m_PipelineStage = VK_PIPELINE_STAGE_2_NONE;
+        VkAccessFlags2 m_PipelineAccess = VK_ACCESS_2_NONE;
 
         VkBuffer m_Buffer = VK_NULL_HANDLE;
         VkDescriptorBufferInfo m_DescriptorInfo{};

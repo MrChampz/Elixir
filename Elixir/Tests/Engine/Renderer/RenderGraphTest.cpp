@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <Engine/Graphics/Buffer.h>
+#include <Engine/Graphics/CommandBuffer.h>
 #include <Engine/Graphics/Image.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphValidator.h>
@@ -137,6 +138,79 @@ namespace
         MOCK_METHOD(void, Destroy, (), (override));
     };
 
+    /** @brief Keeps recorded barriers and ignores every other command. */
+    class GraphCommandBuffer : public CommandBuffer
+    {
+    public:
+        /** @brief Creates a primary command buffer without a graphics context. */
+        GraphCommandBuffer() : CommandBuffer(nullptr, ECommandBufferLevel::Primary) {}
+
+        /**
+         * @brief Keeps the barriers of one call.
+         * @param barriers Barriers to keep.
+         */
+        void Barrier(const std::span<const SBarrier> barriers) override
+        {
+            Batches.emplace_back(barriers.begin(), barriers.end());
+        }
+
+        MOCK_METHOD(void, Begin, (const SRenderingInfo&), (override));
+        MOCK_METHOD(void, End, (), (override));
+        MOCK_METHOD(void, Reset, (), (override));
+        MOCK_METHOD(void, Dispatch, (uint32_t, uint32_t, uint32_t), (override));
+        MOCK_METHOD(void, BeginRendering, (const SRenderingInfo&), (override));
+        MOCK_METHOD(void, EndRendering, (), (override));
+        MOCK_METHOD(void, Draw, (uint32_t, uint32_t, uint32_t, uint32_t), (override));
+        MOCK_METHOD(
+            void,
+            DrawIndexed,
+            (uint32_t, uint32_t, uint32_t, uint32_t, uint32_t),
+            (override)
+        );
+        MOCK_METHOD(void, SetViewports, (const std::vector<Viewport>&, uint32_t), (override));
+        MOCK_METHOD(void, SetScissors, (const std::vector<Rect2D>&, uint32_t), (override));
+        MOCK_METHOD(
+            void,
+            SetPushConstant,
+            (const Ref<PushConstantBuffer>&, const Shader*, EShaderStage),
+            (override)
+        );
+        MOCK_METHOD(void, BindPipeline, (const GraphicsPipeline*), (override));
+        MOCK_METHOD(void, BindPipeline, (const ComputePipeline*), (override));
+        MOCK_METHOD(
+            void,
+            BindVertexBuffers,
+            (std::span<const VertexBuffer*>, std::span<uint64_t>, uint32_t, uint32_t),
+            (override)
+        );
+        MOCK_METHOD(
+            void,
+            BindVertexBuffers,
+            (std::span<const DynamicVertexBuffer*>, std::span<uint64_t>, uint32_t, uint32_t),
+            (override)
+        );
+        MOCK_METHOD(
+            void,
+            BindVertexBuffers,
+            (std::span<const Buffer*>, std::span<uint64_t>, uint32_t, uint32_t),
+            (override)
+        );
+        MOCK_METHOD(void, BindIndexBuffer, (const IndexBuffer*), (override));
+        MOCK_METHOD(void, BindIndexBuffer, (const DynamicIndexBuffer*), (override));
+        MOCK_METHOD(void, BindIndexBuffer, (const Buffer*, EIndexType), (override));
+        MOCK_METHOD(void, ExecuteCommands, (std::span<Ref<CommandBuffer>>), (override));
+        MOCK_METHOD(void, Flush, (), (override));
+
+        /** Barriers of each Barrier call, in recording order. */
+        std::vector<std::vector<SBarrier>> Batches;
+    };
+
+    /** @brief Creates a command buffer that needs no graphics context. */
+    Ref<NiceMock<GraphCommandBuffer>> CreateCommandBuffer()
+    {
+        return CreateRef<NiceMock<GraphCommandBuffer>>();
+    }
+
     /** @brief Creates an image whose lifetime is independent of a graphics context. */
     Ref<NiceMock<GraphImage>> CreateImage()
     {
@@ -242,7 +316,7 @@ TEST(RenderGraphTest, ExecutesOnlyPassesContributingToTheFinalOutput)
     ASSERT_EQ(passes[2].Dependencies.size(), 1u);
     EXPECT_EQ(passes[2].Dependencies[0].Index, 1u);
 
-    graph->Execute();
+    graph->Execute(CreateCommandBuffer());
     EXPECT_THAT(calls, ElementsAre("Bloom", "ToneMap"));
 }
 
@@ -279,7 +353,7 @@ TEST(RenderGraphTest, KeepsEarlierWritersAndTheirInputs)
     ASSERT_EQ(passes[2].Dependencies.size(), 1u);
     EXPECT_EQ(passes[2].Dependencies[0].Index, 1u);
 
-    graph->Execute();
+    graph->Execute(CreateCommandBuffer());
     EXPECT_THAT(calls, ElementsAre("Scratch", "OldOutput", "Update"));
 }
 
@@ -307,7 +381,7 @@ TEST(RenderGraphTest, AcceptsAFirstWriteWithoutInitialContents)
 
     const auto graph = std::move(builder).Build();
     ASSERT_TRUE(graph);
-    graph->Execute();
+    graph->Execute(CreateCommandBuffer());
     EXPECT_THAT(calls, ElementsAre("Clear", "Blend"));
 }
 
@@ -345,7 +419,7 @@ TEST(RenderGraphTest, TracksReadAfterWriteWriteAfterReadAndWriteAfterWrite)
     EXPECT_EQ(passes[2].Dependencies[0].Index, 0u);
     EXPECT_EQ(passes[2].Dependencies[1].Index, 1u);
 
-    graph->Execute();
+    graph->Execute(CreateCommandBuffer());
     EXPECT_THAT(calls, ElementsAre("Write", "Read", "Replace"));
 }
 
@@ -403,7 +477,7 @@ TEST(RenderGraphTest, DeduplicatesRegistrationsAndPreservesResourceOwnership)
         const auto graph = std::move(builder).Build();
         ASSERT_TRUE(graph);
         EXPECT_FALSE(weak.expired());
-        graph->Execute();
+        graph->Execute(CreateCommandBuffer());
     }
 
     EXPECT_TRUE(weak.expired());
@@ -508,7 +582,7 @@ TEST(RenderGraphTest, RejectsUndeclaredResourcesWithValidation)
 
     const auto graph = std::move(builder).Build();
     ASSERT_TRUE(graph);
-    graph->Execute();
+    graph->Execute(CreateCommandBuffer());
     EXPECT_THAT(calls, ElementsAre("Later"));
 }
 
@@ -551,7 +625,7 @@ TEST(RenderGraphTest, AcceptsMisuseThatCannotCrashWithoutValidation)
 
     const auto graph = std::move(builder).Build();
     ASSERT_TRUE(graph);
-    graph->Execute();
+    graph->Execute(CreateCommandBuffer());
     EXPECT_TRUE(called);
 }
 
@@ -587,7 +661,7 @@ TEST(RenderGraphTest, ResolvesInvalidHandlesToNull)
 
     const auto graph = std::move(builder).Build();
     ASSERT_TRUE(graph);
-    graph->Execute();
+    graph->Execute(CreateCommandBuffer());
     EXPECT_TRUE(called);
 }
 
@@ -599,8 +673,8 @@ TEST(RenderGraphTest, ExecutesMoreThanOnce)
 
     const auto graph = std::move(builder).Build();
     ASSERT_TRUE(graph);
-    graph->Execute();
-    graph->Execute();
+    graph->Execute(CreateCommandBuffer());
+    graph->Execute(CreateCommandBuffer());
     EXPECT_THAT(calls, ElementsAre("Pass", "Pass"));
 }
 
@@ -618,7 +692,7 @@ TEST(RenderGraphTest, IgnoresDeclarationsAfterBuild)
     EXPECT_FALSE(builder.AddPass("Late", {}, Skip).IsValid());
     EXPECT_FALSE(std::move(builder).Build());
 
-    graph->Execute();
+    graph->Execute(CreateCommandBuffer());
     EXPECT_THAT(calls, ElementsAre("Once"));
 }
 
@@ -642,7 +716,7 @@ TEST(RenderGraphTest, ExecutesAfterBeingMoved)
 
     const RenderGraph graph = std::move(*built);
     EXPECT_EQ(graph.GetPasses().size(), 1u);
-    graph.Execute();
+    graph.Execute(CreateCommandBuffer());
 }
 
 TEST(RenderGraphTest, CullsAllPassesWithoutOutputsAndPreservesExplicitSideEffects)
@@ -659,7 +733,7 @@ TEST(RenderGraphTest, CullsAllPassesWithoutOutputsAndPreservesExplicitSideEffect
 
     const auto graph = std::move(builder).Build();
     ASSERT_TRUE(graph);
-    graph->Execute();
+    graph->Execute(CreateCommandBuffer());
     EXPECT_THAT(calls, ElementsAre("SideEffect"));
 }
 
@@ -668,7 +742,7 @@ TEST(RenderGraphTest, BuildsAndExecutesAnEmptyGraph)
     const auto graph = RenderGraphBuilder().Build();
     ASSERT_TRUE(graph);
     EXPECT_TRUE(graph->GetPasses().empty());
-    graph->Execute();
+    graph->Execute(CreateCommandBuffer());
 }
 
 TEST(RenderGraphTest, RejectsNullResourcesAndCallbacks)
@@ -741,7 +815,7 @@ TEST(RenderGraphTest, ResolvesResourcesThatLostTheirStorageToNull)
     ON_CALL(*image, IsValid()).WillByDefault(Return(false));
     ON_CALL(*buffer, IsValid()).WillByDefault(Return(false));
 
-    graph->Execute();
+    graph->Execute(CreateCommandBuffer());
     EXPECT_TRUE(called);
 }
 
@@ -767,7 +841,7 @@ TEST(RenderGraphTest, BuildsAndExecutesTwentyThousandIndependentRoots)
     const auto graph = std::move(builder).Build();
     ASSERT_TRUE(graph);
     EXPECT_EQ(graph->GetPasses().size(), count);
-    graph->Execute();
+    graph->Execute(CreateCommandBuffer());
     EXPECT_EQ(executed, count);
 }
 
@@ -809,7 +883,7 @@ TEST(RenderGraphTest, DeduplicatesWideDependenciesInDeclarationOrder)
     for (uint32_t index = 0; index <= readers; ++index)
         EXPECT_EQ(dependencies[index].Index, index);
 
-    graph->Execute();
+    graph->Execute(CreateCommandBuffer());
 }
 
 TEST(RenderGraphTest, FirstAccessWaitsForUnknownEarlierWork)
@@ -1007,4 +1081,87 @@ TEST(RenderGraphTest, RejectsAccessesThatTheResourceUsageDoesNotAllow)
     EXPECT_FALSE(acceptsBuffer(EBufferUsage::VertexBuffer, vertexAndIndex));
     EXPECT_FALSE(acceptsBuffer(EBufferUsage::UniformBuffer, Read));
     EXPECT_FALSE(acceptsBuffer(EBufferUsage::StorageBuffer, EResourceAccess::RenderTarget));
+}
+
+TEST(RenderGraphTest, RecordsTheBarriersOfEachPassBeforeItsCallback)
+{
+    RenderGraphBuilder builder;
+    const auto image = CreateImage();
+    const auto buffer = CreateBuffer();
+    const auto imageHandle = builder.RegisterExternalImage("Image", image);
+    const auto bufferHandle = builder.RegisterExternalBuffer("Buffer", buffer);
+    const auto cmd = CreateCommandBuffer();
+
+    std::vector<size_t> batchesBeforePass;
+    const auto record = [&cmd, &batchesBeforePass](const RenderGraphPassContext& context)
+    {
+        EXPECT_EQ(context.GetCommandBuffer(), cmd);
+        batchesBeforePass.push_back(cmd->Batches.size());
+    };
+
+    builder.AddPass(
+        "Write",
+        { .Images = {{ imageHandle, Write }}, .Buffers = {{ bufferHandle, Write }} },
+        record
+    );
+    builder.AddPass("Unused", { .Images = {{ imageHandle, Read }} }, record);
+    builder.AddPass("NoAccess", {}, record, ERGPassFlags::NeverCull);
+    builder.AddPass(
+        "Read",
+        { .Images = {{ imageHandle, Read }} },
+        record,
+        ERGPassFlags::NeverCull
+    );
+    builder.MarkOutput(bufferHandle);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+    graph->Execute(cmd);
+
+    EXPECT_THAT(batchesBeforePass, ElementsAre(1u, 1u, 2u));
+    ASSERT_EQ(cmd->Batches.size(), 2u);
+
+    const auto& first = cmd->Batches[0];
+    ASSERT_EQ(first.size(), 2u);
+    EXPECT_TRUE(first[0].Resource == (std::variant<Image*, Buffer*>(image.get())));
+    EXPECT_EQ(first[0].Before, EResourceAccess::Unknown);
+    EXPECT_EQ(first[0].After, Write);
+    EXPECT_TRUE(first[1].Resource == (std::variant<Image*, Buffer*>(buffer.get())));
+    EXPECT_EQ(first[1].Before, EResourceAccess::Unknown);
+    EXPECT_EQ(first[1].After, Write);
+
+    const auto& second = cmd->Batches[1];
+    ASSERT_EQ(second.size(), 1u);
+    EXPECT_TRUE(second[0].Resource == (std::variant<Image*, Buffer*>(image.get())));
+    EXPECT_EQ(second[0].Before, Write);
+    EXPECT_EQ(second[0].After, Read);
+}
+
+TEST(RenderGraphTest, SkipsBarriersOfResourcesThatLostTheirStorage)
+{
+    RenderGraphBuilder builder;
+    const auto image = CreateImage();
+    const auto handle = builder.RegisterExternalImage("Image", image);
+    builder.AddPass("Pass", { .Images = {{ handle, Write }} }, Skip);
+    builder.MarkOutput(handle);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+    ON_CALL(*image, IsValid()).WillByDefault(Return(false));
+
+    const auto cmd = CreateCommandBuffer();
+    graph->Execute(cmd);
+    EXPECT_TRUE(cmd->Batches.empty());
+}
+
+TEST(RenderGraphTest, ExecutesNothingWithoutACommandBuffer)
+{
+    RenderGraphBuilder builder;
+    std::vector<std::string> calls;
+    builder.AddPass("Pass", {}, Record(calls, "Pass"), ERGPassFlags::NeverCull);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+    graph->Execute(nullptr);
+    EXPECT_TRUE(calls.empty());
 }

@@ -2,6 +2,8 @@
 
 #include <Engine/Renderer/RenderGraph/RenderGraphDefinitions.h>
 
+namespace Elixir { class CommandBuffer; }
+
 namespace Elixir::Renderer
 {
     class RenderGraph;
@@ -17,8 +19,7 @@ namespace Elixir::Renderer
         std::vector<SRGPassHandle> Dependencies;
 
         /**
-         * Barriers that this pass needs before it executes. Empty for culled passes.
-         * The graph only plans them: callbacks must still record their own barriers.
+         * Barriers that the graph records before this pass executes. Empty for culled passes.
          */
         std::vector<SRGBarrier> Barriers;
 
@@ -27,20 +28,31 @@ namespace Elixir::Renderer
     };
 
     /**
-     * @brief Resolves the resources declared by the executing pass.
+     * @brief Gives the executing pass its command buffer and declared resources.
      *
      * A pass must declare every resource that it resolves. The graph may otherwise cull the
      * pass that writes the resource. RenderGraphValidator rejects undeclared resources; while
      * it is disabled, this context returns them without an error.
      *
      * Valid only during its callback. Retrieved resources remain subject to their original
-     * GPU usage and lifetime requirements. This context does not insert barriers.
+     * GPU usage and lifetime requirements.
      */
     class ELIXIR_API RenderGraphPassContext final
     {
         friend class RenderGraph;
 
     public:
+        /**
+         * @brief Returns the command buffer that records this graph.
+         *
+         * The declared accesses are already synchronized with earlier passes. Record
+         * barriers only between the commands of this pass. End any rendering that the pass
+         * begins, and do not end or submit the command buffer.
+         *
+         * @return The command buffer, which is never null.
+         */
+        const Ref<CommandBuffer>& GetCommandBuffer() const { return m_CommandBuffer; }
+
         /**
          * @brief Resolves an image declared by this pass.
          * @param handle Image handle belonging to this graph and pass.
@@ -63,11 +75,17 @@ namespace Elixir::Renderer
          * @brief Creates the context for a single executing pass.
          * @param graph Graph that retains the resources.
          * @param pass Pass whose callback is about to execute.
+         * @param cmd Command buffer that records the pass.
          */
-        RenderGraphPassContext(const RenderGraph& graph, const SRGPass& pass);
+        RenderGraphPassContext(
+            const RenderGraph& graph,
+            const SRGPass& pass,
+            const Ref<CommandBuffer>& cmd
+        );
 
         const RenderGraph& m_Graph;
         const SRGPass& m_Pass;
+        const Ref<CommandBuffer>& m_CommandBuffer;
     };
 
     /**
@@ -76,8 +94,9 @@ namespace Elixir::Renderer
      * RenderGraphBuilder creates this object with its dependencies and culling resolved.
      * Execution preserves declaration order for retained passes.
      *
-     * Callbacks record and submit commands using existing graphics APIs and must provide
-     * all GPU barriers and transitions. The graph retains resources until destruction.
+     * The graph records the barriers between passes. It does not change image layouts, so
+     * images must already have a layout that allows every declared access, such as General.
+     * The graph retains resources until destruction.
      *
      * @thread_safety Use this object on one thread.
      */
@@ -88,12 +107,16 @@ namespace Elixir::Renderer
 
     public:
         /**
-         * @brief Invokes each retained callback once, sequentially.
+         * @brief Records the barriers and callback of each retained pass, sequentially.
          *
          * Each call records the passes again. A callback that cannot record its pass does
-         * not stop the remaining callbacks.
+         * not stop the remaining callbacks. A null command buffer logs an error and records
+         * nothing. The caller submits the command buffer.
+         *
+         * @param cmd Command buffer that records every pass.
+         * @pre The command buffer is recording, outside BeginRendering and EndRendering.
          */
-        void Execute() const;
+        void Execute(const Ref<CommandBuffer>& cmd) const;
 
         /**
          * @brief Returns all passes in declaration order, including culled passes.
@@ -158,6 +181,13 @@ namespace Elixir::Renderer
          * @param passes Passes in declaration order with culling resolved.
          */
         RenderGraph(SResourceTable resources, std::vector<SRGPass> passes);
+
+        /**
+         * @brief Records the planned barriers of a pass.
+         * @param cmd Command buffer that receives the barriers.
+         * @param pass Pass that is about to execute.
+         */
+        void RecordBarriers(CommandBuffer& cmd, const SRGPass& pass) const;
 
         SResourceTable m_Resources;
         std::vector<SRGPass> m_Passes;

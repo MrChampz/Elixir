@@ -3,6 +3,7 @@
 namespace Elixir
 {
     class Image;
+    class Buffer;
 
     enum class EPrimitiveTopology : uint8_t
     {
@@ -240,6 +241,19 @@ namespace Elixir
     };
 
     GENERATE_ENUM_CLASS_OPERATORS(EResourceAccess)
+
+    /** @brief Orders the accesses to one resource. */
+    struct SBarrier
+    {
+        /** Image or buffer whose accesses are ordered. Must not be null. */
+        std::variant<Image*, Buffer*> Resource;
+
+        /** Accesses that must finish first. */
+        EResourceAccess Before = EResourceAccess::Unknown;
+
+        /** Accesses that must wait. Cannot be None or Unknown. */
+        EResourceAccess After = EResourceAccess::None;
+    };
 
     enum class EIndexType
     {

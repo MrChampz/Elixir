@@ -41,12 +41,50 @@ namespace Elixir::Vulkan
             EE_CORE_ASSERT(false, "Unsupported buffer type!")
             return VK_NULL_HANDLE;
         }
+
+        /**
+         * @brief Finds the type of a buffer and updates its pipeline state.
+         * @tparam I Index of the first buffer type to try.
+         * @param buffer Vulkan buffer to change.
+         * @param stages Pipeline stages that use the buffer.
+         * @param accesses Memory accesses that those stages make.
+         */
+        template <size_t I = 0>
+        void SetPipelineStateOf(
+            Buffer* buffer,
+            const VkPipelineStageFlags2 stages,
+            const VkAccessFlags2 accesses
+        )
+        {
+            if constexpr (I < std::tuple_size_v<VulkanBufferTypes>)
+            {
+                using BufferType = std::tuple_element_t<I, VulkanBufferTypes>;
+
+                if (auto* vulkanBuffer = dynamic_cast<BufferType*>(buffer))
+                    vulkanBuffer->SetPipelineState(stages, accesses);
+                else
+                    SetPipelineStateOf<I + 1>(buffer, stages, accesses);
+            }
+            else
+            {
+                EE_CORE_ASSERT(false, "Unsupported buffer type!")
+            }
+        }
     }
 
     VkBuffer TryToGetVulkanBuffer(const Buffer* buffer)
     {
         if (!buffer) return VK_NULL_HANDLE;
         return TryToGetVulkanBufferHandle(buffer);
+    }
+
+    void SetVulkanBufferState(
+        Buffer* buffer,
+        const VkPipelineStageFlags2 stages,
+        const VkAccessFlags2 accesses
+    )
+    {
+        SetPipelineStateOf(buffer, stages, accesses);
     }
 
     /* VulkanBaseBuffer */
@@ -75,7 +113,7 @@ namespace Elixir::Vulkan
             data
         );
 
-        SetPipelineState(EPipelineStage::Transfer, EPipelineAccess::TransferWrite);
+        SetPipelineState(VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     }
 
     template <class Base>
@@ -107,41 +145,45 @@ namespace Elixir::Vulkan
         EE_PROFILE_ZONE_SCOPED()
 
         const auto vkCmd = static_cast<const VulkanCommandBuffer*>(cmd);
+        const auto nextStage = Converters::GetPipelineStageFlags(stage);
+        const auto nextAccess = Converters::GetPipelineAccessFlags(access);
 
         CommandUtils::BufferBarrier(
             vkCmd->GetVulkanCommandBuffer(),
             m_Buffer,
-            Converters::GetPipelineStageFlags(this->m_PipelineStage | m_LastWriteStage),
-            Converters::GetPipelineAccessFlags(this->m_PipelineAccess | m_LastWriteAccess),
-            Converters::GetPipelineStageFlags(stage),
-            Converters::GetPipelineAccessFlags(access)
+            m_PipelineStage,
+            m_PipelineAccess,
+            nextStage,
+            nextAccess
         );
 
-        SetPipelineState(stage, access);
+        SetPipelineState(nextStage, nextAccess);
     }
 
     template <class Base>
     void VulkanBaseBuffer<Base>::SetPipelineState(
-        const EPipelineStage stage,
-        const EPipelineAccess access
+        const VkPipelineStageFlags2 stages,
+        const VkAccessFlags2 accesses
     )
     {
         constexpr auto writeAccesses =
-            EPipelineAccess::ShaderWrite |
-            EPipelineAccess::ShaderStorageWrite |
-            EPipelineAccess::ColorAttachmentWrite |
-            EPipelineAccess::DepthStencilAttachmentWrite |
-            EPipelineAccess::TransferWrite |
-            EPipelineAccess::HostWrite |
-            EPipelineAccess::MemoryWrite;
+            VK_ACCESS_2_SHADER_WRITE_BIT |
+            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
+            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
+            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
+            VK_ACCESS_2_TRANSFER_WRITE_BIT |
+            VK_ACCESS_2_HOST_WRITE_BIT |
+            VK_ACCESS_2_MEMORY_WRITE_BIT;
 
-        this->m_PipelineStage = stage;
-        this->m_PipelineAccess = access;
-
-        if (HasAnyFlags(access, writeAccesses))
+        if ((accesses & writeAccesses) != 0)
         {
-            m_LastWriteStage = stage;
-            m_LastWriteAccess = access;
+            m_PipelineStage = stages;
+            m_PipelineAccess = accesses;
+        }
+        else
+        {
+            m_PipelineStage |= stages;
+            m_PipelineAccess |= accesses;
         }
     }
 
