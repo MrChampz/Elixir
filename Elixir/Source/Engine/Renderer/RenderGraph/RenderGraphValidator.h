@@ -50,11 +50,10 @@ namespace Elixir::Renderer
         );
 
         /**
-         * @brief Checks that a pass combines accesses correctly and declares resources once.
+         * @brief Checks that a pass does not combine a write with another access.
          * @param name Diagnostic pass name.
          * @param parameters Resources used by the pass.
          * @return False when validation finds an error.
-         * @pre Every handle belongs to the same graph.
          */
         static bool ValidatePassParameters(
             std::string_view name,

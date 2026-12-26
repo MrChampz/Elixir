@@ -409,7 +409,11 @@ TEST(RenderGraphTest, RejectsInvalidAndWrongTypeHandles)
     EXPECT_FALSE(std::move(invalid).Build());
 
     RenderGraphBuilder access;
-    const auto pass = access.AddPass("Read", { .Images = {{ SRGImageHandle{} }} }, Skip);
+    const auto pass = access.AddPass(
+        "Read",
+        { .Images = {{ SRGImageHandle{}, Read }} },
+        Skip
+    );
     EXPECT_FALSE(pass.IsValid());
     EXPECT_FALSE(std::move(access).Build());
 }
@@ -442,21 +446,29 @@ TEST(RenderGraphTest, RejectsConflictingInitialContentsWithValidation)
     EXPECT_FALSE(std::move(builder).Build());
 }
 
-TEST(RenderGraphTest, RejectsDuplicateAccessesWithValidation)
+TEST(RenderGraphTest, RejectsDuplicateAccessesWithoutValidation)
 {
-    const ScopedValidation validation(true);
-    if (!RenderGraphValidator::IsEnabled())
-        GTEST_SKIP() << "Dist builds have no validation.";
+    const ScopedValidation validation(false);
 
-    RenderGraphBuilder builder;
-    const auto image = builder.RegisterExternalImage("Image", CreateImage());
-    const auto pass = builder.AddPass(
-        "Duplicate",
+    RenderGraphBuilder images;
+    const auto image = images.RegisterExternalImage("Image", CreateImage());
+    const auto imagePass = images.AddPass(
+        "ReadThenWrite",
         { .Images = {{ image, Read }, { image, Write }} },
         Skip
     );
-    EXPECT_FALSE(pass.IsValid());
-    EXPECT_FALSE(std::move(builder).Build());
+    EXPECT_FALSE(imagePass.IsValid());
+    EXPECT_FALSE(std::move(images).Build());
+
+    RenderGraphBuilder buffers;
+    const auto buffer = buffers.RegisterExternalBuffer("Buffer", CreateBuffer());
+    const auto bufferPass = buffers.AddPass(
+        "WriteThenRead",
+        { .Buffers = {{ buffer, Write }, { buffer, Read }} },
+        Skip
+    );
+    EXPECT_FALSE(bufferPass.IsValid());
+    EXPECT_FALSE(std::move(buffers).Build());
 }
 
 TEST(RenderGraphTest, RejectsUndeclaredResourcesWithValidation)
@@ -513,13 +525,6 @@ TEST(RenderGraphTest, AcceptsMisuseThatCannotCrashWithoutValidation)
     const auto empty = CreateRef<NiceMock<GraphBuffer>>(0);
     EXPECT_TRUE(builder.RegisterExternalBuffer("Empty", empty).IsValid());
 
-    const auto duplicate = builder.AddPass(
-        "Duplicate",
-        { .Images = {{ handle, Read }, { handle, Write }} },
-        Skip
-    );
-    EXPECT_TRUE(duplicate.IsValid());
-
     bool called = false;
     builder.AddPass(
         "Undeclared",
@@ -536,40 +541,6 @@ TEST(RenderGraphTest, AcceptsMisuseThatCannotCrashWithoutValidation)
     ASSERT_TRUE(graph);
     graph->Execute();
     EXPECT_TRUE(called);
-}
-
-TEST(RenderGraphTest, DuplicateAccessesNeverMakeAPassDependOnItself)
-{
-    const ScopedValidation validation(false);
-
-    RenderGraphBuilder builder;
-    const auto first = builder.RegisterExternalImage("First", CreateImage());
-    const auto second = builder.RegisterExternalImage("Second", CreateImage());
-
-    builder.AddPass(
-        "ReadThenWrite",
-        { .Images = {{ first, Read }, { first, Write }} },
-        Skip
-    );
-    builder.AddPass(
-        "WriteThenRead",
-        { .Images = {{ second, Write }, { second, Read }} },
-        Skip
-    );
-    builder.AddPass(
-        "EarlierWriter",
-        { .Images = {{ first, Read }, { first, Write }} },
-        Skip
-    );
-
-    const auto graph = std::move(builder).Build();
-    ASSERT_TRUE(graph);
-
-    const auto passes = graph->GetPasses();
-    EXPECT_TRUE(passes[0].Dependencies.empty());
-    EXPECT_TRUE(passes[1].Dependencies.empty());
-    ASSERT_EQ(passes[2].Dependencies.size(), 1u);
-    EXPECT_EQ(passes[2].Dependencies[0].Index, 0u);
 }
 
 TEST(RenderGraphTest, FindsItsValidationFlagByName)

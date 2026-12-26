@@ -138,47 +138,28 @@ namespace Elixir::Renderer
         if (!IsEnabled())
             return true;
 
-        std::vector<uint32_t> declared;
-        declared.reserve(parameters.Images.size() + parameters.Buffers.size());
-
-        const auto validate = [name, &declared](
-            const uint32_t index,
-            const EResourceAccess access
-        )
+        const auto validate = [name](const EResourceAccess access)
         {
             const auto writes = Utils::IsWriteAccess(access);
-            if (writes && !std::has_single_bit((uint32_t)access))
-            {
-                EE_CORE_ERROR(
-                    "Render graph: Pass '{}' combines a write with another access.",
-                    name
-                )
-                return false;
-            }
+            if (!writes || std::has_single_bit((uint32_t)access))
+                return true;
 
-            if (std::ranges::find(declared, index) != declared.end())
-            {
-                EE_CORE_ERROR(
-                    "Render graph: Pass '{}' declares a resource more than once. "
-                    "Combine its reads, or declare only the write.",
-                    name
-                )
-                return false;
-            }
-
-            declared.push_back(index);
-            return true;
+            EE_CORE_ERROR(
+                "Render graph: Pass '{}' combines a write with another access.",
+                name
+            )
+            return false;
         };
 
         for (const auto& access : parameters.Images)
         {
-            if (!validate(access.Image.Index, access.Access))
+            if (!validate(access.Access))
                 return false;
         }
 
         for (const auto& access : parameters.Buffers)
         {
-            if (!validate(access.Buffer.Index, access.Access))
+            if (!validate(access.Access))
                 return false;
         }
 

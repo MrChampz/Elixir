@@ -64,6 +64,44 @@ namespace Elixir::Renderer
         }
 
         /**
+         * @brief Checks that a pass declares each resource once, so barriers can be planned.
+         * @tparam T Access type, either SRGImageAccess or SRGBufferAccess.
+         * @tparam H Handle type of the accessed resource.
+         * @param pass Diagnostic pass name.
+         * @param accesses Accesses declared by the pass.
+         * @param resource Member that identifies the accessed resource.
+         * @return False after logging an error.
+         */
+        template <typename T, typename H>
+        bool CheckDeclaredOnce(
+            const std::string_view pass,
+            const std::vector<T>& accesses,
+            H T::* resource
+        )
+        {
+            for (auto current = accesses.begin(); current != accesses.end(); ++current)
+            {
+                const auto index = ((*current).*resource).Index;
+                const auto isSame = [index, resource](const T& access)
+                {
+                    return (access.*resource).Index == index;
+                };
+
+                if (std::any_of(accesses.begin(), current, isSame))
+                {
+                    EE_CORE_ERROR(
+                        "Render graph: Pass '{}' declares a resource more than once. "
+                        "Combine its reads, or declare only the write.",
+                        pass
+                    )
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /**
          * @brief Sorts passes in declaration order and removes repeated ones.
          * @param passes Passes of one graph.
          */
@@ -271,6 +309,13 @@ namespace Elixir::Renderer
             }
         }
 
+        if (!CheckDeclaredOnce(name, parameters.Images, &SRGImageAccess::Image) ||
+            !CheckDeclaredOnce(name, parameters.Buffers, &SRGBufferAccess::Buffer))
+        {
+            m_Failed = true;
+            return {};
+        }
+
         if (!RenderGraphValidator::ValidatePassParameters(name, parameters))
         {
             m_Failed = true;
@@ -397,10 +442,6 @@ namespace Elixir::Renderer
             }
 
             RemoveDuplicates(pass.Dependencies);
-
-            // A pass that declares a resource twice would otherwise depend on itself.
-            if (!pass.Dependencies.empty() && pass.Dependencies.back().Index == index)
-                pass.Dependencies.pop_back();
 
             if (pass.Flags == ERGPassFlags::NeverCull)
                 roots.push_back(handle);
