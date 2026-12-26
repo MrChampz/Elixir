@@ -6,12 +6,18 @@ using namespace Elixir::Vulkan;
 
 namespace
 {
+    /** @brief Get the device of the shared test context. */
     VkDevice GetDevice()
     {
         return VulkanTestContext::Get().GetGraphicsContext()->GetDevice();
     }
 
-    /** Signals a value from the host, in place of a batch that completes on the GPU. */
+    /**
+     * @brief Signal a value from the host, in place of a batch that completes on the GPU.
+     * @param timeline Timeline to advance.
+     * @param value Value to signal; greater than the current value.
+     * @return Result of the Vulkan call.
+     */
     VkResult Signal(const VulkanUploadTimeline& timeline, const uint64_t value)
     {
         VkSemaphoreSignalInfo info{ VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO };
@@ -59,8 +65,14 @@ TEST(VulkanUploadTimelineTest, FailedValueWaitsForEarlierWork)
     EXPECT_EQ(status, std::future_status::timeout);
     EXPECT_EQ(timeline.GetReachedValue(), VulkanUploadTimeline::COMPLETED_VALUE);
 
-    // Without this signal, the failure would wait forever.
-    ASSERT_EQ(Signal(timeline, 2), VK_SUCCESS);
+    const auto result = Signal(timeline, 2);
+    if (result != VK_SUCCESS)
+    {
+        // Returning would block forever, because the future waits for the failure to end.
+        ADD_FAILURE() << "Could not signal the earlier value: " << result;
+        std::abort();
+    }
+
     failure.get();
 
     EXPECT_EQ(timeline.GetReachedValue(), 3u);
