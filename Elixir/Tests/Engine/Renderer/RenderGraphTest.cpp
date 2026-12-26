@@ -139,65 +139,76 @@ namespace
     };
 
     /** @brief Keeps recorded barriers and ignores every other command. */
-    class GraphCommandBuffer final : public CommandBuffer
+    class GraphCommandBuffer : public CommandBuffer
     {
     public:
+        /** @brief Creates a primary command buffer without a graphics context. */
         GraphCommandBuffer() : CommandBuffer(nullptr, ECommandBufferLevel::Primary) {}
 
+        /**
+         * @brief Keeps the barriers of one call.
+         * @param barriers Barriers to keep.
+         */
         void Barrier(const std::span<const SBarrier> barriers) override
         {
             Batches.emplace_back(barriers.begin(), barriers.end());
         }
 
-        void Begin(const SRenderingInfo&) override {}
-        void End() override {}
-        void Reset() override {}
-        void Dispatch(uint32_t, uint32_t, uint32_t) override {}
-        void BeginRendering(const SRenderingInfo&) override {}
-        void EndRendering() override {}
-        void Draw(uint32_t, uint32_t, uint32_t, uint32_t) override {}
-        void DrawIndexed(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) override {}
-        void SetViewports(const std::vector<Viewport>&, uint32_t) override {}
-        void SetScissors(const std::vector<Rect2D>&, uint32_t) override {}
-        void SetPushConstant(
-            const Ref<PushConstantBuffer>&,
-            const Shader*,
-            EShaderStage
-        ) override {}
-        void BindPipeline(const GraphicsPipeline*) override {}
-        void BindPipeline(const ComputePipeline*) override {}
-        void BindVertexBuffers(
-            std::span<const VertexBuffer*>,
-            std::span<uint64_t>,
-            uint32_t,
-            uint32_t
-        ) override {}
-        void BindVertexBuffers(
-            std::span<const DynamicVertexBuffer*>,
-            std::span<uint64_t>,
-            uint32_t,
-            uint32_t
-        ) override {}
-        void BindVertexBuffers(
-            std::span<const Buffer*>,
-            std::span<uint64_t>,
-            uint32_t,
-            uint32_t
-        ) override {}
-        void BindIndexBuffer(const IndexBuffer*) override {}
-        void BindIndexBuffer(const DynamicIndexBuffer*) override {}
-        void BindIndexBuffer(const Buffer*, EIndexType) override {}
-        void ExecuteCommands(std::span<Ref<CommandBuffer>>) override {}
-        void Flush() override {}
+        MOCK_METHOD(void, Begin, (const SRenderingInfo&), (override));
+        MOCK_METHOD(void, End, (), (override));
+        MOCK_METHOD(void, Reset, (), (override));
+        MOCK_METHOD(void, Dispatch, (uint32_t, uint32_t, uint32_t), (override));
+        MOCK_METHOD(void, BeginRendering, (const SRenderingInfo&), (override));
+        MOCK_METHOD(void, EndRendering, (), (override));
+        MOCK_METHOD(void, Draw, (uint32_t, uint32_t, uint32_t, uint32_t), (override));
+        MOCK_METHOD(
+            void,
+            DrawIndexed,
+            (uint32_t, uint32_t, uint32_t, uint32_t, uint32_t),
+            (override)
+        );
+        MOCK_METHOD(void, SetViewports, (const std::vector<Viewport>&, uint32_t), (override));
+        MOCK_METHOD(void, SetScissors, (const std::vector<Rect2D>&, uint32_t), (override));
+        MOCK_METHOD(
+            void,
+            SetPushConstant,
+            (const Ref<PushConstantBuffer>&, const Shader*, EShaderStage),
+            (override)
+        );
+        MOCK_METHOD(void, BindPipeline, (const GraphicsPipeline*), (override));
+        MOCK_METHOD(void, BindPipeline, (const ComputePipeline*), (override));
+        MOCK_METHOD(
+            void,
+            BindVertexBuffers,
+            (std::span<const VertexBuffer*>, std::span<uint64_t>, uint32_t, uint32_t),
+            (override)
+        );
+        MOCK_METHOD(
+            void,
+            BindVertexBuffers,
+            (std::span<const DynamicVertexBuffer*>, std::span<uint64_t>, uint32_t, uint32_t),
+            (override)
+        );
+        MOCK_METHOD(
+            void,
+            BindVertexBuffers,
+            (std::span<const Buffer*>, std::span<uint64_t>, uint32_t, uint32_t),
+            (override)
+        );
+        MOCK_METHOD(void, BindIndexBuffer, (const IndexBuffer*), (override));
+        MOCK_METHOD(void, BindIndexBuffer, (const DynamicIndexBuffer*), (override));
+        MOCK_METHOD(void, BindIndexBuffer, (const Buffer*, EIndexType), (override));
+        MOCK_METHOD(void, ExecuteCommands, (std::span<Ref<CommandBuffer>>), (override));
+        MOCK_METHOD(void, Flush, (), (override));
 
         /** Barriers of each Barrier call, in recording order. */
         std::vector<std::vector<SBarrier>> Batches;
     };
 
     /** @brief Creates a command buffer that needs no graphics context. */
-    Ref<GraphCommandBuffer> CreateCommandBuffer()
+    Ref<NiceMock<GraphCommandBuffer>> CreateCommandBuffer()
     {
-        return CreateRef<GraphCommandBuffer>();
+        return CreateRef<NiceMock<GraphCommandBuffer>>();
     }
 
     /** @brief Creates an image whose lifetime is independent of a graphics context. */
