@@ -5,6 +5,7 @@
 #include "Converters.h"
 #include "Utils.h"
 #include "VulkanBuffer.h"
+#include "VulkanImage.h"
 #include "VulkanPipeline.h"
 #include "VulkanShader.h"
 #include "VulkanUploadQueue.h"
@@ -105,6 +106,96 @@ namespace Elixir::Vulkan
     {
         EE_PROFILE_ZONE_SCOPED()
         vkCmdDispatch(m_CommandBuffer, groupCountX, groupCountY, groupCountZ);
+    }
+
+    void VulkanCommandBuffer::Barrier(const std::span<const SBarrier> barriers)
+    {
+        EE_PROFILE_ZONE_SCOPED()
+
+        std::vector<VkImageMemoryBarrier2> imageBarriers;
+        std::vector<VkBufferMemoryBarrier2> bufferBarriers;
+
+        for (const auto& [resource, before, after] : barriers)
+        {
+            if (after == EResourceAccess::None || HasAnyFlags(after, EResourceAccess::Unknown))
+            {
+                EE_CORE_ERROR("A barrier must state the accesses that wait for it.")
+                continue;
+            }
+
+            const auto srcStages = Converters::GetResourceStageFlags(before);
+            const auto srcAccesses = Converters::GetResourceAccessFlags(before);
+            const auto dstStages = Converters::GetResourceStageFlags(after);
+            const auto dstAccesses = Converters::GetResourceAccessFlags(after);
+
+            if (Image* const* image = std::get_if<Image*>(&resource))
+            {
+                const auto handle = TryToGetVulkanImageHandle(*image);
+                if (handle == VK_NULL_HANDLE)
+                {
+                    EE_CORE_ERROR("Cannot synchronize an image without native storage.")
+                    continue;
+                }
+
+                const auto layout = (*image)->GetLayout();
+                if (layout == EImageLayout::Undefined)
+                {
+                    EE_CORE_ERROR("Cannot synchronize an image before its first transition.")
+                    continue;
+                }
+
+                const auto aspect = Converters::GetImageAspect((*image)->GetAspect());
+
+                VkImageMemoryBarrier2 barrier = {};
+                barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+                barrier.srcStageMask = srcStages;
+                barrier.srcAccessMask = srcAccesses;
+                barrier.dstStageMask = dstStages;
+                barrier.dstAccessMask = dstAccesses;
+                barrier.oldLayout = Converters::GetImageLayout(layout);
+                barrier.newLayout = barrier.oldLayout;
+                barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                barrier.image = handle;
+                barrier.subresourceRange = Initializers::ImageSubresourceRange(aspect);
+                imageBarriers.push_back(barrier);
+            }
+            else if (Buffer* const* buffer = std::get_if<Buffer*>(&resource))
+            {
+                const auto handle = TryToGetVulkanBuffer(*buffer);
+                if (handle == VK_NULL_HANDLE)
+                {
+                    EE_CORE_ERROR("Cannot synchronize a buffer without native storage.")
+                    continue;
+                }
+
+                VkBufferMemoryBarrier2 barrier = {};
+                barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+                barrier.srcStageMask = srcStages;
+                barrier.srcAccessMask = srcAccesses;
+                barrier.dstStageMask = dstStages;
+                barrier.dstAccessMask = dstAccesses;
+                barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                barrier.buffer = handle;
+                barrier.size = VK_WHOLE_SIZE;
+                bufferBarriers.push_back(barrier);
+
+                SetVulkanBufferState(*buffer, dstStages, dstAccesses);
+            }
+        }
+
+        if (imageBarriers.empty() && bufferBarriers.empty())
+            return;
+
+        VkDependencyInfo dependency = {};
+        dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dependency.imageMemoryBarrierCount = (uint32_t)imageBarriers.size();
+        dependency.pImageMemoryBarriers = imageBarriers.data();
+        dependency.bufferMemoryBarrierCount = (uint32_t)bufferBarriers.size();
+        dependency.pBufferMemoryBarriers = bufferBarriers.data();
+
+        vkCmdPipelineBarrier2(m_CommandBuffer, &dependency);
     }
 
     void VulkanCommandBuffer::BeginRendering(const SRenderingInfo& info)

@@ -234,9 +234,6 @@ namespace Elixir
         UUID m_UUID;
         std::string m_DebugName;
 
-        EPipelineStage m_PipelineStage = EPipelineStage::None;
-        EPipelineAccess m_PipelineAccess = EPipelineAccess::None;
-
         /** Set once during construction, before the buffer is shared. */
         SSyncPoint m_UploadSyncPoint;
 

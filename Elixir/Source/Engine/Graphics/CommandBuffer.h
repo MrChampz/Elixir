@@ -39,6 +39,20 @@ namespace Elixir
             uint32_t groupCountZ = 1
         ) = 0;
 
+        /** Synchronization methods **/
+
+        /**
+         * @brief Records several barriers at once.
+         *
+         * Each barrier covers the whole resource and keeps the layout of images. Buffers
+         * remember the new accesses, so a later Buffer::Barrier call waits for them.
+         * Invalid barriers log an error and are skipped.
+         *
+         * @param barriers Barriers to record.
+         * @pre The command buffer is recording, outside BeginRendering and EndRendering.
+         */
+        virtual void Barrier(std::span<const SBarrier> barriers) = 0;
+
         /** Drawing methods **/
 
         virtual void BeginRendering(const SRenderingInfo& info) = 0;

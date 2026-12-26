@@ -3,6 +3,7 @@
 
 #include <Engine/Graphics/Buffer.h>
 #include <Engine/Graphics/Image.h>
+#include <Engine/Graphics/CommandBuffer.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphValidator.h>
 
 namespace Elixir::Renderer
@@ -47,22 +48,31 @@ namespace Elixir::Renderer
 
     RenderGraphPassContext::RenderGraphPassContext(
         const RenderGraph& graph,
-        const SRGPass& pass
+        const SRGPass& pass,
+        const Ref<CommandBuffer>& cmd
     ) : m_Graph(graph),
-        m_Pass(pass) {}
+        m_Pass(pass),
+        m_CommandBuffer(cmd) {}
 
     /* RenderGraph */
 
-    void RenderGraph::Execute() const
+    void RenderGraph::Execute(const Ref<CommandBuffer>& cmd) const
     {
         EE_PROFILE_ZONE_SCOPED()
+
+        if (!cmd)
+        {
+            EE_CORE_ERROR("Render graph: Execution requires a command buffer.")
+            return;
+        }
 
         for (const auto& pass : m_Passes)
         {
             if (!pass.Culled)
             {
                 EE_PROFILE_ZONE_SCOPED_TRANSIENT(pass.Name.c_str())
-                pass.Execute(RenderGraphPassContext(*this, pass));
+                RecordBarriers(*cmd, pass);
+                pass.Execute(RenderGraphPassContext(*this, pass, cmd));
             }
         }
     }
@@ -70,6 +80,30 @@ namespace Elixir::Renderer
     RenderGraph::RenderGraph(SResourceTable resources, std::vector<SRGPass> passes)
       : m_Resources(std::move(resources)),
         m_Passes(std::move(passes)) {}
+
+    void RenderGraph::RecordBarriers(CommandBuffer& cmd, const SRGPass& pass) const
+    {
+        std::vector<SBarrier> barriers;
+        barriers.reserve(pass.Barriers.size());
+
+        for (const auto& [handle, before, after] : pass.Barriers)
+        {
+            const auto find = [this](const auto value) { return m_Resources.Find(value); };
+            const auto* resource = std::visit(find, handle);
+
+            // The pass gets an error when it resolves a resource that lost its storage.
+            if (!resource || !resource->IsValid())
+                continue;
+
+            if (resource->Image)
+                barriers.push_back({ resource->Image.get(), before, after });
+            else
+                barriers.push_back({ resource->Buffer.get(), before, after });
+        }
+
+        if (!barriers.empty())
+            cmd.Barrier(barriers);
+    }
 
     /* RenderGraph::SResource */
 

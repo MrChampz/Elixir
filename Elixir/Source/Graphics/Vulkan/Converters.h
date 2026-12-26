@@ -1053,6 +1053,120 @@ namespace Elixir::Vulkan::Converters
         return flags;
     }
 
+    /**
+     * @brief Converts resource accesses to the pipeline stages that make them.
+     *
+     * Graphics shaders use all graphics stages, because naming the stages of optional shader
+     * types is invalid on devices that do not support them.
+     *
+     * @param access Accesses to convert.
+     * @return The stages of every access, or zero for None.
+     */
+    static VkPipelineStageFlags2 GetResourceStageFlags(const EResourceAccess access)
+    {
+        VkPipelineStageFlags2 flags = 0;
+
+        if (access & EResourceAccess::Unknown)
+            flags |= VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+
+        if (access & EResourceAccess::IndirectBuffer)
+            flags |= VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
+
+        if (HasAnyFlags(access, EResourceAccess::VertexBuffer | EResourceAccess::IndexBuffer))
+            flags |= VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT;
+
+        constexpr auto graphics = EResourceAccess::ConstantBuffer |
+            EResourceAccess::ShaderReadGraphics |
+            EResourceAccess::ShaderWriteGraphics;
+
+        if (HasAnyFlags(access, graphics))
+            flags |= VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT;
+
+        constexpr auto compute = EResourceAccess::ConstantBuffer |
+            EResourceAccess::ShaderReadCompute |
+            EResourceAccess::ShaderWriteCompute;
+
+        if (HasAnyFlags(access, compute))
+            flags |= VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+
+        if (access & EResourceAccess::RenderTarget)
+            flags |= VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+
+        constexpr auto depthStencil = EResourceAccess::DepthStencilRead |
+            EResourceAccess::DepthStencilWrite;
+
+        if (HasAnyFlags(access, depthStencil))
+        {
+            flags |= VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+        }
+
+        if (HasAnyFlags(access, EResourceAccess::TransferSrc | EResourceAccess::TransferDst))
+            flags |= VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+
+        return flags;
+    }
+
+    /**
+     * @brief Converts resource accesses to memory accesses.
+     * @param access Accesses to convert.
+     * @return Every memory access, or zero for None. Unknown converts to any earlier write.
+     */
+    static VkAccessFlags2 GetResourceAccessFlags(const EResourceAccess access)
+    {
+        VkAccessFlags2 flags = 0;
+
+        if (access & EResourceAccess::Unknown)
+            flags |= VK_ACCESS_2_MEMORY_WRITE_BIT;
+
+        if (access & EResourceAccess::IndirectBuffer)
+            flags |= VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
+
+        if (access & EResourceAccess::VertexBuffer)
+            flags |= VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT;
+
+        if (access & EResourceAccess::IndexBuffer)
+            flags |= VK_ACCESS_2_INDEX_READ_BIT;
+
+        if (access & EResourceAccess::ConstantBuffer)
+            flags |= VK_ACCESS_2_UNIFORM_READ_BIT;
+
+        constexpr auto shaderReads = EResourceAccess::ShaderReadGraphics |
+            EResourceAccess::ShaderReadCompute;
+
+        if (HasAnyFlags(access, shaderReads))
+            flags |= VK_ACCESS_2_SHADER_READ_BIT;
+
+        constexpr auto shaderWrites = EResourceAccess::ShaderWriteGraphics |
+            EResourceAccess::ShaderWriteCompute;
+
+        if (HasAnyFlags(access, shaderWrites))
+            flags |= VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT;
+
+        if (access & EResourceAccess::RenderTarget)
+        {
+            flags |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
+                VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        }
+
+        if (access & EResourceAccess::DepthStencilRead)
+            flags |= VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+
+        if (access & EResourceAccess::DepthStencilWrite)
+        {
+            flags |= VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        }
+
+        if (access & EResourceAccess::TransferSrc)
+            flags |= VK_ACCESS_2_TRANSFER_READ_BIT;
+
+        if (access & EResourceAccess::TransferDst)
+            flags |= VK_ACCESS_2_TRANSFER_WRITE_BIT;
+
+        return flags;
+    }
+
     static VkCommandBufferLevel GetCommandBufferLevel(const ECommandBufferLevel level)
     {
         switch (level)

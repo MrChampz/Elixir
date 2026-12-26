@@ -1,0 +1,241 @@
+#include <gtest/gtest.h>
+using namespace testing;
+
+#include <Engine/Graphics/CommandBuffer.h>
+#include <Engine/Graphics/Pipeline/Pipeline.h>
+#include <Engine/Graphics/Pipeline/PipelineBuilder.h>
+#include <Engine/Graphics/Shader/ShaderLoader.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
+#include <Graphics/Vulkan/VulkanBuffer.h>
+#include <Graphics/Vulkan/VulkanCommandBuffer.h>
+#include <Graphics/Vulkan/VulkanImage.h>
+
+#include "VulkanTestContext.h"
+
+using namespace Elixir::Renderer;
+using namespace Elixir::Vulkan;
+
+namespace
+{
+    /**
+     * @brief Creates a mapped buffer that receives GPU copies.
+     * @param context Graphics context that owns the buffer.
+     * @param size Buffer size in bytes.
+     */
+    Ref<StagingBuffer> CreateReadback(const GraphicsContext* context, const size_t size)
+    {
+        auto info = StagingBuffer::CreateBufferInfo(size, nullptr);
+        info.Usage = EBufferUsage::TransferDst;
+        return CreateRef<VulkanStagingBuffer>(context, info);
+    }
+
+    /**
+     * @brief Reads the first value of a mapped buffer.
+     * @param buffer Buffer whose GPU copies are complete.
+     */
+    uint32_t ReadFirstValue(const Ref<StagingBuffer>& buffer)
+    {
+        const auto value = *static_cast<const uint32_t*>(buffer->Map());
+        buffer->Unmap();
+        return value;
+    }
+}
+
+TEST(VulkanRenderGraphTest, SynchronizesBufferPassesAndLaterManualBarriers)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    const auto run = [context]
+    {
+        ShaderLoader loader(context);
+        const auto shader = loader.LoadShader(
+            ELIXIR_TEST_SHADER_DIR,
+            "BufferBindings",
+            EShaderStage::Compute
+        );
+        ASSERT_TRUE(shader);
+        const auto pipeline = ComputePipeline::Create(context, { .Shader = shader });
+        ASSERT_TRUE(pipeline);
+
+        const std::array<uint32_t, 4> zeros{};
+        const SBufferCreateInfo inputInfo{
+            .Buffer = SBuffer(zeros.data(), sizeof(zeros)),
+            .Usage = EBufferUsage::UniformBuffer |
+                EBufferUsage::StorageBuffer |
+                EBufferUsage::TransferSrc |
+                EBufferUsage::TransferDst,
+            .AllocationInfo = { .PreferredFlags = EMemoryProperty::DeviceLocal }
+        };
+        const auto input = Buffer::Create(context, inputInfo);
+        const Ref<Buffer> output = StorageBuffer::Create(context, sizeof(uint32_t));
+        const auto inputReadback = CreateReadback(context, sizeof(zeros));
+        const auto outputReadback = CreateReadback(context, sizeof(uint32_t));
+        ASSERT_TRUE(input && output);
+
+        shader->BindConstantBuffer("constants", input);
+        shader->BindStorageBuffer("inputValues", input);
+        shader->BindStorageBuffer("outputValues", output);
+
+        RenderGraphBuilder builder;
+        const auto inputHandle = builder.RegisterExternalBuffer("Input", input);
+        const auto outputHandle = builder.RegisterExternalBuffer("Output", output);
+
+        const auto fill = [inputHandle](const uint32_t value)
+        {
+            const auto callback = [inputHandle, value](const RenderGraphPassContext& pass)
+            {
+                pass.GetBuffer(inputHandle)->Fill(pass.GetCommandBuffer(), value);
+            };
+            return callback;
+        };
+
+        builder.AddPass(
+            "Fill",
+            { .Buffers = {{ inputHandle, EResourceAccess::TransferDst }} },
+            fill(21)
+        );
+        builder.AddPass(
+            "Sum",
+            {
+                .Buffers = {
+                    {
+                        inputHandle,
+                        EResourceAccess::ConstantBuffer | EResourceAccess::ShaderReadCompute
+                    },
+                    { outputHandle, EResourceAccess::ShaderWriteCompute }
+                }
+            },
+            [&pipeline](const RenderGraphPassContext& pass)
+            {
+                pipeline->Bind(pass.GetCommandBuffer());
+                pass.GetCommandBuffer()->Dispatch(1);
+            }
+        );
+        builder.AddPass(
+            "Overwrite",
+            { .Buffers = {{ inputHandle, EResourceAccess::TransferDst }} },
+            fill(5)
+        );
+        builder.MarkOutput(inputHandle);
+        builder.MarkOutput(outputHandle);
+
+        const auto graph = std::move(builder).Build();
+        ASSERT_TRUE(graph);
+
+        const auto cmd = context->GetPrimaryCommandBuffer();
+        cmd->Begin();
+        graph->Execute(cmd);
+        input->Barrier(cmd, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
+        output->Barrier(cmd, EPipelineStage::Transfer, EPipelineAccess::TransferRead);
+        input->Copy(cmd, inputReadback);
+        output->Copy(cmd, outputReadback);
+        cmd->Flush();
+
+        EXPECT_EQ(ReadFirstValue(outputReadback), 42u);
+        EXPECT_EQ(ReadFirstValue(inputReadback), 5u);
+    };
+    ASSERT_TRUE(context->RunRenderTaskAndWait(run));
+}
+
+TEST(VulkanRenderGraphTest, SynchronizesARenderTargetWithACopy)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    const auto run = [context]
+    {
+        ShaderLoader loader(context);
+        const auto shader = loader.LoadShader(ELIXIR_TEST_SHADER_DIR, "VertexOffsets");
+        ASSERT_TRUE(shader);
+
+        PipelineBuilder pipelineBuilder;
+        pipelineBuilder.SetShader(shader);
+        pipelineBuilder.SetInputTopology(EPrimitiveTopology::TriangleList);
+        pipelineBuilder.SetPolygonMode(EPolygonMode::Fill);
+        pipelineBuilder.SetCullMode(ECullMode::None, EFrontFace::CounterClockwise);
+        pipelineBuilder.SetMultisamplingNone();
+        pipelineBuilder.DisableDepthTest();
+        pipelineBuilder.SetColorAttachmentFormat(EImageFormat::R8G8B8A8_UNORM);
+        pipelineBuilder.SetBufferLayout(BufferLayout({
+            { { { EDataType::Float4, "Color" } }, EInputRate::Instance }
+        }));
+        const auto pipeline = pipelineBuilder.Build(context);
+        ASSERT_TRUE(pipeline);
+
+        const std::array<float, 4> color{ 1, 0, 0, 1 };
+        const Ref<VertexBuffer> vertices = VertexBuffer::Create(
+            context,
+            sizeof(color),
+            color.data()
+        );
+        const auto image = Image::Create(context, {
+            .Width = 1,
+            .Height = 1,
+            .Type = EImageType::_2D,
+            .Format = EImageFormat::R8G8B8A8_UNORM,
+            .Usage = EImageUsage::ColorAttachment | EImageUsage::TransferSrc,
+            .InitialLayout = EImageLayout::General
+        });
+        const Ref<Buffer> readback = CreateReadback(context, sizeof(uint32_t));
+        ASSERT_TRUE(vertices && image);
+
+        RenderGraphBuilder builder;
+        const auto vertexHandle = builder.RegisterExternalBuffer("Vertices", vertices);
+        const auto imageHandle = builder.RegisterExternalImage("Image", image);
+        const auto readbackHandle = builder.RegisterExternalBuffer("Readback", readback);
+
+        builder.AddPass(
+            "Draw",
+            {
+                .Images = {{ imageHandle, EResourceAccess::RenderTarget }},
+                .Buffers = {{ vertexHandle, EResourceAccess::VertexBuffer }}
+            },
+            [&](const RenderGraphPassContext& pass)
+            {
+                const auto& cmd = pass.GetCommandBuffer();
+                cmd->BeginRendering({ .ColorAttachment = image, .RenderArea = { 1, 1 } });
+                cmd->SetViewports({ { .Width = 1, .Height = 1, .MaxDepth = 1 } });
+                cmd->SetScissors({ { .Extent = { 1, 1 } } });
+                pipeline->Bind(cmd);
+                vertices->Bind(cmd);
+                cmd->Draw(3);
+                cmd->EndRendering();
+            }
+        );
+        builder.AddPass(
+            "Copy",
+            {
+                .Images = {{ imageHandle, EResourceAccess::TransferSrc }},
+                .Buffers = {{ readbackHandle, EResourceAccess::TransferDst }}
+            },
+            [&](const RenderGraphPassContext& pass)
+            {
+                const auto* cmd =
+                    static_cast<const VulkanCommandBuffer*>(pass.GetCommandBuffer().get());
+
+                VkBufferImageCopy region{};
+                region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+                region.imageExtent = { 1, 1, 1 };
+                vkCmdCopyImageToBuffer(
+                    cmd->GetVulkanCommandBuffer(),
+                    TryToGetVulkanImageHandle(image.get()),
+                    VK_IMAGE_LAYOUT_GENERAL,
+                    static_cast<const VulkanStagingBuffer*>(readback.get())->GetVulkanBuffer(),
+                    1,
+                    &region
+                );
+            }
+        );
+        builder.MarkOutput(readbackHandle);
+
+        const auto graph = std::move(builder).Build();
+        ASSERT_TRUE(graph);
+
+        const auto cmd = context->GetPrimaryCommandBuffer();
+        cmd->Begin();
+        graph->Execute(cmd);
+        cmd->Flush();
+
+        EXPECT_EQ(image->GetLayout(), EImageLayout::General);
+        const auto staging = std::static_pointer_cast<StagingBuffer>(readback);
+        EXPECT_EQ(ReadFirstValue(staging), 0xff0000ffu);
+    };
+    ASSERT_TRUE(context->RunRenderTaskAndWait(run));
+}

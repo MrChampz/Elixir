@@ -42,6 +42,14 @@ namespace Elixir::Vulkan
             uint32_t groupCountZ
         ) override;
 
+        /** Synchronization methods **/
+
+        /**
+         * @brief Records several barriers in one Vulkan command.
+         * @param barriers Barriers to record.
+         */
+        void Barrier(std::span<const SBarrier> barriers) override;
+
         /** Drawing methods **/
 
         void BeginRendering(const SRenderingInfo& info) override;

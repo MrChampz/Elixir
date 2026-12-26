@@ -77,3 +77,84 @@ TEST(ConvertersTest_GetBufferUsage, HasSameValueAsVulkan)
 
     EXPECT_EQ(GetBufferUsage(usage), 131234);
 }
+
+TEST(ConvertersTest_GetResourceAccess, ConvertsEachAccess)
+{
+    struct SCase
+    {
+        EResourceAccess Access;
+        VkPipelineStageFlags2 Stages;
+        VkAccessFlags2 Accesses;
+    };
+
+    constexpr auto graphics = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT;
+    constexpr auto compute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    constexpr auto vertexInput = VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT;
+    constexpr auto transfer = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+    constexpr auto shaderRead = VK_ACCESS_2_SHADER_READ_BIT;
+    constexpr auto shaderWrite = shaderRead | VK_ACCESS_2_SHADER_WRITE_BIT;
+    constexpr auto depthTests = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+        VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+    constexpr auto depthRead = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+
+    const SCase cases[] = {
+        { EResourceAccess::None, 0, 0 },
+        {
+            EResourceAccess::Unknown,
+            VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+            VK_ACCESS_2_MEMORY_WRITE_BIT
+        },
+        {
+            EResourceAccess::IndirectBuffer,
+            VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+            VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT
+        },
+        {
+            EResourceAccess::VertexBuffer,
+            vertexInput,
+            VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT
+        },
+        { EResourceAccess::IndexBuffer, vertexInput, VK_ACCESS_2_INDEX_READ_BIT },
+        {
+            EResourceAccess::ConstantBuffer,
+            graphics | compute,
+            VK_ACCESS_2_UNIFORM_READ_BIT
+        },
+        { EResourceAccess::ShaderReadGraphics, graphics, shaderRead },
+        { EResourceAccess::ShaderReadCompute, compute, shaderRead },
+        { EResourceAccess::ShaderWriteGraphics, graphics, shaderWrite },
+        { EResourceAccess::ShaderWriteCompute, compute, shaderWrite },
+        {
+            EResourceAccess::RenderTarget,
+            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+        },
+        { EResourceAccess::DepthStencilRead, depthTests, depthRead },
+        {
+            EResourceAccess::DepthStencilWrite,
+            depthTests,
+            depthRead | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+        },
+        { EResourceAccess::TransferSrc, transfer, VK_ACCESS_2_TRANSFER_READ_BIT },
+        { EResourceAccess::TransferDst, transfer, VK_ACCESS_2_TRANSFER_WRITE_BIT }
+    };
+
+    for (const auto& [access, stages, accesses] : cases)
+    {
+        EXPECT_EQ(GetResourceStageFlags(access), stages) << "Access " << (uint32_t)access;
+        EXPECT_EQ(GetResourceAccessFlags(access), accesses) << "Access " << (uint32_t)access;
+    }
+}
+
+TEST(ConvertersTest_GetResourceAccess, CombinesAccesses)
+{
+    constexpr auto access = EResourceAccess::ShaderReadCompute | EResourceAccess::TransferSrc;
+    EXPECT_EQ(
+        GetResourceStageFlags(access),
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT
+    );
+    EXPECT_EQ(
+        GetResourceAccessFlags(access),
+        VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT
+    );
+}
