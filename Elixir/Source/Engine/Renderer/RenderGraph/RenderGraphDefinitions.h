@@ -71,22 +71,11 @@ namespace Elixir::Renderer
         std::vector<SRGBufferAccess> Buffers;
     };
 
-    /** @brief Orders the accesses to an image before a pass executes. */
-    struct SRGImageBarrier
+    /** @brief Orders the accesses to one resource before a pass executes. */
+    struct SRGBarrier
     {
-        SRGImageHandle Image;
-
-        /** Accesses that must finish first. */
-        EResourceAccess Before = EResourceAccess::Unknown;
-
-        /** Accesses that must wait, including those of later passes that only read. */
-        EResourceAccess After = EResourceAccess::None;
-    };
-
-    /** @brief Orders the accesses to a buffer before a pass executes. */
-    struct SRGBufferBarrier
-    {
-        SRGBufferHandle Buffer;
+        /** Image or buffer whose accesses are ordered. */
+        std::variant<SRGImageHandle, SRGBufferHandle> Resource;
 
         /** Accesses that must finish first. */
         EResourceAccess Before = EResourceAccess::Unknown;

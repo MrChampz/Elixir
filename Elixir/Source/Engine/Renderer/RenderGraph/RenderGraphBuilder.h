@@ -104,8 +104,7 @@ namespace Elixir::Renderer
             /** Dependencies whose contents this pass can need. Culling follows only these. */
             std::vector<SRGPassHandle> Producers;
 
-            std::vector<SRGImageBarrier> ImageBarriers;
-            std::vector<SRGBufferBarrier> BufferBarriers;
+            std::vector<SRGBarrier> Barriers;
 
             /** Whether an output or a NeverCull pass needs this pass. */
             bool Retained = false;

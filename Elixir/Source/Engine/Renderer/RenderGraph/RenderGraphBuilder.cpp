@@ -31,17 +31,11 @@ namespace Elixir::Renderer
             /** All reads since the last write. */
             EResourceAccess Reads = EResourceAccess::None;
 
-            /** Index of the barrier shared by those reads. */
-            size_t ReadBarrier = 0;
-        };
+            /** Pass that holds the barrier shared by those reads. */
+            uint32_t ReadPass = 0;
 
-        /** Barrier that is not yet assigned to its pass. */
-        struct SPlannedBarrier
-        {
-            uint32_t Pass = 0;
-            uint32_t Resource = 0;
-            EResourceAccess Before = EResourceAccess::Unknown;
-            EResourceAccess After = EResourceAccess::None;
+            /** Index of that barrier in the pass. */
+            size_t ReadBarrier = 0;
         };
 
         /**
@@ -481,8 +475,7 @@ namespace Elixir::Renderer
                 .Parameters = std::move(pass.Parameters),
                 .Execute = std::move(pass.Execute),
                 .Dependencies = std::move(pass.Dependencies),
-                .ImageBarriers = std::move(pass.ImageBarriers),
-                .BufferBarriers = std::move(pass.BufferBarriers),
+                .Barriers = std::move(pass.Barriers),
                 .Culled = !pass.Retained
             });
         }
@@ -510,36 +503,36 @@ namespace Elixir::Renderer
     void RenderGraphBuilder::PlanBarriers()
     {
         std::vector<SResourceState> states(m_Resources.Entries.size());
-        std::vector<SPlannedBarrier> barriers;
 
-        const auto planAccess = [&states, &barriers](
-            const uint32_t pass,
-            const uint32_t resource,
+        const auto planAccess = [this, &states](
+            const uint32_t index,
+            const auto resource,
             const EResourceAccess access
         )
         {
-            auto& state = states[resource];
-            const auto hasReads = state.Reads != EResourceAccess::None;
+            auto& state = states[resource.Index];
+            auto& barriers = m_Passes[index].Barriers;
 
             if (Utils::IsWriteAccess(access))
             {
                 // Wait for the last write even after reads. MoltenVK does not chain two
                 // barriers when the stage between them is idle.
                 const auto before = state.Write | state.Reads;
-                barriers.push_back({ pass, resource, before, access });
+                barriers.push_back({ resource, before, access });
                 state = { .Write = access };
                 return;
             }
 
             // Reads do not wait for each other, so one barrier before the first is enough.
-            if (hasReads)
+            if (state.Reads != EResourceAccess::None)
             {
-                barriers[state.ReadBarrier].After |= access;
+                m_Passes[state.ReadPass].Barriers[state.ReadBarrier].After |= access;
             }
             else
             {
+                state.ReadPass = index;
                 state.ReadBarrier = barriers.size();
-                barriers.push_back({ pass, resource, state.Write, access });
+                barriers.push_back({ resource, state.Write, access });
             }
 
             state.Reads |= access;
@@ -552,27 +545,10 @@ namespace Elixir::Renderer
                 continue;
 
             for (const auto& access : pass.Parameters.Images)
-                planAccess(index, access.Image.Index, access.Access);
+                planAccess(index, access.Image, access.Access);
 
             for (const auto& access : pass.Parameters.Buffers)
-                planAccess(index, access.Buffer.Index, access.Access);
-        }
-
-        for (const auto& barrier : barriers)
-        {
-            auto& pass = m_Passes[barrier.Pass];
-            const auto generation = m_Resources.Generation;
-
-            if (m_Resources.Entries[barrier.Resource].Image)
-            {
-                const SRGImageHandle image{ barrier.Resource, generation };
-                pass.ImageBarriers.push_back({ image, barrier.Before, barrier.After });
-            }
-            else
-            {
-                const SRGBufferHandle buffer{ barrier.Resource, generation };
-                pass.BufferBarriers.push_back({ buffer, barrier.Before, barrier.After });
-            }
+                planAccess(index, access.Buffer, access.Access);
         }
     }
 

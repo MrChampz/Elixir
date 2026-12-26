@@ -170,15 +170,27 @@ namespace
     }
 
     /**
-     * @brief Matches the accesses ordered by an image or buffer barrier.
+     * @brief Matches a barrier that orders the accesses to one resource.
+     * @tparam T Resource type, either Image or Buffer.
+     * @param resource Resource whose accesses are ordered.
      * @param before Accesses that must finish first.
      * @param after Accesses that must wait.
      */
-    auto IsBarrier(const EResourceAccess before, const EResourceAccess after)
+    template <typename T>
+    auto IsBarrier(
+        const SHandle<T> resource,
+        const EResourceAccess before,
+        const EResourceAccess after
+    )
     {
-        const auto matches = [before, after](const auto& barrier)
+        const auto matches = [resource, before, after](const SRGBarrier& barrier)
         {
-            return barrier.Before == before && barrier.After == after;
+            const auto* handle = std::get_if<SHandle<T>>(&barrier.Resource);
+            return handle &&
+                handle->Index == resource.Index &&
+                handle->Generation == resource.Generation &&
+                barrier.Before == before &&
+                barrier.After == after;
         };
         return testing::Truly(matches);
     }
@@ -821,12 +833,13 @@ TEST(RenderGraphTest, FirstAccessWaitsForUnknownEarlierWork)
     ASSERT_TRUE(graph);
 
     const auto& pass = graph->GetPasses()[0];
-    EXPECT_THAT(pass.ImageBarriers, ElementsAre(IsBarrier(EResourceAccess::Unknown, Read)));
-    EXPECT_THAT(pass.BufferBarriers, ElementsAre(IsBarrier(EResourceAccess::Unknown, Write)));
-    EXPECT_EQ(pass.ImageBarriers[0].Image.Index, input.Index);
-    EXPECT_EQ(pass.ImageBarriers[0].Image.Generation, input.Generation);
-    EXPECT_EQ(pass.BufferBarriers[0].Buffer.Index, output.Index);
-    EXPECT_EQ(pass.BufferBarriers[0].Buffer.Generation, output.Generation);
+    EXPECT_THAT(
+        pass.Barriers,
+        ElementsAre(
+            IsBarrier(input, EResourceAccess::Unknown, Read),
+            IsBarrier(output, EResourceAccess::Unknown, Write)
+        )
+    );
 }
 
 TEST(RenderGraphTest, ReadsSinceTheLastWriteShareOneBarrier)
@@ -852,13 +865,13 @@ TEST(RenderGraphTest, ReadsSinceTheLastWriteShareOneBarrier)
 
     const auto passes = graph->GetPasses();
     EXPECT_THAT(
-        passes[1].ImageBarriers,
-        ElementsAre(IsBarrier(target, Read | computeRead))
+        passes[1].Barriers,
+        ElementsAre(IsBarrier(image, target, Read | computeRead))
     );
-    EXPECT_TRUE(passes[2].ImageBarriers.empty());
+    EXPECT_TRUE(passes[2].Barriers.empty());
     EXPECT_THAT(
-        passes[3].ImageBarriers,
-        ElementsAre(IsBarrier(target | Read | computeRead, Write))
+        passes[3].Barriers,
+        ElementsAre(IsBarrier(image, target | Read | computeRead, Write))
     );
 }
 
@@ -873,8 +886,8 @@ TEST(RenderGraphTest, ConsecutiveWritesWaitForEachOther)
     const auto graph = std::move(builder).Build();
     ASSERT_TRUE(graph);
     EXPECT_THAT(
-        graph->GetPasses()[1].BufferBarriers,
-        ElementsAre(IsBarrier(Write, Write))
+        graph->GetPasses()[1].Barriers,
+        ElementsAre(IsBarrier(buffer, Write, Write))
     );
 }
 
@@ -896,9 +909,9 @@ TEST(RenderGraphTest, BarriersSkipCulledPasses)
 
     const auto passes = graph->GetPasses();
     ASSERT_TRUE(passes[1].Culled);
-    EXPECT_TRUE(passes[1].ImageBarriers.empty());
-    EXPECT_THAT(passes[2].ImageBarriers, ElementsAre(IsBarrier(target, Read)));
-    EXPECT_THAT(passes[3].ImageBarriers, ElementsAre(IsBarrier(target | Read, target)));
+    EXPECT_TRUE(passes[1].Barriers.empty());
+    EXPECT_THAT(passes[2].Barriers, ElementsAre(IsBarrier(image, target, Read)));
+    EXPECT_THAT(passes[3].Barriers, ElementsAre(IsBarrier(image, target | Read, target)));
 }
 
 TEST(RenderGraphTest, WritesAfterReadsStillWaitForUnknownEarlierWork)
@@ -912,8 +925,8 @@ TEST(RenderGraphTest, WritesAfterReadsStillWaitForUnknownEarlierWork)
     const auto graph = std::move(builder).Build();
     ASSERT_TRUE(graph);
     EXPECT_THAT(
-        graph->GetPasses()[1].ImageBarriers,
-        ElementsAre(IsBarrier(EResourceAccess::Unknown | Read, Write))
+        graph->GetPasses()[1].Barriers,
+        ElementsAre(IsBarrier(image, EResourceAccess::Unknown | Read, Write))
     );
 }
 

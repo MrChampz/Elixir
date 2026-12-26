@@ -17,13 +17,10 @@ namespace Elixir::Renderer
         std::vector<SRGPassHandle> Dependencies;
 
         /**
-         * Image barriers that this pass needs before it executes. Empty for culled passes.
+         * Barriers that this pass needs before it executes. Empty for culled passes.
          * The graph only plans them: callbacks must still record their own barriers.
          */
-        std::vector<SRGImageBarrier> ImageBarriers;
-
-        /** Buffer barriers, with the same rules as the image barriers. */
-        std::vector<SRGBufferBarrier> BufferBarriers;
+        std::vector<SRGBarrier> Barriers;
 
         /** Whether execution skips this pass because no output needs its results. */
         bool Culled = false;
