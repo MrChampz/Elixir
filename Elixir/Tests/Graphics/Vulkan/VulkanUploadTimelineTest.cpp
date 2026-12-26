@@ -6,6 +6,7 @@ using namespace Elixir::Vulkan;
 
 namespace
 {
+    /** @brief Get the device of the shared test context. */
     VkDevice GetDevice()
     {
         return VulkanTestContext::Get().GetGraphicsContext()->GetDevice();
