@@ -212,7 +212,7 @@ namespace Elixir::Vulkan
          */
         static RecordFunction RecordBufferUpload(
             const SBufferUpload& upload,
-            Ref<StagingBuffer> staging
+            const Ref<StagingBuffer>& staging
         );
 
         /**
@@ -230,7 +230,7 @@ namespace Elixir::Vulkan
          */
         static RecordFunction RecordImageUpload(
             const SImageUpload& upload,
-            Ref<StagingBuffer> staging
+            const Ref<StagingBuffer>& staging
         );
 
         /**

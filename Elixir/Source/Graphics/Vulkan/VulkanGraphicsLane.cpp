@@ -15,8 +15,7 @@ namespace Elixir::Vulkan
         const VulkanGraphicsContext& context,
         VulkanStagingPool& stagingPool,
         VulkanTransferLane& transferLane
-    )
-      : m_GraphicsContext(context),
+    ) : m_GraphicsContext(context),
         m_StagingPool(stagingPool),
         m_TransferLane(transferLane),
         m_Timeline(context.GetDevice()) {}
@@ -176,7 +175,7 @@ namespace Elixir::Vulkan
     )
     {
         EE_PROFILE_ZONE_SCOPED()
-        EE_PROFILE_ZONE_VALUE((uint64_t)requests.size())
+        EE_PROFILE_ZONE_VALUE(requests.size())
 
         SBatch batch;
         batch.Value = value;
@@ -196,7 +195,7 @@ namespace Elixir::Vulkan
         m_IsRecordingBatch = false;
         command->End();
 
-        auto prefix = PrepareSubmit();
+        const auto prefix = PrepareSubmit();
         if (prefix.Acquires)
             batch.Commands.push_back(prefix.Acquires);
 

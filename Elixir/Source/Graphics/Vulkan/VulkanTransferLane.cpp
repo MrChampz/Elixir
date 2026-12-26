@@ -18,8 +18,7 @@ namespace Elixir::Vulkan
     VulkanTransferLane::VulkanTransferLane(
         const VulkanGraphicsContext& context,
         VulkanStagingPool& stagingPool
-    )
-      : m_GraphicsContext(context),
+    ) : m_GraphicsContext(context),
         m_StagingPool(stagingPool),
         m_Recorder(context.GetTransferQueueFamily(), context.GetGraphicsQueueFamily()),
         m_Timeline(context.GetDevice())
@@ -262,7 +261,7 @@ namespace Elixir::Vulkan
     )
     {
         EE_PROFILE_ZONE_SCOPED()
-        EE_PROFILE_ZONE_VALUE((uint64_t)requests.size())
+        EE_PROFILE_ZONE_VALUE(requests.size())
 
         SBatch batch;
         batch.Value = value;

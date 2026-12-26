@@ -46,8 +46,7 @@ namespace Elixir::Vulkan
     {
         EE_PROFILE_ZONE_SCOPED()
 
-        const bool isReady = m_GraphicsLane.IsValid() && m_TransferLane.IsValid();
-        if (isReady)
+        if (m_GraphicsLane.IsValid() && m_TransferLane.IsValid())
             m_TransferLane.Start();
     }
 
@@ -59,7 +58,7 @@ namespace Elixir::Vulkan
     SSyncPoint VulkanUploadQueue::Upload(const SBufferUpload& upload)
     {
         EE_PROFILE_ZONE_SCOPED()
-        EE_PROFILE_ZONE_VALUE((uint64_t)upload.Data.size())
+        EE_PROFILE_ZONE_VALUE(upload.Data.size())
 
         const auto destination = TryToGetVulkanBuffer(upload.Destination);
         if (destination == VK_NULL_HANDLE || upload.Data.empty())
@@ -132,7 +131,7 @@ namespace Elixir::Vulkan
     SSyncPoint VulkanUploadQueue::Upload(const SImageUpload& upload)
     {
         EE_PROFILE_ZONE_SCOPED()
-        EE_PROFILE_ZONE_VALUE((uint64_t)upload.Data.size())
+        EE_PROFILE_ZONE_VALUE(upload.Data.size())
 
         auto* image = const_cast<VulkanImage*>(TryToGetVulkanImage(upload.Destination));
         if (!image || !image->IsValid())
@@ -216,9 +215,9 @@ namespace Elixir::Vulkan
 
         const auto& timeline = SelectTimeline(point.Queue);
         bool waited = true;
-        const bool isGraphics = point.Queue != EQueueType::Transfer;
 
         // The rendering thread submits graphics work, so it cannot wait for itself.
+        const bool isGraphics = point.Queue != EQueueType::Transfer;
         if (isGraphics && m_GraphicsContext.IsRenderThread())
         {
             waited = m_GraphicsLane.EnsureSubmitted(point.Value);
@@ -328,7 +327,7 @@ namespace Elixir::Vulkan
 
     VulkanUploadQueue::RecordFunction VulkanUploadQueue::RecordBufferUpload(
         const SBufferUpload& upload,
-        Ref<StagingBuffer> staging
+        const Ref<StagingBuffer>& staging
     )
     {
         auto record = [upload, staging](const Ref<CommandBuffer>& cmd)
@@ -376,7 +375,7 @@ namespace Elixir::Vulkan
 
     VulkanUploadQueue::RecordFunction VulkanUploadQueue::RecordImageUpload(
         const SImageUpload& upload,
-        Ref<StagingBuffer> staging
+        const Ref<StagingBuffer>& staging
     )
     {
         std::vector regions(upload.Regions.begin(), upload.Regions.end());

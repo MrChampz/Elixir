@@ -14,14 +14,25 @@ namespace Elixir::Vulkan
     class VulkanGraphicsContext;
     class VulkanStagingPool;
 
-    /** Uploaded image that a graphics submission must acquire before using it. */
+    /**
+     * @brief Uploaded image that a graphics submission must acquire before using it.
+     *
+     * When the queue families differ, the transfer queue releases the image after the copy.
+     * The graphics queue must then run a matching barrier, the acquire, to own the image. If
+     * the upload failed, the barrier only sets the layout.
+     */
     struct SImageAcquire
     {
-        /** Transfer value of the batch that uploads the image. */
+        /** Transfer timeline value of the batch that uploads the image. */
         uint64_t Value = 0;
 
+        /** Image to acquire. This struct does not own it. */
         VkImage Image = VK_NULL_HANDLE;
+
+        /** Part of the image to acquire; the same part that the transfer queue released. */
         VkImageSubresourceRange Range{};
+
+        /** Layout of the image after the acquire; the same layout that the release set. */
         VkImageLayout FinalLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     };
 
