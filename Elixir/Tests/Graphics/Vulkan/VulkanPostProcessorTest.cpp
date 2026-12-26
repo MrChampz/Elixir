@@ -146,3 +146,28 @@ TEST(VulkanPostProcessorTest, AppliesBloomAndToneMapping)
         }
     }
 }
+
+TEST(VulkanPostProcessorTest, IgnoresMissingTargets)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    const ShaderLoader loader(context);
+
+    const auto image = Image::Create(context, {
+        .Width = TargetSize,
+        .Height = TargetSize,
+        .Format = EImageFormat::R8G8B8A8_SRGB,
+        .Usage = EImageUsage::ColorAttachment | EImageUsage::Sampled,
+        .InitialLayout = EImageLayout::General
+    });
+    ASSERT_TRUE(image);
+
+    PostProcessor postProcessor(context, &loader, image->GetExtent());
+
+    context->RenderFrame([&]
+    {
+        postProcessor.Apply(nullptr, image);
+        postProcessor.Apply(image, nullptr);
+    });
+    EXPECT_TRUE(context->RunRenderTaskAndWait([] {}));
+    context->WaitDeviceIdle();
+}

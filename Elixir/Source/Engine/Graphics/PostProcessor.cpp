@@ -126,8 +126,13 @@ namespace Elixir
     )
     {
         EE_PROFILE_ZONE_SCOPED_NAMED("PostProcessor::Apply")
-        EE_CORE_ASSERT(sceneTarget, "Post processing requires a scene target.")
-        EE_CORE_ASSERT(renderTarget, "Post processing requires a render target.")
+
+        if (!sceneTarget || !renderTarget)
+        {
+            EE_CORE_ERROR("Post processing requires a scene target and a render target.")
+            return;
+        }
+
         EE_CORE_ASSERT(
             HasEqualExtent(sceneTarget->GetExtent(), renderTarget->GetExtent()),
             "Post-process targets must have equal extents."
