@@ -862,13 +862,10 @@ TEST(RenderGraphTest, ReadsSinceTheLastWriteShareOneBarrier)
 {
     RenderGraphBuilder builder;
     const auto image = builder.RegisterExternalImage("Image", CreateImage());
+    constexpr auto target = EResourceAccess::RenderTarget;
     constexpr auto computeRead = EResourceAccess::ShaderReadCompute;
 
-    builder.AddPass(
-        "Draw",
-        { .Images = {{ image, EResourceAccess::RenderTarget }} },
-        Skip
-    );
+    builder.AddPass("Draw", { .Images = {{ image, target }} }, Skip);
     builder.AddPass("First", { .Images = {{ image, Read }} }, Skip, ERGPassFlags::NeverCull);
     builder.AddPass(
         "Second",
@@ -885,12 +882,12 @@ TEST(RenderGraphTest, ReadsSinceTheLastWriteShareOneBarrier)
     const auto passes = graph->GetPasses();
     EXPECT_THAT(
         passes[1].ImageBarriers,
-        ElementsAre(IsBarrier(EResourceAccess::RenderTarget, Read | computeRead))
+        ElementsAre(IsBarrier(target, Read | computeRead))
     );
     EXPECT_TRUE(passes[2].ImageBarriers.empty());
     EXPECT_THAT(
         passes[3].ImageBarriers,
-        ElementsAre(IsBarrier(Read | computeRead, Write))
+        ElementsAre(IsBarrier(target | Read | computeRead, Write))
     );
 }
 
@@ -930,7 +927,23 @@ TEST(RenderGraphTest, BarriersSkipCulledPasses)
     ASSERT_TRUE(passes[1].Culled);
     EXPECT_TRUE(passes[1].ImageBarriers.empty());
     EXPECT_THAT(passes[2].ImageBarriers, ElementsAre(IsBarrier(target, Read)));
-    EXPECT_THAT(passes[3].ImageBarriers, ElementsAre(IsBarrier(Read, target)));
+    EXPECT_THAT(passes[3].ImageBarriers, ElementsAre(IsBarrier(target | Read, target)));
+}
+
+TEST(RenderGraphTest, WritesAfterReadsStillWaitForUnknownEarlierWork)
+{
+    RenderGraphBuilder builder;
+    const auto image = builder.RegisterExternalImage("Image", CreateImage());
+    builder.AddPass("Read", { .Images = {{ image, Read }} }, Skip, ERGPassFlags::NeverCull);
+    builder.AddPass("Write", { .Images = {{ image, Write }} }, Skip);
+    builder.MarkOutput(image);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+    EXPECT_THAT(
+        graph->GetPasses()[1].ImageBarriers,
+        ElementsAre(IsBarrier(EResourceAccess::Unknown | Read, Write))
+    );
 }
 
 TEST(RenderGraphTest, RejectsMissingAndUnknownAccessesWithoutValidation)

@@ -482,8 +482,9 @@ namespace Elixir::Renderer
 
             if (Utils::IsWriteAccess(access))
             {
-                // The barrier of the reads already waits for the last write.
-                const auto before = hasReads ? state.Reads : state.Write;
+                // Wait for the last write even after reads. MoltenVK does not chain two
+                // barriers when the stage between them is idle.
+                const auto before = state.Write | state.Reads;
                 barriers.push_back({ pass, resource, before, access });
                 state = { .Write = access };
                 return;
