@@ -411,11 +411,10 @@ namespace Elixir::Renderer
         if (parameters.RenderTarget)
         {
             const auto& resource = m_Resources.Entries[parameters.RenderTarget->Image.Index];
-            if (!RenderGraphValidator::ValidateImageAccess(
+            if (!RenderGraphValidator::ValidateRenderTarget(
                 name,
                 resource.Name,
-                *resource.Image,
-                EResourceAccess::RenderTarget
+                *resource.Image
             ))
             {
                 m_Failed = true;

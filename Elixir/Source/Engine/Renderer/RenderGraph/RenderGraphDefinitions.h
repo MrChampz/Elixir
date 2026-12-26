@@ -71,6 +71,7 @@ namespace Elixir::Renderer
     /** @brief Declares the image that receives the color output of a pass. */
     struct SRGRenderTarget
     {
+        /** Image with one mip level, one array layer, and a depth of one. */
         SRGImageHandle Image;
 
         /**

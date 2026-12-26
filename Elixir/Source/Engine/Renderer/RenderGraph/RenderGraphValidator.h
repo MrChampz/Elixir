@@ -77,6 +77,23 @@ namespace Elixir::Renderer
         );
 
         /**
+         * @brief Checks that a pass can render to a whole image at once.
+         *
+         * Rendering covers one mip level of one array layer, but the graph tracks whole
+         * images. It would cull passes that write the other levels and layers.
+         *
+         * @param pass Diagnostic pass name.
+         * @param name Diagnostic resource name.
+         * @param image Render target of the pass.
+         * @return False when validation finds an error.
+         */
+        static bool ValidateRenderTarget(
+            std::string_view pass,
+            std::string_view name,
+            const Image& image
+        );
+
+        /**
          * @brief Checks that a buffer was created with the usage that an access needs.
          * @param pass Diagnostic pass name.
          * @param name Diagnostic resource name.

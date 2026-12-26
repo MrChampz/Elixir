@@ -62,12 +62,18 @@ namespace
             const EImageUsage usage = EImageUsage::Sampled |
                 EImageUsage::Storage |
                 EImageUsage::ColorAttachment
-        ) : Image(nullptr, {
+        ) : GraphImage({
             .Width = 4,
             .Height = 4,
             .Format = EImageFormat::R8G8B8A8_UNORM,
             .Usage = usage
-        })
+        }) {}
+
+        /**
+         * @brief Creates a valid image with the given description.
+         * @param info Description reported by the image.
+         */
+        explicit GraphImage(const SImageCreateInfo& info) : Image(nullptr, info)
         {
             ON_CALL(*this, IsValid()).WillByDefault(Return(true));
         }
@@ -1136,6 +1142,40 @@ TEST(RenderGraphTest, RejectsAccessesThatTheResourceUsageDoesNotAllow)
     EXPECT_FALSE(acceptsBuffer(EBufferUsage::VertexBuffer, vertexAndIndex));
     EXPECT_FALSE(acceptsBuffer(EBufferUsage::UniformBuffer, Read));
     EXPECT_FALSE(acceptsBuffer(EBufferUsage::StorageBuffer, EResourceAccess::RenderTarget));
+}
+
+TEST(RenderGraphTest, RejectsRenderTargetsWithSeveralSubresources)
+{
+    const ScopedValidation validation(true);
+    if (!RenderGraphValidator::IsEnabled())
+        GTEST_SKIP() << "Dist builds have no validation.";
+
+    const auto accepts = [](
+        const uint32_t mipLevels,
+        const uint32_t arrayLayers,
+        const uint32_t depth
+    )
+    {
+        const SImageCreateInfo info{
+            .Width = 4,
+            .Height = 4,
+            .Depth = depth,
+            .Type = depth > 1 ? EImageType::_3D : EImageType::_2D,
+            .Format = EImageFormat::R8G8B8A8_UNORM,
+            .MipLevels = mipLevels,
+            .ArrayLayers = arrayLayers,
+            .Usage = EImageUsage::ColorAttachment
+        };
+        RenderGraphBuilder builder;
+        const auto image = CreateRef<NiceMock<GraphImage>>(info);
+        const auto handle = builder.RegisterExternalImage("Image", image);
+        const SRGPassParameters parameters{ .RenderTarget = SRGRenderTarget{ handle } };
+        return builder.AddPass("Pass", parameters, Skip).IsValid();
+    };
+    EXPECT_TRUE(accepts(1, 1, 1));
+    EXPECT_FALSE(accepts(2, 1, 1));
+    EXPECT_FALSE(accepts(1, 2, 1));
+    EXPECT_FALSE(accepts(1, 1, 2));
 }
 
 TEST(RenderGraphTest, RecordsTheBarriersOfEachPassBeforeItsCallback)
