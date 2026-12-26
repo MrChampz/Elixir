@@ -9,7 +9,7 @@ namespace Elixir::Renderer
 {
     /* RenderGraphPassContext */
 
-    Ref<Image> RenderGraphPassContext::GetImage(const RGImageHandle handle) const
+    Ref<Image> RenderGraphPassContext::GetImage(const SRGImageHandle handle) const
     {
         const auto* resource = m_Graph.m_Resources.Find(handle);
         if (!resource || !resource->IsValid())
@@ -27,7 +27,7 @@ namespace Elixir::Renderer
         return resource->Image;
     }
 
-    Ref<Buffer> RenderGraphPassContext::GetBuffer(const RGBufferHandle handle) const
+    Ref<Buffer> RenderGraphPassContext::GetBuffer(const SRGBufferHandle handle) const
     {
         const auto* resource = m_Graph.m_Resources.Find(handle);
         if (!resource || !resource->IsValid())
@@ -81,7 +81,7 @@ namespace Elixir::Renderer
     /* RenderGraph::SResourceTable */
 
     const RenderGraph::SResource* RenderGraph::SResourceTable::Find(
-        const RGImageHandle handle
+        const SRGImageHandle handle
     ) const
     {
         if (handle.Index >= Entries.size() || !Entries[handle.Index].Image)
@@ -94,7 +94,7 @@ namespace Elixir::Renderer
     }
 
     const RenderGraph::SResource* RenderGraph::SResourceTable::Find(
-        const RGBufferHandle handle
+        const SRGBufferHandle handle
     ) const
     {
         if (handle.Index >= Entries.size() || !Entries[handle.Index].Buffer)

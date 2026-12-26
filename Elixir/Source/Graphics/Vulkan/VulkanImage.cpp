@@ -4,6 +4,7 @@
 #include <Graphics/Vulkan/VulkanBuffer.h>
 #include <Graphics/Vulkan/VulkanCommandBuffer.h>
 #include <Graphics/Vulkan/VulkanGraphicsContext.h>
+#include <Graphics/Vulkan/VulkanUploadQueue.h>
 #include <Graphics/Vulkan/Utils.h>
 
 namespace Elixir::Vulkan
@@ -34,19 +35,35 @@ namespace Elixir::Vulkan
         const auto image = std::exchange(m_Image, VK_NULL_HANDLE);
         const auto allocation = std::exchange(m_Allocation, VK_NULL_HANDLE);
 
-        m_DescriptorInfo = {};
-
         if (!imageView && !image) return;
 
         const auto device = m_Context->GetDevice();
         const auto allocator = m_Context->GetAllocator();
-        m_Context->DeferResourceRelease([device, allocator, imageView, image, allocation]()
+
+        auto destroy = [device, allocator, imageView, image, allocation]()
         {
             if (imageView)
                 vkDestroyImageView(device, imageView, nullptr);
 
             if (image)
                 vmaDestroyImage(allocator, image, allocation);
+        };
+
+        const auto uploadQueue = m_Context->GetUploadQueue();
+        if (!uploadQueue || !uploadQueue->HasPendingAcquire(image))
+        {
+            m_Context->DeferResourceRelease(std::move(destroy));
+            return;
+        }
+
+        // Recorded commands can use the image, so keep its acquire until they complete.
+        m_Context->DeferResourceRelease([context = m_Context, image, destroy]()
+        {
+            if (const auto queue = context->GetUploadQueue())
+                queue->ForgetImage(image);
+
+            // A submission made after the first request can be acquiring the image.
+            context->DeferResourceRelease(destroy);
         });
     }
 
@@ -112,10 +129,15 @@ namespace Elixir::Vulkan
             );
         }
 
-        m_DescriptorInfo = {};
-        m_DescriptorInfo.imageLayout = Converters::GetImageLayout(m_Layout);
-        m_DescriptorInfo.imageView = m_ImageView;
         ++m_ResourceGeneration;
+    }
+
+    VkDescriptorImageInfo VulkanImage::GetVulkanDescriptorInfo() const
+    {
+        return {
+            .imageView = m_ImageView,
+            .imageLayout = Converters::GetImageLayout(m_Layout),
+        };
     }
 
     void VulkanImage::Transition(const CommandBuffer* cmd, const EImageLayout layout)
@@ -145,7 +167,6 @@ namespace Elixir::Vulkan
         );
 
         m_Layout = layout;
-        m_DescriptorInfo.imageLayout = Converters::GetImageLayout(layout);
     }
 
     void VulkanImage::Barrier(const CommandBuffer* cmd)
@@ -304,6 +325,5 @@ namespace Elixir::Vulkan
         );
 
         m_Layout = finalLayout;
-        m_DescriptorInfo.imageLayout = targetLayout;
     }
 }

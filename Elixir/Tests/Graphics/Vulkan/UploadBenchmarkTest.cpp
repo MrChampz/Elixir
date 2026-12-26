@@ -27,6 +27,12 @@ using namespace testing;
  *   EE_BENCHMARK_BUFFERS      Buffers each publisher creates. Default 64.
  *   EE_BENCHMARK_BUFFER_SIZE  Size of each buffer in bytes. Default 65536.
  *   EE_BENCHMARK_WARMUP       Frames rendered before measuring. Default 16.
+ *   EE_BENCHMARK_MODE         "direct" (default) creates buffers on the publisher threads,
+ *                             through the upload queue. "render-task" creates each buffer
+ *                             inside RunRenderTaskAndWait, as the baseline had to.
+ *
+ * The latency of an upload runs from the start of Create until its sync point completes.
+ * The publish time runs until Create returns.
  *   EE_BENCHMARK_OUTPUT       When set, the path of a JSON file for the results.
  */
 
@@ -48,6 +54,9 @@ namespace
 
         /** Frames rendered before measuring, so first-present costs are not counted. */
         uint32_t WarmupFrames = 16;
+
+        /** Create each buffer inside a rendering thread task instead of on the publisher. */
+        bool UploadOnRenderThread = false;
     };
 
     /** Results of one benchmark run. */
@@ -57,6 +66,11 @@ namespace
         double LatencyP50 = 0.0;
         double LatencyP95 = 0.0;
         double LatencyMax = 0.0;
+
+        /** Percentiles of the time Create takes to return, in milliseconds. */
+        double PublishP50 = 0.0;
+        double PublishP95 = 0.0;
+        double PublishMax = 0.0;
 
         /** Wall time from the first upload to the last finished frame, in milliseconds. */
         double TotalMilliseconds = 0.0;
@@ -126,6 +140,16 @@ namespace
     }
 
     /**
+     * @brief Get the name of the upload mode for the output.
+     * @param settings Settings of the run.
+     * @return "render-task" or "direct".
+     */
+    const char* GetModeName(const SUploadBenchmarkSettings& settings)
+    {
+        return settings.UploadOnRenderThread ? "render-task" : "direct";
+    }
+
+    /**
      * @brief Convert a duration to milliseconds.
      * @param duration Duration to convert.
      * @return The duration in milliseconds.
@@ -138,13 +162,15 @@ namespace
     /**
      * @brief Create the buffers of one publisher and measure each upload.
      *
-     * Each upload runs on the rendering thread. On this baseline, an upload submitted from
-     * another thread races with the frame submits on the same queue.
+     * By default each publisher creates its buffers directly and waits for the upload queue.
+     * With UploadOnRenderThread, each creation runs as a rendering thread task, as on the
+     * baseline, where an upload from another thread raced with the frame submits.
      *
      * @param context Graphics context that owns the buffers.
      * @param settings Number and size of the buffers.
      * @param seed Value that makes the data of each publisher different.
      * @param latencies Receives the latency of each upload, in milliseconds.
+     * @param publishTimes Receives the time each Create takes, in milliseconds.
      * @param failures Counts uploads that did not create a valid buffer.
      */
     void RunPublisher(
@@ -152,6 +178,7 @@ namespace
         const SUploadBenchmarkSettings& settings,
         const uint32_t seed,
         std::vector<double>& latencies,
+        std::vector<double>& publishTimes,
         std::atomic<uint64_t>& failures
     )
     {
@@ -162,6 +189,7 @@ namespace
         std::vector<Ref<VertexBuffer>> buffers;
         buffers.reserve(settings.BuffersPerPublisher);
         latencies.reserve(settings.BuffersPerPublisher);
+        publishTimes.reserve(settings.BuffersPerPublisher);
 
         for (uint32_t i = 0; i < settings.BuffersPerPublisher; ++i)
         {
@@ -172,7 +200,15 @@ namespace
             };
 
             const auto start = Clock::now();
-            const auto completed = context->RunRenderTaskAndWait(upload);
+            auto completed = true;
+            if (settings.UploadOnRenderThread)
+                completed = context->RunRenderTaskAndWait(upload);
+            else
+                upload();
+            publishTimes.push_back(ToMilliseconds(Clock::now() - start));
+
+            if (buffer)
+                completed = context->Wait(buffer->GetUploadSyncPoint()) && completed;
             latencies.push_back(ToMilliseconds(Clock::now() - start));
 
             const auto valid = completed && buffer && buffer->IsValid();
@@ -196,6 +232,7 @@ namespace
     {
         SUploadBenchmarkResult result{};
         std::vector<std::vector<double>> latencies(settings.Publishers);
+        std::vector<std::vector<double>> publishTimes(settings.Publishers);
         std::atomic<uint64_t> failures{0};
         std::atomic<uint32_t> running{settings.Publishers};
 
@@ -215,7 +252,7 @@ namespace
         {
             publishers.emplace_back([&, i]()
             {
-                RunPublisher(context, settings, i, latencies[i], failures);
+                RunPublisher(context, settings, i, latencies[i], publishTimes[i], failures);
                 running.fetch_sub(1, std::memory_order_release);
             });
         }
@@ -242,6 +279,15 @@ namespace
         result.LatencyP50 = GetPercentile(all, 0.50);
         result.LatencyP95 = GetPercentile(all, 0.95);
         result.LatencyMax = all.empty() ? 0.0 : all.back();
+
+        all.clear();
+        for (const auto& samples : publishTimes)
+            all.insert(all.end(), samples.begin(), samples.end());
+        std::ranges::sort(all);
+
+        result.PublishP50 = GetPercentile(all, 0.50);
+        result.PublishP95 = GetPercentile(all, 0.95);
+        result.PublishMax = all.empty() ? 0.0 : all.back();
         return result;
     }
 
@@ -299,6 +345,7 @@ namespace
             "{{\n"
             "  \"benchmark\": \"UploadBenchmarkTest.PublishersUploadWhileRendering\",\n"
             "  \"configuration\": \"{}\",\n"
+            "  \"mode\": \"{}\",\n"
             "  \"profiling\": {},\n"
             "  \"publishers\": {},\n"
             "  \"buffersPerPublisher\": {},\n"
@@ -307,6 +354,7 @@ namespace
             "  \"uploads\": {},\n"
             "  \"failedUploads\": {},\n"
             "  \"latencyMs\": {{ \"p50\": {:.4f}, \"p95\": {:.4f}, \"max\": {:.4f} }},\n"
+            "  \"publishMs\": {{ \"p50\": {:.4f}, \"p95\": {:.4f}, \"max\": {:.4f} }},\n"
             "  \"totalMs\": {:.3f},\n"
             "  \"framesRequested\": {},\n"
             "  \"framesPresented\": {},\n"
@@ -321,6 +369,7 @@ namespace
             "  \"maxRenderQueueDepth\": {}\n"
             "}}\n",
             GetBuildConfiguration(),
+            GetModeName(settings),
             IsProfilingBuild() ? "true" : "false",
             settings.Publishers,
             settings.BuffersPerPublisher,
@@ -331,6 +380,9 @@ namespace
             result.LatencyP50,
             result.LatencyP95,
             result.LatencyMax,
+            result.PublishP50,
+            result.PublishP95,
+            result.PublishMax,
             result.TotalMilliseconds,
             result.FramesRequested,
             stats.FramesPresented,
@@ -365,18 +417,22 @@ TEST(UploadBenchmarkTest, DISABLED_PublishersUploadWhileRendering)
     settings.WarmupFrames = static_cast<uint32_t>(
         ReadEnvironment("EE_BENCHMARK_WARMUP", settings.WarmupFrames)
     );
+    const char* mode = std::getenv("EE_BENCHMARK_MODE");
+    settings.UploadOnRenderThread = mode && std::string_view(mode) == "render-task";
 
     const auto result = RunBenchmark(context, settings);
     const auto& stats = result.Stats;
     const auto frames = std::max<uint64_t>(stats.FramesPresented, 1);
 
     std::cout << std::format(
-        "[UploadBenchmark] config={} profile={} publishers={} buffers={} size={} "
-        "latency_ms p50={:.3f} p95={:.3f} max={:.3f} total_ms={:.1f} frames={} "
+        "[UploadBenchmark] config={} mode={} profile={} publishers={} buffers={} size={} "
+        "latency_ms p50={:.3f} p95={:.3f} max={:.3f} "
+        "publish_ms p50={:.3f} p95={:.3f} max={:.3f} total_ms={:.1f} frames={} "
         "frame_interval_ms={:.3f} submits_per_frame={:.3f} upload_submits={} "
         "staging_bytes={} frame_fence_wait_ms={:.3f} upload_fence_wait_ms={:.3f} "
         "max_queue_depth={} failed={}\n",
         GetBuildConfiguration(),
+        GetModeName(settings),
         IsProfilingBuild() ? "on" : "off",
         settings.Publishers,
         settings.BuffersPerPublisher,
@@ -384,6 +440,9 @@ TEST(UploadBenchmarkTest, DISABLED_PublishersUploadWhileRendering)
         result.LatencyP50,
         result.LatencyP95,
         result.LatencyMax,
+        result.PublishP50,
+        result.PublishP95,
+        result.PublishMax,
         result.TotalMilliseconds,
         stats.FramesPresented,
         result.TotalMilliseconds / static_cast<double>(frames),
@@ -404,6 +463,12 @@ TEST(UploadBenchmarkTest, DISABLED_PublishersUploadWhileRendering)
 
     const auto uploads = uint64_t(settings.Publishers) * settings.BuffersPerPublisher;
     EXPECT_EQ(result.FailedUploads, 0u);
-    EXPECT_GE(stats.UploadSubmits, uploads);
-    EXPECT_GE(stats.StagingBytes, uploads * settings.BufferSize);
+    // The upload queue sends several pending uploads in one submit.
+    EXPECT_GE(stats.UploadSubmits, 1u);
+    EXPECT_LE(stats.UploadSubmits, uploads);
+    // The staging pool reuses buffers, so uploads create at most one buffer each, or none
+    // after an earlier run. The pool rounds sizes up to a power of two of at least 64 KiB.
+    constexpr size_t minCapacity = 64 * 1024;
+    const auto maxCapacity = std::max(minCapacity, std::bit_ceil(settings.BufferSize));
+    EXPECT_LE(stats.StagingBytes, uploads * maxCapacity);
 }

@@ -14,6 +14,9 @@ using testing::Return;
 
 namespace
 {
+    constexpr auto Read = EResourceAccess::ShaderReadGraphics;
+    constexpr auto Write = EResourceAccess::ShaderWriteCompute;
+
     /** @brief Sets render graph validation for one test and restores it afterwards. */
     class ScopedValidation final
     {
@@ -50,11 +53,19 @@ namespace
     class GraphImage : public Image
     {
     public:
-        /** @brief Creates a small valid image for dependency tests. */
-        GraphImage() : Image(nullptr, {
+        /**
+         * @brief Creates a small valid image for dependency tests.
+         * @param usage Usages reported by the image.
+         */
+        explicit GraphImage(
+            const EImageUsage usage = EImageUsage::Sampled |
+                EImageUsage::Storage |
+                EImageUsage::ColorAttachment
+        ) : Image(nullptr, {
             .Width = 4,
             .Height = 4,
-            .Format = EImageFormat::R8G8B8A8_UNORM
+            .Format = EImageFormat::R8G8B8A8_UNORM,
+            .Usage = usage
         })
         {
             ON_CALL(*this, IsValid()).WillByDefault(Return(true));
@@ -89,10 +100,14 @@ namespace
         /**
          * @brief Creates a valid buffer for dependency tests.
          * @param size Buffer size in bytes.
+         * @param usage Usages reported by the buffer.
          */
-        explicit GraphBuffer(const size_t size = 16) : Buffer(nullptr, {
+        explicit GraphBuffer(
+            const size_t size = 16,
+            const EBufferUsage usage = EBufferUsage::StorageBuffer
+        ) : Buffer(nullptr, {
             .Buffer = SBuffer(size),
-            .Usage = EBufferUsage::StorageBuffer
+            .Usage = usage
         })
         {
             ON_CALL(*this, IsValid()).WillByDefault(Return(true));
@@ -101,7 +116,7 @@ namespace
         MOCK_METHOD(
             void,
             Fill,
-            (const Ref<CommandBuffer>&, uint32_t, int32_t, size_t),
+            (const Ref<CommandBuffer>&, uint32_t, size_t, size_t),
             (override)
         );
         MOCK_METHOD(
@@ -153,6 +168,32 @@ namespace
         };
         return callback;
     }
+
+    /**
+     * @brief Matches a barrier that orders the accesses to one resource.
+     * @tparam T Resource type, either Image or Buffer.
+     * @param resource Resource whose accesses are ordered.
+     * @param before Accesses that must finish first.
+     * @param after Accesses that must wait.
+     */
+    template <typename T>
+    auto IsBarrier(
+        const SHandle<T> resource,
+        const EResourceAccess before,
+        const EResourceAccess after
+    )
+    {
+        const auto matches = [resource, before, after](const SRGBarrier& barrier)
+        {
+            const auto* handle = std::get_if<SHandle<T>>(&barrier.Resource);
+            return handle &&
+                handle->Index == resource.Index &&
+                handle->Generation == resource.Generation &&
+                barrier.Before == before &&
+                barrier.After == after;
+        };
+        return testing::Truly(matches);
+    }
 }
 
 TEST(RenderGraphTest, ExecutesOnlyPassesContributingToTheFinalOutput)
@@ -174,17 +215,17 @@ TEST(RenderGraphTest, ExecutesOnlyPassesContributingToTheFinalOutput)
     std::vector<std::string> calls;
     builder.AddPass(
         "Unused",
-        { .Images = {{ unused, ERGAccess::Write }} },
+        { .Images = {{ unused, Write }} },
         Record(calls, "Unused")
     );
     builder.AddPass(
         "Bloom",
-        { .Images = {{ scene, ERGAccess::Read }, { bloom, ERGAccess::Write }} },
+        { .Images = {{ scene, Read }, { bloom, Write }} },
         Record(calls, "Bloom")
     );
     builder.AddPass(
         "ToneMap",
-        { .Images = {{ bloom, ERGAccess::Read }, { output, ERGAccess::Write }} },
+        { .Images = {{ bloom, Read }, { output, Write }} },
         Record(calls, "ToneMap")
     );
     builder.MarkOutput(output);
@@ -205,7 +246,7 @@ TEST(RenderGraphTest, ExecutesOnlyPassesContributingToTheFinalOutput)
     EXPECT_THAT(calls, ElementsAre("Bloom", "ToneMap"));
 }
 
-TEST(RenderGraphTest, CullsAnOverwrittenVersionWithoutKeepingItsInputsAlive)
+TEST(RenderGraphTest, KeepsEarlierWritersAndTheirInputs)
 {
     RenderGraphBuilder builder;
     const auto scratch = builder.RegisterExternalImage("Scratch", CreateImage());
@@ -214,18 +255,18 @@ TEST(RenderGraphTest, CullsAnOverwrittenVersionWithoutKeepingItsInputsAlive)
     std::vector<std::string> calls;
     builder.AddPass(
         "Scratch",
-        { .Images = {{ scratch, ERGAccess::Write }} },
+        { .Images = {{ scratch, Write }} },
         Record(calls, "Scratch")
     );
     builder.AddPass(
         "OldOutput",
-        { .Images = {{ scratch, ERGAccess::Read }, { output, ERGAccess::Write }} },
+        { .Images = {{ scratch, Read }, { output, Write }} },
         Record(calls, "OldOutput")
     );
     builder.AddPass(
-        "Replace",
-        { .Images = {{ output, ERGAccess::Write }} },
-        Record(calls, "Replace")
+        "Update",
+        { .Images = {{ output, Write }} },
+        Record(calls, "Update")
     );
     builder.MarkOutput(output);
 
@@ -233,16 +274,16 @@ TEST(RenderGraphTest, CullsAnOverwrittenVersionWithoutKeepingItsInputsAlive)
     ASSERT_TRUE(graph);
 
     const auto passes = graph->GetPasses();
-    EXPECT_TRUE(passes[0].Culled);
-    EXPECT_TRUE(passes[1].Culled);
+    EXPECT_FALSE(passes[0].Culled);
+    EXPECT_FALSE(passes[1].Culled);
     ASSERT_EQ(passes[2].Dependencies.size(), 1u);
     EXPECT_EQ(passes[2].Dependencies[0].Index, 1u);
 
     graph->Execute();
-    EXPECT_THAT(calls, ElementsAre("Replace"));
+    EXPECT_THAT(calls, ElementsAre("Scratch", "OldOutput", "Update"));
 }
 
-TEST(RenderGraphTest, ReadWriteKeepsTheProducerOfPreviousContents)
+TEST(RenderGraphTest, AcceptsAFirstWriteWithoutInitialContents)
 {
     RenderGraphBuilder builder;
     const auto output = builder.RegisterExternalImage(
@@ -254,12 +295,12 @@ TEST(RenderGraphTest, ReadWriteKeepsTheProducerOfPreviousContents)
     std::vector<std::string> calls;
     builder.AddPass(
         "Clear",
-        { .Images = {{ output, ERGAccess::Write }} },
+        { .Images = {{ output, Write }} },
         Record(calls, "Clear")
     );
     builder.AddPass(
         "Blend",
-        { .Images = {{ output, ERGAccess::ReadWrite }} },
+        { .Images = {{ output, Write }} },
         Record(calls, "Blend")
     );
     builder.MarkOutput(output);
@@ -278,18 +319,18 @@ TEST(RenderGraphTest, TracksReadAfterWriteWriteAfterReadAndWriteAfterWrite)
     std::vector<std::string> calls;
     builder.AddPass(
         "Write",
-        { .Buffers = {{ buffer, ERGAccess::Write }} },
+        { .Buffers = {{ buffer, Write }} },
         Record(calls, "Write")
     );
     builder.AddPass(
         "Read",
-        { .Buffers = {{ buffer, ERGAccess::Read }} },
+        { .Buffers = {{ buffer, Read }} },
         Record(calls, "Read"),
         ERGPassFlags::NeverCull
     );
     builder.AddPass(
         "Replace",
-        { .Buffers = {{ buffer, ERGAccess::Write }} },
+        { .Buffers = {{ buffer, Write }} },
         Record(calls, "Replace")
     );
     builder.MarkOutput(buffer);
@@ -310,20 +351,17 @@ TEST(RenderGraphTest, TracksReadAfterWriteWriteAfterReadAndWriteAfterWrite)
 
 TEST(RenderGraphTest, RejectsReadsBeforeAProducerEvenWhenTheProducerIsDeclaredLater)
 {
-    for (const auto access : { ERGAccess::Read, ERGAccess::ReadWrite })
-    {
-        RenderGraphBuilder builder;
-        const auto image = builder.RegisterExternalImage(
-            "Image",
-            CreateImage(),
-            ERGInitialContents::None
-        );
-        builder.AddPass("Read", { .Images = {{ image, access }} }, Skip);
-        builder.AddPass("Write", { .Images = {{ image, ERGAccess::Write }} }, Skip);
-        builder.MarkOutput(image);
+    RenderGraphBuilder builder;
+    const auto image = builder.RegisterExternalImage(
+        "Image",
+        CreateImage(),
+        ERGInitialContents::None
+    );
+    builder.AddPass("Read", { .Images = {{ image, Read }} }, Skip);
+    builder.AddPass("Write", { .Images = {{ image, Write }} }, Skip);
+    builder.MarkOutput(image);
 
-        EXPECT_FALSE(std::move(builder).Build());
-    }
+    EXPECT_FALSE(std::move(builder).Build());
 }
 
 TEST(RenderGraphTest, RejectsOutputsWithoutContentsOrAProducer)
@@ -353,7 +391,7 @@ TEST(RenderGraphTest, DeduplicatesRegistrationsAndPreservesResourceOwnership)
 
         builder.AddPass(
             "Inspect",
-            { .Images = {{ first, ERGAccess::Read }} },
+            { .Images = {{ first, Read }} },
             [first, weak](const RenderGraphPassContext& context)
             {
                 EXPECT_EQ(context.GetImage(first), weak.lock());
@@ -375,15 +413,19 @@ TEST(RenderGraphTest, RejectsInvalidAndWrongTypeHandles)
 {
     RenderGraphBuilder wrongType;
     const auto image = wrongType.RegisterExternalImage("Image", CreateImage());
-    wrongType.MarkOutput(RGBufferHandle{ image.Index, image.Generation });
+    wrongType.MarkOutput(SRGBufferHandle{ image.Index, image.Generation });
     EXPECT_FALSE(std::move(wrongType).Build());
 
     RenderGraphBuilder invalid;
-    invalid.MarkOutput(RGImageHandle{});
+    invalid.MarkOutput(SRGImageHandle{});
     EXPECT_FALSE(std::move(invalid).Build());
 
     RenderGraphBuilder access;
-    const auto pass = access.AddPass("Read", { .Images = {{ RGImageHandle{} }} }, Skip);
+    const auto pass = access.AddPass(
+        "Read",
+        { .Images = {{ SRGImageHandle{}, Read }} },
+        Skip
+    );
     EXPECT_FALSE(pass.IsValid());
     EXPECT_FALSE(std::move(access).Build());
 }
@@ -416,21 +458,29 @@ TEST(RenderGraphTest, RejectsConflictingInitialContentsWithValidation)
     EXPECT_FALSE(std::move(builder).Build());
 }
 
-TEST(RenderGraphTest, RejectsDuplicateAccessesWithValidation)
+TEST(RenderGraphTest, RejectsDuplicateAccessesWithoutValidation)
 {
-    const ScopedValidation validation(true);
-    if (!RenderGraphValidator::IsEnabled())
-        GTEST_SKIP() << "Dist builds have no validation.";
+    const ScopedValidation validation(false);
 
-    RenderGraphBuilder builder;
-    const auto image = builder.RegisterExternalImage("Image", CreateImage());
-    const auto pass = builder.AddPass(
-        "Duplicate",
-        { .Images = {{ image, ERGAccess::Read }, { image, ERGAccess::Write }} },
+    RenderGraphBuilder images;
+    const auto image = images.RegisterExternalImage("Image", CreateImage());
+    const auto imagePass = images.AddPass(
+        "ReadThenWrite",
+        { .Images = {{ image, Read }, { image, Write }} },
         Skip
     );
-    EXPECT_FALSE(pass.IsValid());
-    EXPECT_FALSE(std::move(builder).Build());
+    EXPECT_FALSE(imagePass.IsValid());
+    EXPECT_FALSE(std::move(images).Build());
+
+    RenderGraphBuilder buffers;
+    const auto buffer = buffers.RegisterExternalBuffer("Buffer", CreateBuffer());
+    const auto bufferPass = buffers.AddPass(
+        "WriteThenRead",
+        { .Buffers = {{ buffer, Write }, { buffer, Read }} },
+        Skip
+    );
+    EXPECT_FALSE(bufferPass.IsValid());
+    EXPECT_FALSE(std::move(buffers).Build());
 }
 
 TEST(RenderGraphTest, RejectsUndeclaredResourcesWithValidation)
@@ -446,7 +496,7 @@ TEST(RenderGraphTest, RejectsUndeclaredResourcesWithValidation)
     std::vector<std::string> calls;
     builder.AddPass(
         "InvalidAccess",
-        { .Buffers = {{ buffer, ERGAccess::Read }} },
+        { .Buffers = {{ buffer, Read }} },
         [buffer, image](const RenderGraphPassContext& context)
         {
             EXPECT_TRUE(context.GetBuffer(buffer));
@@ -487,13 +537,6 @@ TEST(RenderGraphTest, AcceptsMisuseThatCannotCrashWithoutValidation)
     const auto empty = CreateRef<NiceMock<GraphBuffer>>(0);
     EXPECT_TRUE(builder.RegisterExternalBuffer("Empty", empty).IsValid());
 
-    const auto duplicate = builder.AddPass(
-        "Duplicate",
-        { .Images = {{ handle, ERGAccess::Read }, { handle, ERGAccess::Write }} },
-        Skip
-    );
-    EXPECT_TRUE(duplicate.IsValid());
-
     bool called = false;
     builder.AddPass(
         "Undeclared",
@@ -510,40 +553,6 @@ TEST(RenderGraphTest, AcceptsMisuseThatCannotCrashWithoutValidation)
     ASSERT_TRUE(graph);
     graph->Execute();
     EXPECT_TRUE(called);
-}
-
-TEST(RenderGraphTest, DuplicateAccessesNeverMakeAPassDependOnItself)
-{
-    const ScopedValidation validation(false);
-
-    RenderGraphBuilder builder;
-    const auto first = builder.RegisterExternalImage("First", CreateImage());
-    const auto second = builder.RegisterExternalImage("Second", CreateImage());
-
-    builder.AddPass(
-        "ReadThenWrite",
-        { .Images = {{ first, ERGAccess::Read }, { first, ERGAccess::Write }} },
-        Skip
-    );
-    builder.AddPass(
-        "WriteThenRead",
-        { .Images = {{ second, ERGAccess::Write }, { second, ERGAccess::Read }} },
-        Skip
-    );
-    builder.AddPass(
-        "EarlierWriter",
-        { .Images = {{ first, ERGAccess::Read }, { first, ERGAccess::Write }} },
-        Skip
-    );
-
-    const auto graph = std::move(builder).Build();
-    ASSERT_TRUE(graph);
-
-    const auto passes = graph->GetPasses();
-    EXPECT_TRUE(passes[0].Dependencies.empty());
-    EXPECT_TRUE(passes[1].Dependencies.empty());
-    ASSERT_EQ(passes[2].Dependencies.size(), 1u);
-    EXPECT_EQ(passes[2].Dependencies[0].Index, 0u);
 }
 
 TEST(RenderGraphTest, FindsItsValidationFlagByName)
@@ -620,7 +629,7 @@ TEST(RenderGraphTest, ExecutesAfterBeingMoved)
     const auto handle = builder.RegisterExternalImage("Image", image);
     builder.AddPass(
         "Inspect",
-        { .Images = {{ handle, ERGAccess::Read }} },
+        { .Images = {{ handle, Read }} },
         [handle, image](const RenderGraphPassContext& context)
         {
             EXPECT_EQ(context.GetImage(handle), image);
@@ -714,8 +723,8 @@ TEST(RenderGraphTest, ResolvesResourcesThatLostTheirStorageToNull)
     builder.AddPass(
         "Use",
         {
-            .Images = {{ imageHandle, ERGAccess::Read }},
-            .Buffers = {{ bufferHandle, ERGAccess::Read }}
+            .Images = {{ imageHandle, Read }},
+            .Buffers = {{ bufferHandle, Read }}
         },
         [&called, imageHandle, bufferHandle](const RenderGraphPassContext& context)
         {
@@ -770,12 +779,12 @@ TEST(RenderGraphTest, DeduplicatesWideDependenciesInDeclarationOrder)
     const auto image = builder.RegisterExternalImage("Image", CreateImage());
     const auto buffer = builder.RegisterExternalBuffer("Buffer", CreateBuffer());
     const SRGPassParameters write{
-        .Images = {{ image, ERGAccess::Write }},
-        .Buffers = {{ buffer, ERGAccess::Write }}
+        .Images = {{ image, Write }},
+        .Buffers = {{ buffer, Write }}
     };
     const SRGPassParameters read{
-        .Images = {{ image, ERGAccess::Read }},
-        .Buffers = {{ buffer, ERGAccess::Read }}
+        .Images = {{ image, Read }},
+        .Buffers = {{ buffer, Read }}
     };
 
     builder.AddPass("Producer", write, Skip);
@@ -801,4 +810,201 @@ TEST(RenderGraphTest, DeduplicatesWideDependenciesInDeclarationOrder)
         EXPECT_EQ(dependencies[index].Index, index);
 
     graph->Execute();
+}
+
+TEST(RenderGraphTest, FirstAccessWaitsForUnknownEarlierWork)
+{
+    RenderGraphBuilder builder;
+    const auto image = CreateImage();
+    const auto input = builder.RegisterExternalImage("Input", image);
+    const auto output = builder.RegisterExternalBuffer(
+        "Output",
+        CreateBuffer(),
+        ERGInitialContents::None
+    );
+    builder.AddPass(
+        "Pass",
+        { .Images = {{ input, Read }}, .Buffers = {{ output, Write }} },
+        Skip
+    );
+    builder.MarkOutput(output);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+
+    const auto& pass = graph->GetPasses()[0];
+    EXPECT_THAT(
+        pass.Barriers,
+        ElementsAre(
+            IsBarrier(input, EResourceAccess::Unknown, Read),
+            IsBarrier(output, EResourceAccess::Unknown, Write)
+        )
+    );
+}
+
+TEST(RenderGraphTest, ReadsSinceTheLastWriteShareOneBarrier)
+{
+    RenderGraphBuilder builder;
+    const auto image = builder.RegisterExternalImage("Image", CreateImage());
+    constexpr auto target = EResourceAccess::RenderTarget;
+    constexpr auto computeRead = EResourceAccess::ShaderReadCompute;
+
+    builder.AddPass("Draw", { .Images = {{ image, target }} }, Skip);
+    builder.AddPass("First", { .Images = {{ image, Read }} }, Skip, ERGPassFlags::NeverCull);
+    builder.AddPass(
+        "Second",
+        { .Images = {{ image, computeRead }} },
+        Skip,
+        ERGPassFlags::NeverCull
+    );
+    builder.AddPass("Update", { .Images = {{ image, Write }} }, Skip);
+    builder.MarkOutput(image);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+
+    const auto passes = graph->GetPasses();
+    EXPECT_THAT(
+        passes[1].Barriers,
+        ElementsAre(IsBarrier(image, target, Read | computeRead))
+    );
+    EXPECT_TRUE(passes[2].Barriers.empty());
+    EXPECT_THAT(
+        passes[3].Barriers,
+        ElementsAre(IsBarrier(image, target | Read | computeRead, Write))
+    );
+}
+
+TEST(RenderGraphTest, ConsecutiveWritesWaitForEachOther)
+{
+    RenderGraphBuilder builder;
+    const auto buffer = builder.RegisterExternalBuffer("Buffer", CreateBuffer());
+    builder.AddPass("First", { .Buffers = {{ buffer, Write }} }, Skip);
+    builder.AddPass("Second", { .Buffers = {{ buffer, Write }} }, Skip);
+    builder.MarkOutput(buffer);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+    EXPECT_THAT(
+        graph->GetPasses()[1].Barriers,
+        ElementsAre(IsBarrier(buffer, Write, Write))
+    );
+}
+
+TEST(RenderGraphTest, BarriersSkipCulledPasses)
+{
+    RenderGraphBuilder builder;
+    const auto image = builder.RegisterExternalImage("Image", CreateImage());
+    constexpr auto target = EResourceAccess::RenderTarget;
+    constexpr auto computeRead = EResourceAccess::ShaderReadCompute;
+
+    builder.AddPass("Draw", { .Images = {{ image, target }} }, Skip);
+    builder.AddPass("Unused", { .Images = {{ image, computeRead }} }, Skip);
+    builder.AddPass("Read", { .Images = {{ image, Read }} }, Skip, ERGPassFlags::NeverCull);
+    builder.AddPass("Update", { .Images = {{ image, target }} }, Skip);
+    builder.MarkOutput(image);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+
+    const auto passes = graph->GetPasses();
+    ASSERT_TRUE(passes[1].Culled);
+    EXPECT_TRUE(passes[1].Barriers.empty());
+    EXPECT_THAT(passes[2].Barriers, ElementsAre(IsBarrier(image, target, Read)));
+    EXPECT_THAT(passes[3].Barriers, ElementsAre(IsBarrier(image, target | Read, target)));
+}
+
+TEST(RenderGraphTest, WritesAfterReadsStillWaitForUnknownEarlierWork)
+{
+    RenderGraphBuilder builder;
+    const auto image = builder.RegisterExternalImage("Image", CreateImage());
+    builder.AddPass("Read", { .Images = {{ image, Read }} }, Skip, ERGPassFlags::NeverCull);
+    builder.AddPass("Write", { .Images = {{ image, Write }} }, Skip);
+    builder.MarkOutput(image);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+    EXPECT_THAT(
+        graph->GetPasses()[1].Barriers,
+        ElementsAre(IsBarrier(image, EResourceAccess::Unknown | Read, Write))
+    );
+}
+
+TEST(RenderGraphTest, RejectsMissingAndUnknownAccessesWithoutValidation)
+{
+    const ScopedValidation validation(false);
+
+    for (const auto access : { EResourceAccess::None, EResourceAccess::Unknown })
+    {
+        RenderGraphBuilder images;
+        const auto image = images.RegisterExternalImage("Image", CreateImage());
+        const auto imagePass = images.AddPass("Pass", { .Images = {{ image, access }} }, Skip);
+        EXPECT_FALSE(imagePass.IsValid());
+        EXPECT_FALSE(std::move(images).Build());
+
+        RenderGraphBuilder buffers;
+        const auto buffer = buffers.RegisterExternalBuffer("Buffer", CreateBuffer());
+        const auto bufferPass = buffers.AddPass(
+            "Pass",
+            { .Buffers = {{ buffer, access }} },
+            Skip
+        );
+        EXPECT_FALSE(bufferPass.IsValid());
+        EXPECT_FALSE(std::move(buffers).Build());
+    }
+}
+
+TEST(RenderGraphTest, RejectsWritesCombinedWithOtherAccessesWithValidation)
+{
+    const ScopedValidation validation(true);
+    if (!RenderGraphValidator::IsEnabled())
+        GTEST_SKIP() << "Dist builds have no validation.";
+
+    RenderGraphBuilder builder;
+    const auto image = builder.RegisterExternalImage("Image", CreateImage());
+    const auto pass = builder.AddPass(
+        "ReadAndWrite",
+        { .Images = {{ image, Read | Write }} },
+        Skip
+    );
+    EXPECT_FALSE(pass.IsValid());
+}
+
+TEST(RenderGraphTest, RejectsAccessesThatTheResourceUsageDoesNotAllow)
+{
+    const ScopedValidation validation(true);
+    if (!RenderGraphValidator::IsEnabled())
+        GTEST_SKIP() << "Dist builds have no validation.";
+
+    const auto acceptsImage = [](const EImageUsage usage, const EResourceAccess access)
+    {
+        RenderGraphBuilder builder;
+        const auto image = CreateRef<NiceMock<GraphImage>>(usage);
+        const auto handle = builder.RegisterExternalImage("Image", image);
+        return builder.AddPass("Pass", { .Images = {{ handle, access }} }, Skip).IsValid();
+    };
+    EXPECT_TRUE(acceptsImage(EImageUsage::Sampled, Read));
+    EXPECT_TRUE(acceptsImage(EImageUsage::Storage, Read));
+    EXPECT_FALSE(acceptsImage(EImageUsage::Sampled, Write));
+    EXPECT_FALSE(acceptsImage(EImageUsage::Sampled, EResourceAccess::RenderTarget));
+    EXPECT_FALSE(acceptsImage(EImageUsage::Sampled, Read | EResourceAccess::TransferSrc));
+    EXPECT_FALSE(acceptsImage(EImageUsage::Sampled, EResourceAccess::VertexBuffer));
+
+    const auto acceptsBuffer = [](const EBufferUsage usage, const EResourceAccess access)
+    {
+        RenderGraphBuilder builder;
+        const auto buffer = CreateRef<NiceMock<GraphBuffer>>(16, usage);
+        const auto handle = builder.RegisterExternalBuffer("Buffer", buffer);
+        return builder.AddPass("Pass", { .Buffers = {{ handle, access }} }, Skip).IsValid();
+    };
+    constexpr auto vertexAndIndex = EResourceAccess::VertexBuffer |
+        EResourceAccess::IndexBuffer;
+    EXPECT_TRUE(acceptsBuffer(EBufferUsage::StorageBuffer, Write));
+    EXPECT_TRUE(acceptsBuffer(
+        EBufferUsage::VertexBuffer | EBufferUsage::IndexBuffer,
+        vertexAndIndex
+    ));
+    EXPECT_FALSE(acceptsBuffer(EBufferUsage::VertexBuffer, vertexAndIndex));
+    EXPECT_FALSE(acceptsBuffer(EBufferUsage::UniformBuffer, Read));
+    EXPECT_FALSE(acceptsBuffer(EBufferUsage::StorageBuffer, EResourceAccess::RenderTarget));
 }

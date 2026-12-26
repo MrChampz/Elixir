@@ -92,6 +92,23 @@ namespace Elixir::Graphics::Utils
         return 0;
     }
 
+    /**
+     * @brief Checks whether an access can change the resource.
+     * @param access Access to check.
+     * @return True when any part of the access writes, or when the access is unknown.
+     */
+    constexpr bool IsWriteAccess(const EResourceAccess access)
+    {
+        constexpr auto writes = EResourceAccess::Unknown |
+            EResourceAccess::ShaderWriteGraphics |
+            EResourceAccess::ShaderWriteCompute |
+            EResourceAccess::RenderTarget |
+            EResourceAccess::DepthStencilWrite |
+            EResourceAccess::TransferDst;
+
+        return HasAnyFlags(access, writes);
+    }
+
     inline std::string GetFormatString(const EImageFormat format)
     {
         return std::string(magic_enum::enum_name(format));

@@ -11,6 +11,10 @@
 #include <fstream>
 #include <variant>
 #include <any>
+#include <bit>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
 
 #include <string>
 #include <sstream>
@@ -25,6 +29,11 @@
 #include <span>
 #include <ranges>
 #include <semaphore>
+#include <atomic>
+#include <condition_variable>
+#include <future>
+#include <mutex>
+#include <thread>
 
 #include <Engine/Core/UUID.h>
 #include <Engine/Core/CoreTypes.h>

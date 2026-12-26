@@ -55,7 +55,7 @@ namespace Elixir::Vulkan
     void VulkanBaseBuffer<Base>::Fill(
         const Ref<CommandBuffer>& cmd,
         const uint32_t data,
-        int32_t offset,
+        size_t offset,
         size_t size
     )
     {
@@ -75,8 +75,7 @@ namespace Elixir::Vulkan
             data
         );
 
-        this->m_PipelineStage = EPipelineStage::Transfer;
-        this->m_PipelineAccess = EPipelineAccess::TransferWrite;
+        SetPipelineState(EPipelineStage::Transfer, EPipelineAccess::TransferWrite);
     }
 
     template <class Base>
@@ -112,14 +111,38 @@ namespace Elixir::Vulkan
         CommandUtils::BufferBarrier(
             vkCmd->GetVulkanCommandBuffer(),
             m_Buffer,
-            Converters::GetPipelineStageFlags(this->m_PipelineStage),
-            Converters::GetPipelineAccessFlags(this->m_PipelineAccess),
+            Converters::GetPipelineStageFlags(this->m_PipelineStage | m_LastWriteStage),
+            Converters::GetPipelineAccessFlags(this->m_PipelineAccess | m_LastWriteAccess),
             Converters::GetPipelineStageFlags(stage),
             Converters::GetPipelineAccessFlags(access)
         );
 
+        SetPipelineState(stage, access);
+    }
+
+    template <class Base>
+    void VulkanBaseBuffer<Base>::SetPipelineState(
+        const EPipelineStage stage,
+        const EPipelineAccess access
+    )
+    {
+        constexpr auto writeAccesses =
+            EPipelineAccess::ShaderWrite |
+            EPipelineAccess::ShaderStorageWrite |
+            EPipelineAccess::ColorAttachmentWrite |
+            EPipelineAccess::DepthStencilAttachmentWrite |
+            EPipelineAccess::TransferWrite |
+            EPipelineAccess::HostWrite |
+            EPipelineAccess::MemoryWrite;
+
         this->m_PipelineStage = stage;
         this->m_PipelineAccess = access;
+
+        if (HasAnyFlags(access, writeAccesses))
+        {
+            m_LastWriteStage = stage;
+            m_LastWriteAccess = access;
+        }
     }
 
     template <class Base>
@@ -173,8 +196,17 @@ namespace Elixir::Vulkan
     {
         EE_PROFILE_ZONE_SCOPED()
 
-        const auto bufferInfo = Initializers::BufferCreateInfo(info);
+        auto bufferInfo = Initializers::BufferCreateInfo(info);
         const auto allocInfo = Initializers::AllocationCreateInfo(info.AllocationInfo);
+
+        // The transfer queue writes buffers that the graphics queue uses.
+        const auto families = m_GraphicsContext->GetBufferQueueFamilies();
+        if (families.size() > 1)
+        {
+            bufferInfo.sharingMode = VK_SHARING_MODE_CONCURRENT;
+            bufferInfo.queueFamilyIndexCount = (uint32_t)families.size();
+            bufferInfo.pQueueFamilyIndices = families.data();
+        }
 
         VK_CHECK_RESULT(
             vmaCreateBuffer(
@@ -199,22 +231,26 @@ namespace Elixir::Vulkan
         if (buffer.Data)
         {
             EE_PROFILE_ZONE_SCOPED_NAMED("Buffer Upload")
-            EE_PROFILE_ZONE_VALUE(static_cast<uint64_t>(buffer.Size))
+            EE_PROFILE_ZONE_VALUE((uint64_t)buffer.Size)
 
-            auto cmd = m_GraphicsContext->GetUploadCommandBuffer();
-            const auto staging = StagingBuffer::Create(
-                m_GraphicsContext,
-                buffer.Size,
-                buffer.Data
-            );
+            // No GPU work knows the new buffer, so the transfer queue can write it.
+            SBufferUpload upload;
+            upload.Destination = this;
+            upload.Data = { static_cast<const Byte*>(buffer.Data), buffer.Size };
+            upload.IsDestinationUnusedByGPU = true;
 
-            cmd->Begin();
-            cmd->CopyBuffer(staging, this);
-            cmd->Flush();
+            this->m_UploadSyncPoint = m_GraphicsContext->Upload(upload);
+
+            // Create returns null for a buffer without storage.
+            if (!this->m_UploadSyncPoint.IsValid())
+                Destroy();
         }
         else
         {
-            Base::Clear();
+            SBufferFill fill;
+            fill.Destination = this;
+            fill.IsDestinationUnusedByGPU = true;
+            this->m_UploadSyncPoint = m_GraphicsContext->Upload(fill);
         }
     }
 
@@ -337,7 +373,7 @@ namespace Elixir::Vulkan
         VulkanVertexBuffer::InitBuffer(info.Buffer);
         VulkanVertexBuffer::CreateDescriptorInfo();
 
-        if (HasAnyFlags(info.Usage, EBufferUsage::ShaderDeviceAddress))
+        if (IsValid() && HasAnyFlags(info.Usage, EBufferUsage::ShaderDeviceAddress))
             CreateBufferAddress();
     }
 

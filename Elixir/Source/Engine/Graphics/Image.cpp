@@ -514,34 +514,37 @@ namespace Elixir
             return;
 
         EE_PROFILE_ZONE_SCOPED_NAMED("Image Upload")
-        EE_PROFILE_ZONE_VALUE(static_cast<uint64_t>(pixels ? uploadSize : 0))
+        EE_PROFILE_ZONE_VALUE((uint64_t)(pixels ? uploadSize : 0))
 
-        Ref<StagingBuffer> staging;
+        SImageUpload imageUpload;
+        imageUpload.Destination = this;
+        imageUpload.Regions = upload.Regions;
+        imageUpload.FinalLayout = info.InitialLayout;
+        imageUpload.GenerateMipmaps =
+            info.MipmapMode == EImageMipmapMode::SimpleAverage && m_MipLevels > 1;
+
         if (pixels)
-            staging = StagingBuffer::Create(m_GraphicsContext, uploadSize, pixels);
+            imageUpload.Data = { static_cast<const Byte*>(pixels), uploadSize };
 
-        const auto cmd = m_GraphicsContext->GetUploadCommandBuffer();
-        cmd->Begin();
+        m_UploadSyncPoint = m_GraphicsContext->Upload(imageUpload);
 
-        if (staging)
-        {
-            Transition(cmd, EImageLayout::TransferDst);
-            CopyFrom(cmd, staging, upload.Regions);
-        }
+        // Graphics uploads record with this image, so it must live until they complete.
+        const bool isGraphicsUpload = m_UploadSyncPoint.Queue == EQueueType::Graphics;
+        bool isAccepted = m_UploadSyncPoint.IsValid();
 
-        if (info.MipmapMode == EImageMipmapMode::SimpleAverage && m_MipLevels > 1)
-            GenerateMipmaps(cmd.get(), info.InitialLayout);
-        else
-            Transition(cmd, info.InitialLayout);
+        if (isAccepted && isGraphicsUpload && !m_GraphicsContext->IsRenderThread())
+            isAccepted = m_GraphicsContext->Wait(m_UploadSyncPoint);
 
-        cmd->Flush();
+        // Create returns null for an image without storage.
+        if (!isAccepted)
+            Destroy();
     }
 
     void Image::Resize(const Extent3D& extent)
     {
         if (m_GraphicsContext->IsRenderThread() && !m_GraphicsContext->IsFrameRecording())
         {
-            ResizeOnRenderThread(m_GraphicsContext->GetUploadCommandBuffer(), extent);
+            ResizeOnRenderThread(extent);
             return;
         }
 
@@ -590,14 +593,11 @@ namespace Elixir
                 }
             }
 
-            ResizeOnRenderThread(
-                m_GraphicsContext->GetUploadCommandBuffer(),
-                *extent
-            );
+            ResizeOnRenderThread(*extent);
         }
     }
 
-    void Image::ResizeOnRenderThread(const Ref<CommandBuffer>& cmd, const Extent3D& extent)
+    void Image::ResizeOnRenderThread(const Extent3D& extent)
     {
         EE_PROFILE_ZONE_SCOPED()
         if (!extent.Width || !extent.Height || !extent.Depth)
@@ -636,20 +636,30 @@ namespace Elixir
                 return;
 
             EE_PROFILE_ZONE_SCOPED_NAMED("Image Resize Copy To Staging")
-            cmd->Begin();
-            Transition(cmd, EImageLayout::TransferSrc);
+            const bool copied = m_GraphicsContext->Upload([&](const Ref<CommandBuffer>& cmd)
+            {
+                Transition(cmd, EImageLayout::TransferSrc);
 
-            for (uint32_t level = 0; level < m_MipLevels; ++level)
-                CopyMip(
-                    cmd.get(),
-                    staging.get(),
-                    GetMipExtent(level),
-                    GetMipExtent(level),
-                    level
-                );
+                for (uint32_t level = 0; level < m_MipLevels; ++level)
+                    CopyMip(
+                        cmd.get(),
+                        staging.get(),
+                        GetMipExtent(level),
+                        GetMipExtent(level),
+                        level
+                    );
 
-            staging->Transition(cmd, EImageLayout::TransferSrc);
-            cmd->Flush();
+                staging->Transition(cmd, EImageLayout::TransferSrc);
+            });
+
+            // Keep the original storage when its contents could not be saved. The recorded
+            // transition never ran, so the storage is still in its original layout.
+            if (!copied)
+            {
+                m_Layout = originalLayout;
+                EE_CORE_ERROR("Could not resize an image because copying its contents failed.")
+                return;
+            }
         }
 
         info.Width = extent.Width;
@@ -669,20 +679,28 @@ namespace Elixir
         if (preserve)
         {
             EE_PROFILE_ZONE_SCOPED_NAMED("Image Resize Copy From Staging")
-            cmd->Begin();
-            Transition(cmd, EImageLayout::TransferDst);
+            const bool restored = m_GraphicsContext->Upload([&](const Ref<CommandBuffer>& cmd)
+            {
+                Transition(cmd, EImageLayout::TransferDst);
 
-            for (uint32_t level = 0; level < m_MipLevels; ++level)
-                staging->CopyMip(
-                    cmd.get(),
-                    this,
-                    staging->GetMipExtent(level),
-                    GetMipExtent(level),
-                    level
-                );
+                for (uint32_t level = 0; level < m_MipLevels; ++level)
+                    staging->CopyMip(
+                        cmd.get(),
+                        this,
+                        staging->GetMipExtent(level),
+                        GetMipExtent(level),
+                        level
+                    );
 
-            Transition(cmd, originalLayout);
-            cmd->Flush();
+                Transition(cmd, originalLayout);
+            });
+
+            // The new storage is still in its initial layout on the GPU.
+            if (!restored)
+            {
+                m_Layout = EImageLayout::Undefined;
+                EE_CORE_ERROR("Could not restore the contents of a resized image.")
+            }
         }
     }
 }

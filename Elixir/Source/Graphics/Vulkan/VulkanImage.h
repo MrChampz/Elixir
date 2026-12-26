@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Engine/Graphics/Image.h>
+
 #include <vulkan/vulkan.h>
 #include <vk_mem_alloc.h>
 
@@ -8,6 +9,7 @@ namespace Elixir::Vulkan
 {
     class VulkanGraphicsContext;
     class VulkanImage;
+    class VulkanUploadQueue;
 
     /** Returns the native image handle, or null for a null image. */
     ELIXIR_API VkImage TryToGetVulkanImageHandle(const Image* image);
@@ -18,6 +20,8 @@ namespace Elixir::Vulkan
     /** @brief Implements image storage and device operations for Vulkan. */
     class ELIXIR_API VulkanImage final : public Image
     {
+        friend class VulkanUploadQueue;
+
       public:
         /**
          * Stores the description resolved by Image::Create without allocating resources.
@@ -68,7 +72,7 @@ namespace Elixir::Vulkan
         uint64_t GetVulkanResourceGeneration() const { return m_ResourceGeneration; }
 
         /** @brief Returns the current view and layout; samplers are bound separately. */
-        const VkDescriptorImageInfo& GetVulkanDescriptorInfo() const { return m_DescriptorInfo; }
+        VkDescriptorImageInfo GetVulkanDescriptorInfo() const;
 
       protected:
         /** @brief Releases storage after all GPU work that uses it has completed. */
@@ -92,7 +96,6 @@ namespace Elixir::Vulkan
 
         VkImage m_Image = VK_NULL_HANDLE;
         VkImageView m_ImageView = VK_NULL_HANDLE;
-        VkDescriptorImageInfo m_DescriptorInfo{};
         VmaAllocation m_Allocation = VK_NULL_HANDLE;
         uint64_t m_ResourceGeneration = 0;
 

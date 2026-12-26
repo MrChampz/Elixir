@@ -2,7 +2,7 @@
 
 #include <Engine/Core/Executor/Executor.h>
 #include <Engine/Core/Window.h>
-#include <Engine/Graphics/GraphicsContext.h>
+#include <Graphics/Vulkan/VulkanGraphicsContext.h>
 
 using namespace Elixir;
 
@@ -15,7 +15,10 @@ public:
         return context;
     }
 
-    GraphicsContext* GetGraphicsContext() const { return m_Context.get(); }
+    Vulkan::VulkanGraphicsContext* GetGraphicsContext() const
+    {
+        return static_cast<Vulkan::VulkanGraphicsContext*>(m_Context.get());
+    }
 
 private:
     VulkanTestContext()

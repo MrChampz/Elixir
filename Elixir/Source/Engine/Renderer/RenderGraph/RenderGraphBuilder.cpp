@@ -3,6 +3,7 @@
 
 #include <Engine/Graphics/Buffer.h>
 #include <Engine/Graphics/Image.h>
+#include <Engine/Graphics/Utils.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphValidator.h>
 
 namespace Elixir::Renderer
@@ -15,20 +16,93 @@ namespace Elixir::Renderer
         struct SResourceUsage
         {
             /** Last pass that wrote the resource, or an invalid handle before any write. */
-            RGPassHandle Writer;
+            SRGPassHandle Writer;
 
             /** Passes that only read the resource since its last write. */
-            std::vector<RGPassHandle> Readers;
+            std::vector<SRGPassHandle> Readers;
         };
+
+        /** Accesses to one resource made by the retained passes planned so far. */
+        struct SResourceState
+        {
+            /** Last write. The graph does not know what happened before it executes. */
+            EResourceAccess Write = EResourceAccess::Unknown;
+
+            /** All reads since the last write. */
+            EResourceAccess Reads = EResourceAccess::None;
+
+            /** Pass that holds the barrier shared by those reads. */
+            uint32_t ReadPass = 0;
+
+            /** Index of that barrier in the pass. */
+            size_t ReadBarrier = 0;
+        };
+
+        /**
+         * @brief Checks that a pass declared an access from which barriers can be planned.
+         * @param pass Diagnostic pass name.
+         * @param access Access declared by the pass.
+         * @return False after logging an error.
+         */
+        bool CheckAccess(const std::string_view pass, const EResourceAccess access)
+        {
+            if (access != EResourceAccess::None &&
+                !HasAnyFlags(access, EResourceAccess::Unknown))
+                return true;
+
+            EE_CORE_ERROR(
+                "Render graph: Pass '{}' must declare how it accesses each resource.",
+                pass
+            )
+            return false;
+        }
+
+        /**
+         * @brief Checks that a pass declares each resource once, so barriers can be planned.
+         * @tparam T Access type, either SRGImageAccess or SRGBufferAccess.
+         * @tparam H Handle type of the accessed resource.
+         * @param pass Diagnostic pass name.
+         * @param accesses Accesses declared by the pass.
+         * @param resource Member that identifies the accessed resource.
+         * @return False after logging an error.
+         */
+        template <typename T, typename H>
+        bool CheckDeclaredOnce(
+            const std::string_view pass,
+            const std::vector<T>& accesses,
+            H T::* resource
+        )
+        {
+            for (auto current = accesses.begin(); current != accesses.end(); ++current)
+            {
+                const auto index = ((*current).*resource).Index;
+                const auto isSame = [index, resource](const T& access)
+                {
+                    return (access.*resource).Index == index;
+                };
+
+                if (std::any_of(accesses.begin(), current, isSame))
+                {
+                    EE_CORE_ERROR(
+                        "Render graph: Pass '{}' declares a resource more than once. "
+                        "Combine its reads, or declare only the write.",
+                        pass
+                    )
+                    return false;
+                }
+            }
+
+            return true;
+        }
 
         /**
          * @brief Sorts passes in declaration order and removes repeated ones.
          * @param passes Passes of one graph.
          */
-        void RemoveDuplicates(std::vector<RGPassHandle>& passes)
+        void RemoveDuplicates(std::vector<SRGPassHandle>& passes)
         {
-            std::ranges::sort(passes, {}, &RGPassHandle::Index);
-            const auto duplicates = std::ranges::unique(passes, {}, &RGPassHandle::Index);
+            std::ranges::sort(passes, {}, &SRGPassHandle::Index);
+            const auto duplicates = std::ranges::unique(passes, {}, &SRGPassHandle::Index);
             passes.erase(duplicates.begin(), duplicates.end());
         }
     }
@@ -46,7 +120,7 @@ namespace Elixir::Renderer
         m_Resources.Generation = (uint32_t)generation;
     }
 
-    RGImageHandle RenderGraphBuilder::RegisterExternalImage(
+    SRGImageHandle RenderGraphBuilder::RegisterExternalImage(
         std::string name,
         Ref<Image> image,
         const ERGInitialContents contents
@@ -102,7 +176,7 @@ namespace Elixir::Renderer
         return { index, m_Resources.Generation };
     }
 
-    RGBufferHandle RenderGraphBuilder::RegisterExternalBuffer(
+    SRGBufferHandle RenderGraphBuilder::RegisterExternalBuffer(
         std::string name,
         Ref<Buffer> buffer,
         const ERGInitialContents contents
@@ -164,17 +238,17 @@ namespace Elixir::Renderer
         return { index, m_Resources.Generation };
     }
 
-    void RenderGraphBuilder::MarkOutput(const RGImageHandle handle)
+    void RenderGraphBuilder::MarkOutput(const SRGImageHandle handle)
     {
         MarkResourceOutput(handle);
     }
 
-    void RenderGraphBuilder::MarkOutput(const RGBufferHandle handle)
+    void RenderGraphBuilder::MarkOutput(const SRGBufferHandle handle)
     {
         MarkResourceOutput(handle);
     }
 
-    RGPassHandle RenderGraphBuilder::AddPass(
+    SRGPassHandle RenderGraphBuilder::AddPass(
         std::string name,
         SRGPassParameters parameters,
         RGExecutionFunc execute,
@@ -202,6 +276,12 @@ namespace Elixir::Renderer
                 m_Failed = true;
                 return {};
             }
+
+            if (!CheckAccess(name, access.Access))
+            {
+                m_Failed = true;
+                return {};
+            }
         }
 
         for (const auto& access : parameters.Buffers)
@@ -215,12 +295,55 @@ namespace Elixir::Renderer
                 m_Failed = true;
                 return {};
             }
+
+            if (!CheckAccess(name, access.Access))
+            {
+                m_Failed = true;
+                return {};
+            }
+        }
+
+        if (!CheckDeclaredOnce(name, parameters.Images, &SRGImageAccess::Image) ||
+            !CheckDeclaredOnce(name, parameters.Buffers, &SRGBufferAccess::Buffer))
+        {
+            m_Failed = true;
+            return {};
         }
 
         if (!RenderGraphValidator::ValidatePassParameters(name, parameters))
         {
             m_Failed = true;
             return {};
+        }
+
+        for (const auto& access : parameters.Images)
+        {
+            const auto& resource = m_Resources.Entries[access.Image.Index];
+            if (!RenderGraphValidator::ValidateImageAccess(
+                name,
+                resource.Name,
+                *resource.Image,
+                access.Access
+            ))
+            {
+                m_Failed = true;
+                return {};
+            }
+        }
+
+        for (const auto& access : parameters.Buffers)
+        {
+            const auto& resource = m_Resources.Entries[access.Buffer.Index];
+            if (!RenderGraphValidator::ValidateBufferAccess(
+                name,
+                resource.Name,
+                *resource.Buffer,
+                access.Access
+            ))
+            {
+                m_Failed = true;
+                return {};
+            }
         }
 
         if (m_Passes.size() >= UINT32_MAX)
@@ -254,39 +377,39 @@ namespace Elixir::Renderer
         std::vector<SResourceUsage> usages(entries.size());
 
         // Passes that must execute even when no other pass needs their results.
-        std::vector<RGPassHandle> roots;
+        std::vector<SRGPassHandle> roots;
 
         for (uint32_t index = 0; index < m_Passes.size(); ++index)
         {
             auto& pass = m_Passes[index];
-            const RGPassHandle handle{ index, m_Resources.Generation };
+            const SRGPassHandle handle{ index, m_Resources.Generation };
 
-            const auto recordAccess = [&](const uint32_t resourceIndex, const ERGAccess access)
+            const auto recordAccess = [&](
+                const uint32_t resourceIndex,
+                const EResourceAccess access
+            )
             {
                 const auto& resource = entries[resourceIndex];
                 auto& usage = usages[resourceIndex];
 
-                if (access != ERGAccess::Write)
-                {
-                    if (!usage.Writer.IsValid() &&
-                        resource.Contents == ERGInitialContents::None)
-                    {
-                        EE_CORE_ERROR(
-                            "Render graph: Pass '{}' reads '{}' before its first write.",
-                            pass.Name,
-                            resource.Name
-                        )
-                        return false;
-                    }
-
-                    if (usage.Writer.IsValid())
-                        pass.Producers.push_back(usage.Writer);
-                }
+                const auto writes = Utils::IsWriteAccess(access);
 
                 if (usage.Writer.IsValid())
+                {
                     pass.Dependencies.push_back(usage.Writer);
+                    pass.Producers.push_back(usage.Writer);
+                }
+                else if (!writes && resource.Contents == ERGInitialContents::None)
+                {
+                    EE_CORE_ERROR(
+                        "Render graph: Pass '{}' reads '{}' before its first write.",
+                        pass.Name,
+                        resource.Name
+                    )
+                    return false;
+                }
 
-                if (access == ERGAccess::Read)
+                if (!writes)
                 {
                     usage.Readers.push_back(handle);
                     return true;
@@ -314,10 +437,6 @@ namespace Elixir::Renderer
 
             RemoveDuplicates(pass.Dependencies);
 
-            // A pass that declares a resource twice would otherwise depend on itself.
-            if (!pass.Dependencies.empty() && pass.Dependencies.back().Index == index)
-                pass.Dependencies.pop_back();
-
             if (pass.Flags == ERGPassFlags::NeverCull)
                 roots.push_back(handle);
         }
@@ -344,6 +463,7 @@ namespace Elixir::Renderer
         }
 
         RetainPasses(std::move(roots));
+        PlanBarriers();
 
         std::vector<SRGPass> passes;
         passes.reserve(m_Passes.size());
@@ -355,6 +475,7 @@ namespace Elixir::Renderer
                 .Parameters = std::move(pass.Parameters),
                 .Execute = std::move(pass.Execute),
                 .Dependencies = std::move(pass.Dependencies),
+                .Barriers = std::move(pass.Barriers),
                 .Culled = !pass.Retained
             });
         }
@@ -362,7 +483,7 @@ namespace Elixir::Renderer
         return RenderGraph(std::move(m_Resources), std::move(passes));
     }
 
-    void RenderGraphBuilder::RetainPasses(std::vector<RGPassHandle> pending)
+    void RenderGraphBuilder::RetainPasses(std::vector<SRGPassHandle> pending)
     {
         while (!pending.empty())
         {
@@ -376,6 +497,58 @@ namespace Elixir::Renderer
 
             for (const auto producer : pass.Producers)
                 pending.push_back(producer);
+        }
+    }
+
+    void RenderGraphBuilder::PlanBarriers()
+    {
+        std::vector<SResourceState> states(m_Resources.Entries.size());
+
+        const auto planAccess = [this, &states](
+            const uint32_t index,
+            const auto resource,
+            const EResourceAccess access
+        )
+        {
+            auto& state = states[resource.Index];
+            auto& barriers = m_Passes[index].Barriers;
+
+            if (Utils::IsWriteAccess(access))
+            {
+                // Wait for the last write even after reads. MoltenVK does not chain two
+                // barriers when the stage between them is idle.
+                const auto before = state.Write | state.Reads;
+                barriers.push_back({ resource, before, access });
+                state = { .Write = access };
+                return;
+            }
+
+            // Reads do not wait for each other, so one barrier before the first is enough.
+            if (state.Reads != EResourceAccess::None)
+            {
+                m_Passes[state.ReadPass].Barriers[state.ReadBarrier].After |= access;
+            }
+            else
+            {
+                state.ReadPass = index;
+                state.ReadBarrier = barriers.size();
+                barriers.push_back({ resource, state.Write, access });
+            }
+
+            state.Reads |= access;
+        };
+
+        for (uint32_t index = 0; index < m_Passes.size(); ++index)
+        {
+            const auto& pass = m_Passes[index];
+            if (!pass.Retained)
+                continue;
+
+            for (const auto& access : pass.Parameters.Images)
+                planAccess(index, access.Image, access.Access);
+
+            for (const auto& access : pass.Parameters.Buffers)
+                planAccess(index, access.Buffer, access.Access);
         }
     }
 

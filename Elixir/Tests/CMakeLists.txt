@@ -55,12 +55,17 @@ include (GoogleTest)
 # (SwiftShader) does not provide. Tag them with the "gpu" label via a separate
 # discovery pass so CI can skip them with `ctest -LE gpu` while still running
 # the pure unit tests (converters, initializers, traits, ...).
-set(GPU_TEST_FILTER "VulkanBufferTest.*:VulkanImageTest.*:VulkanGeometryPoolTest.*:VulkanSkinningTest.*:VulkanDescriptorPoolTest.*:VulkanShaderTest.*:VulkanMaterialGraphTest.*:ParticlesConstraintsTest.*:UploadBenchmarkTest.*")
+set(GPU_TEST_FILTER "VulkanBufferTest.*:VulkanImageTest.*:VulkanGeometryPoolTest.*:VulkanUploadQueueTest.*:VulkanUploadTimelineTest.*:VulkanSkinningTest.*:VulkanDescriptorPoolTest.*:VulkanShaderTest.*:VulkanMaterialGraphTest.*:ParticlesConstraintsTest.*:UploadBenchmarkTest.*")
 
+# These tests compile materials at run time. Run them in the executable's directory, which
+# has the HLSL templates next to the compiled shaders. The build root has only the latter.
+# Each test process names its generated shaders from zero, so tests that share this directory
+# would overwrite each other. The lock keeps `ctest -j` from running them at the same time.
 gtest_discover_tests(${PROJECT_NAME}.UnitTests
     TEST_FILTER "${GPU_TEST_FILTER}"
-    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+    WORKING_DIRECTORY "${OUTPUT_DIR}/${PROJECT_NAME}.UnitTests"
     PROPERTIES LABELS "gpu"
+        RESOURCE_LOCK "generated-shaders"
 )
 gtest_discover_tests(${PROJECT_NAME}.UnitTests
     TEST_FILTER "-${GPU_TEST_FILTER}"

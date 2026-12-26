@@ -34,9 +34,9 @@ namespace Elixir
      * An index buffer is optional. Vertex-only uploads and allocations work in either mode.
      * Geometry remains valid until all submitted draws using it complete.
      *
-     * Allocate, Get, and allocation release can run on different threads. Upload also submits
-     * GPU commands, so callers must not run it while another thread submits GPU work or
-     * records commands that use this pool. Reset has its own precondition.
+     * Allocate, Get, Upload, and allocation release can run on different threads. Upload
+     * publishes the vertex copy and returns without waiting for the GPU. Later frames and
+     * uploads wait for that copy on the GPU. Reset has its own precondition.
      */
     class ELIXIR_API GeometryPool final
     {
@@ -58,7 +58,7 @@ namespace Elixir
          * @param data Source vertices and optional section-local triangle indices.
          * @return An owning allocation, or an empty allocation for invalid data or upload
          * failure.
-         * @pre No other thread submits GPU work or records commands that use this pool.
+         * @pre See GraphicsContext::Upload() for the locks that the caller must not hold.
          */
         GeometryAllocation Upload(const SStaticMeshData& data);
 
@@ -67,7 +67,7 @@ namespace Elixir
          * @param data Source vertices and optional section-local triangle indices.
          * @return An owning allocation, or an empty allocation for invalid data or upload
          * failure.
-         * @pre No other thread submits GPU work or records commands that use this pool.
+         * @pre See GraphicsContext::Upload() for the locks that the caller must not hold.
          */
         GeometryAllocation Upload(const SSkeletalMeshData& data);
 

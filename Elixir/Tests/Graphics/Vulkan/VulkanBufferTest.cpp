@@ -26,10 +26,10 @@ class VulkanBufferTest : public Test
         Context = VulkanTestContext::Get().GetGraphicsContext();
     }
 
-    static GraphicsContext* Context;
+    static VulkanGraphicsContext* Context;
 };
 
-GraphicsContext* VulkanBufferTest::Context = nullptr;
+VulkanGraphicsContext* VulkanBufferTest::Context = nullptr;
 
 TEST_F(VulkanBufferTest, DefaultCopyRetainsItsRegionUntilCommandsAreRecorded)
 {
@@ -43,7 +43,7 @@ TEST_F(VulkanBufferTest, DefaultCopyRetainsItsRegionUntilCommandsAreRecorded)
         info.Usage = EBufferUsage::TransferDst;
         const Ref<StagingBuffer> destination = CreateRef<VulkanStagingBuffer>(Context, info);
         ASSERT_TRUE(source && destination);
-        const auto cmd = Context->GetUploadCommandBuffer();
+        const auto cmd = Context->GetPrimaryCommandBuffer();
         cmd->Begin();
         source->Copy(cmd.get(), destination.get());
         cmd->Flush();
@@ -92,7 +92,7 @@ TEST_F(VulkanBufferTest, DefaultCopyRegionPreservesAllBytes)
         auto info = StagingBuffer::CreateBufferInfo(sizeof(expected), nullptr);
         info.Usage = EBufferUsage::TransferDst;
         const Ref<StagingBuffer> target = CreateRef<VulkanStagingBuffer>(Context, info);
-        const auto cmd = Context->GetUploadCommandBuffer();
+        const auto cmd = Context->GetPrimaryCommandBuffer();
         cmd->Begin();
         source->Copy(cmd, target);
         MakeCopiesVisibleToHost(cmd);
@@ -148,7 +148,7 @@ TEST_F(VulkanBufferTest, DefaultVertexOffsetsRenderForEveryBufferOverload)
 
         for (int overload = 0; overload < 3; ++overload)
         {
-            const auto cmd = Context->GetUploadCommandBuffer();
+            const auto cmd = Context->GetPrimaryCommandBuffer();
             const SRenderingInfo rendering{ .ColorAttachment = image, .RenderArea = { 1, 1 } };
             cmd->Begin(rendering);
             image->Transition(cmd, EImageLayout::General);
@@ -220,7 +220,7 @@ TEST_F(VulkanBufferTest, GenericBuffersBindAsUniformAndStorageWithoutChangingDes
 
         const auto dispatch = [&]
         {
-            const auto cmd = Context->GetUploadCommandBuffer();
+            const auto cmd = Context->GetPrimaryCommandBuffer();
             cmd->Begin();
             source->Barrier(cmd, EPipelineStage::ComputeShader,
                 EPipelineAccess::UniformRead | EPipelineAccess::ShaderRead);
@@ -350,11 +350,11 @@ TEST_F(VulkanBufferTest, VulkanBuffer_DestroyAfterCopy)
     const auto staging = StagingBuffer::Create(Context, info.Buffer.Size);
     const auto target = Buffer::Create(Context, info);
 
-    const auto cmd = Context->GetUploadCommandBuffer();
-    cmd->Begin();
-    staging->Copy(cmd, target);
-    cmd->End();
-    cmd->Flush();
+    const auto uploaded = Context->Upload([&](const Ref<CommandBuffer>& cmd)
+    {
+        staging->Copy(cmd, target);
+    });
+    ASSERT_TRUE(uploaded);
 }
 
 TEST_F(VulkanBufferTest, BufferReleasedWhileRecordingOutlivesTheSubmittedFrame)

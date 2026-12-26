@@ -28,6 +28,15 @@ namespace
         void DrainRenderQueue() override {}
         bool EnqueueRenderTask(std::function<void()> task) const override { task(); return true; }
         bool RunRenderTaskAndWait(std::function<void()> task) const override { task(); return true; }
+        bool Upload(std::function<void(const Ref<CommandBuffer>&)>) const override
+        {
+            return false;
+        }
+        SSyncPoint Upload(const SBufferUpload&) const override { return {}; }
+        SSyncPoint Upload(const SBufferFill&) const override { return {}; }
+        SSyncPoint Upload(const SImageUpload&) const override { return {}; }
+        bool IsComplete(SSyncPoint) const override { return false; }
+        bool Wait(SSyncPoint) const override { return false; }
         bool IsRenderThread() const override { return true; }
         bool IsFrameRecording() const override { return false; }
         void WaitForSubmittedFrames() const override {}
@@ -37,7 +46,6 @@ namespace
         {
             return nullptr;
         }
-        Ref<CommandBuffer> GetUploadCommandBuffer() const override { return nullptr; }
         void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>&) const override {}
         Extent3D GetSwapchainExtent() const override { return {}; }
         uint64_t GetMaxStorageBufferRange() const override { return 0; }

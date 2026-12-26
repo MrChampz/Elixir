@@ -10,7 +10,8 @@ namespace Elixir::Renderer
      *
      * Each check logs the error it finds. A check returns true when it finds no error or when
      * validation is disabled, so a true result does not prove that the use is correct. The
-     * graph and its builder perform the checks that prevent crashes.
+     * graph and its builder always perform the checks that prevent crashes and those that
+     * barrier planning needs, such as missing accesses and duplicate declarations.
      *
      * The flag "RenderGraph.Validation" controls these checks.
      */
@@ -50,15 +51,44 @@ namespace Elixir::Renderer
         );
 
         /**
-         * @brief Checks that a pass uses valid access modes and declares each resource once.
+         * @brief Checks that a pass does not combine a write with another access.
          * @param name Diagnostic pass name.
          * @param parameters Resources used by the pass.
          * @return False when validation finds an error.
-         * @pre Every handle belongs to the same graph.
          */
         static bool ValidatePassParameters(
             std::string_view name,
             const SRGPassParameters& parameters
+        );
+
+        /**
+         * @brief Checks that an image was created with the usage that an access needs.
+         * @param pass Diagnostic pass name.
+         * @param name Diagnostic resource name.
+         * @param image Image accessed by the pass.
+         * @param access Access declared by the pass.
+         * @return False when validation finds an error.
+         */
+        static bool ValidateImageAccess(
+            std::string_view pass,
+            std::string_view name,
+            const Image& image,
+            EResourceAccess access
+        );
+
+        /**
+         * @brief Checks that a buffer was created with the usage that an access needs.
+         * @param pass Diagnostic pass name.
+         * @param name Diagnostic resource name.
+         * @param buffer Buffer accessed by the pass.
+         * @param access Access declared by the pass.
+         * @return False when validation finds an error.
+         */
+        static bool ValidateBufferAccess(
+            std::string_view pass,
+            std::string_view name,
+            const Buffer& buffer,
+            EResourceAccess access
         );
 
         /**
@@ -67,7 +97,7 @@ namespace Elixir::Renderer
          * @param handle Image handle belonging to the same graph.
          * @return False when validation finds an error.
          */
-        static bool ValidateDeclaredImage(const SRGPass& pass, RGImageHandle handle);
+        static bool ValidateDeclaredImage(const SRGPass& pass, SRGImageHandle handle);
 
         /**
          * @brief Checks that a pass declared the buffer it is resolving.
@@ -75,7 +105,7 @@ namespace Elixir::Renderer
          * @param handle Buffer handle belonging to the same graph.
          * @return False when validation finds an error.
          */
-        static bool ValidateDeclaredBuffer(const SRGPass& pass, RGBufferHandle handle);
+        static bool ValidateDeclaredBuffer(const SRGPass& pass, SRGBufferHandle handle);
 
     private:
         static ValidationFlag s_Flag;
