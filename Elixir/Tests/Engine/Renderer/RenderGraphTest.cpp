@@ -138,7 +138,7 @@ namespace
         MOCK_METHOD(void, Destroy, (), (override));
     };
 
-    /** @brief Keeps recorded barriers and ignores every other command. */
+    /** @brief Keeps the commands that the graph records and ignores every other command. */
     class GraphCommandBuffer : public CommandBuffer
     {
     public:
@@ -152,14 +152,51 @@ namespace
         void Barrier(const std::span<const SBarrier> barriers) override
         {
             Batches.emplace_back(barriers.begin(), barriers.end());
+            Commands.emplace_back("Barrier");
+        }
+
+        /**
+         * @brief Keeps the description of one rendering scope.
+         * @param info Rendering description to keep.
+         */
+        void BeginRendering(const SRenderingInfo& info) override
+        {
+            Renderings.push_back(info);
+            Commands.emplace_back("BeginRendering");
+        }
+
+        /** @brief Keeps the end of one rendering scope. */
+        void EndRendering() override { Commands.emplace_back("EndRendering"); }
+
+        /**
+         * @brief Keeps the viewports of the last call.
+         * @param viewports Viewports to keep.
+         * @param firstViewport Index of the first viewport, which is ignored.
+         */
+        void SetViewports(
+            const std::vector<Viewport>& viewports,
+            uint32_t firstViewport
+        ) override
+        {
+            Viewports = viewports;
+            Commands.emplace_back("SetViewports");
+        }
+
+        /**
+         * @brief Keeps the scissors of the last call.
+         * @param scissors Scissors to keep.
+         * @param firstScissor Index of the first scissor, which is ignored.
+         */
+        void SetScissors(const std::vector<Rect2D>& scissors, uint32_t firstScissor) override
+        {
+            Scissors = scissors;
+            Commands.emplace_back("SetScissors");
         }
 
         MOCK_METHOD(void, Begin, (const SRenderingInfo&), (override));
         MOCK_METHOD(void, End, (), (override));
         MOCK_METHOD(void, Reset, (), (override));
         MOCK_METHOD(void, Dispatch, (uint32_t, uint32_t, uint32_t), (override));
-        MOCK_METHOD(void, BeginRendering, (const SRenderingInfo&), (override));
-        MOCK_METHOD(void, EndRendering, (), (override));
         MOCK_METHOD(void, Draw, (uint32_t, uint32_t, uint32_t, uint32_t), (override));
         MOCK_METHOD(
             void,
@@ -167,8 +204,6 @@ namespace
             (uint32_t, uint32_t, uint32_t, uint32_t, uint32_t),
             (override)
         );
-        MOCK_METHOD(void, SetViewports, (const std::vector<Viewport>&, uint32_t), (override));
-        MOCK_METHOD(void, SetScissors, (const std::vector<Rect2D>&, uint32_t), (override));
         MOCK_METHOD(
             void,
             SetPushConstant,
@@ -203,6 +238,16 @@ namespace
 
         /** Barriers of each Barrier call, in recording order. */
         std::vector<std::vector<SBarrier>> Batches;
+
+        /** Names of the commands that the graph records, in recording order. */
+        std::vector<std::string> Commands;
+
+        /** Arguments of each BeginRendering call, in recording order. */
+        std::vector<SRenderingInfo> Renderings;
+
+        /** Arguments of the last SetViewports and SetScissors calls. */
+        std::vector<Viewport> Viewports;
+        std::vector<Rect2D> Scissors;
     };
 
     /** @brief Creates a command buffer that needs no graphics context. */
@@ -923,7 +968,7 @@ TEST(RenderGraphTest, ReadsSinceTheLastWriteShareOneBarrier)
     constexpr auto target = EResourceAccess::RenderTarget;
     constexpr auto computeRead = EResourceAccess::ShaderReadCompute;
 
-    builder.AddPass("Draw", { .Images = {{ image, target }} }, Skip);
+    builder.AddPass("Draw", { .RenderTarget = SRGRenderTarget{ image } }, Skip);
     builder.AddPass("First", { .Images = {{ image, Read }} }, Skip, ERGPassFlags::NeverCull);
     builder.AddPass(
         "Second",
@@ -972,10 +1017,10 @@ TEST(RenderGraphTest, BarriersSkipCulledPasses)
     constexpr auto target = EResourceAccess::RenderTarget;
     constexpr auto computeRead = EResourceAccess::ShaderReadCompute;
 
-    builder.AddPass("Draw", { .Images = {{ image, target }} }, Skip);
+    builder.AddPass("Draw", { .RenderTarget = SRGRenderTarget{ image } }, Skip);
     builder.AddPass("Unused", { .Images = {{ image, computeRead }} }, Skip);
     builder.AddPass("Read", { .Images = {{ image, Read }} }, Skip, ERGPassFlags::NeverCull);
-    builder.AddPass("Update", { .Images = {{ image, target }} }, Skip);
+    builder.AddPass("Update", { .RenderTarget = SRGRenderTarget{ image } }, Skip);
     builder.MarkOutput(image);
 
     const auto graph = std::move(builder).Build();
@@ -1060,9 +1105,19 @@ TEST(RenderGraphTest, RejectsAccessesThatTheResourceUsageDoesNotAllow)
     EXPECT_TRUE(acceptsImage(EImageUsage::Sampled, Read));
     EXPECT_TRUE(acceptsImage(EImageUsage::Storage, Read));
     EXPECT_FALSE(acceptsImage(EImageUsage::Sampled, Write));
-    EXPECT_FALSE(acceptsImage(EImageUsage::Sampled, EResourceAccess::RenderTarget));
     EXPECT_FALSE(acceptsImage(EImageUsage::Sampled, Read | EResourceAccess::TransferSrc));
     EXPECT_FALSE(acceptsImage(EImageUsage::Sampled, EResourceAccess::VertexBuffer));
+
+    const auto acceptsRenderTarget = [](const EImageUsage usage)
+    {
+        RenderGraphBuilder builder;
+        const auto image = CreateRef<NiceMock<GraphImage>>(usage);
+        const auto handle = builder.RegisterExternalImage("Image", image);
+        const SRGPassParameters parameters{ .RenderTarget = SRGRenderTarget{ handle } };
+        return builder.AddPass("Pass", parameters, Skip).IsValid();
+    };
+    EXPECT_TRUE(acceptsRenderTarget(EImageUsage::ColorAttachment));
+    EXPECT_FALSE(acceptsRenderTarget(EImageUsage::Sampled));
 
     const auto acceptsBuffer = [](const EBufferUsage usage, const EResourceAccess access)
     {
@@ -1164,4 +1219,187 @@ TEST(RenderGraphTest, ExecutesNothingWithoutACommandBuffer)
     ASSERT_TRUE(graph);
     graph->Execute(nullptr);
     EXPECT_TRUE(calls.empty());
+}
+
+TEST(RenderGraphTest, RendersToTheWholeRenderTargetAroundTheCallback)
+{
+    RenderGraphBuilder builder;
+    const auto image = CreateImage();
+    const auto handle = builder.RegisterExternalImage("Image", image);
+    const auto cmd = CreateCommandBuffer();
+
+    const glm::vec4 clearColor(0.1f, 0.2f, 0.3f, 0.4f);
+    builder.AddPass(
+        "Draw",
+        { .RenderTarget = SRGRenderTarget{ handle, ELoadAction::Clear, clearColor } },
+        [&](const RenderGraphPassContext& context)
+        {
+            EXPECT_EQ(context.GetImage(handle), image);
+            cmd->Commands.emplace_back("Callback");
+        }
+    );
+    builder.MarkOutput(handle);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+    graph->Execute(cmd);
+
+    EXPECT_THAT(
+        cmd->Commands,
+        ElementsAre(
+            "Barrier",
+            "BeginRendering",
+            "SetViewports",
+            "SetScissors",
+            "Callback",
+            "EndRendering"
+        )
+    );
+
+    ASSERT_EQ(cmd->Renderings.size(), 1u);
+    const auto& rendering = cmd->Renderings[0];
+    EXPECT_EQ(rendering.ColorAttachment, image);
+    EXPECT_FALSE(rendering.DepthStencilAttachment);
+    EXPECT_EQ(rendering.LoadAction, ELoadAction::Clear);
+    EXPECT_EQ(rendering.ClearColor, clearColor);
+    EXPECT_EQ(rendering.RenderArea.Width, 4u);
+    EXPECT_EQ(rendering.RenderArea.Height, 4u);
+
+    ASSERT_EQ(cmd->Viewports.size(), 1u);
+    EXPECT_EQ(cmd->Viewports[0].Width, 4.0f);
+    EXPECT_EQ(cmd->Viewports[0].Height, 4.0f);
+    EXPECT_EQ(cmd->Viewports[0].MaxDepth, 1.0f);
+    ASSERT_EQ(cmd->Scissors.size(), 1u);
+    EXPECT_EQ(cmd->Scissors[0].Extent.Width, 4u);
+    EXPECT_EQ(cmd->Scissors[0].Extent.Height, 4u);
+}
+
+TEST(RenderGraphTest, OnlyLoadingKeepsTheEarlierWritersOfARenderTarget)
+{
+    for (const auto action : { ELoadAction::Load, ELoadAction::Clear, ELoadAction::NoAction })
+    {
+        SCOPED_TRACE((int)action);
+
+        RenderGraphBuilder builder;
+        const auto image = builder.RegisterExternalImage("Image", CreateImage());
+        builder.AddPass("Old", { .RenderTarget = SRGRenderTarget{ image } }, Skip);
+        builder.AddPass("New", { .RenderTarget = SRGRenderTarget{ image, action } }, Skip);
+        builder.MarkOutput(image);
+
+        const auto graph = std::move(builder).Build();
+        ASSERT_TRUE(graph);
+
+        const auto passes = graph->GetPasses();
+        const auto loads = action == ELoadAction::Load;
+        const auto before = loads ? EResourceAccess::RenderTarget : EResourceAccess::Unknown;
+        EXPECT_EQ(passes[0].Culled, !loads);
+        EXPECT_FALSE(passes[1].Culled);
+        EXPECT_THAT(
+            passes[1].Barriers,
+            ElementsAre(IsBarrier(image, before, EResourceAccess::RenderTarget))
+        );
+    }
+}
+
+TEST(RenderGraphTest, DiscardingARenderTargetStillWaitsForItsReaders)
+{
+    RenderGraphBuilder builder;
+    const auto image = builder.RegisterExternalImage("Image", CreateImage());
+    const auto output = builder.RegisterExternalImage("Output", CreateImage());
+    constexpr auto target = EResourceAccess::RenderTarget;
+
+    builder.AddPass("Draw", { .RenderTarget = SRGRenderTarget{ image } }, Skip);
+    builder.AddPass("Read", { .Images = {{ image, Read }, { output, Write }} }, Skip);
+    builder.AddPass(
+        "Replace",
+        { .RenderTarget = SRGRenderTarget{ image, ELoadAction::NoAction } },
+        Skip
+    );
+    builder.MarkOutput(image);
+    builder.MarkOutput(output);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+
+    const auto passes = graph->GetPasses();
+    EXPECT_FALSE(passes[0].Culled);
+    EXPECT_FALSE(passes[1].Culled);
+    EXPECT_EQ(passes[2].Dependencies.size(), 2u);
+    EXPECT_THAT(passes[2].Barriers, ElementsAre(IsBarrier(image, target | Read, target)));
+}
+
+TEST(RenderGraphTest, OnlyLoadingARenderTargetNeedsInitialContents)
+{
+    for (const auto action : { ELoadAction::Load, ELoadAction::Clear, ELoadAction::NoAction })
+    {
+        SCOPED_TRACE((int)action);
+
+        RenderGraphBuilder builder;
+        const auto image = builder.RegisterExternalImage(
+            "Image",
+            CreateImage(),
+            ERGInitialContents::None
+        );
+        builder.AddPass("Draw", { .RenderTarget = SRGRenderTarget{ image, action } }, Skip);
+        builder.MarkOutput(image);
+
+        const auto graph = std::move(builder).Build();
+        EXPECT_EQ(graph.has_value(), action != ELoadAction::Load);
+    }
+}
+
+TEST(RenderGraphTest, RejectsMisdeclaredRenderTargetsWithoutValidation)
+{
+    const ScopedValidation validation(false);
+    const auto isAccepted = [](const EResourceAccess access, const bool isRenderTarget)
+    {
+        RenderGraphBuilder builder;
+        const auto image = builder.RegisterExternalImage("Image", CreateImage());
+        SRGPassParameters parameters{ .Images = {{ image, access }} };
+        if (isRenderTarget)
+            parameters.RenderTarget = SRGRenderTarget{ image };
+        return builder.AddPass("Pass", parameters, Skip).IsValid();
+    };
+    EXPECT_TRUE(isAccepted(Read, false));
+    EXPECT_FALSE(isAccepted(Read, true));
+    EXPECT_FALSE(isAccepted(EResourceAccess::RenderTarget, false));
+
+    RenderGraphBuilder other;
+    const auto foreign = other.RegisterExternalImage("Foreign", CreateImage());
+    for (const auto handle : { SRGImageHandle{}, foreign })
+    {
+        RenderGraphBuilder builder;
+        const auto pass = builder.AddPass(
+            "Pass",
+            { .RenderTarget = SRGRenderTarget{ handle } },
+            Skip
+        );
+        EXPECT_FALSE(pass.IsValid());
+        EXPECT_FALSE(std::move(builder).Build());
+    }
+}
+
+TEST(RenderGraphTest, SkipsPassesWhoseRenderTargetLostItsStorage)
+{
+    RenderGraphBuilder builder;
+    const auto image = CreateImage();
+    const auto handle = builder.RegisterExternalImage("Image", image);
+
+    std::vector<std::string> calls;
+    builder.AddPass(
+        "Draw",
+        { .RenderTarget = SRGRenderTarget{ handle } },
+        Record(calls, "Draw")
+    );
+    builder.AddPass("After", {}, Record(calls, "After"), ERGPassFlags::NeverCull);
+    builder.MarkOutput(handle);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+    ON_CALL(*image, IsValid()).WillByDefault(Return(false));
+
+    const auto cmd = CreateCommandBuffer();
+    graph->Execute(cmd);
+    EXPECT_THAT(calls, ElementsAre("After"));
+    EXPECT_TRUE(cmd->Commands.empty());
 }

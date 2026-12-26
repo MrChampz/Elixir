@@ -222,6 +222,10 @@ namespace Elixir::Renderer
                 return true;
         }
 
+        const auto& target = pass.Parameters.RenderTarget;
+        if (target && target->Image.Index == handle.Index)
+            return true;
+
         EE_CORE_ERROR(
             "Render graph: Pass '{}' tried to resolve an undeclared image.",
             pass.Name

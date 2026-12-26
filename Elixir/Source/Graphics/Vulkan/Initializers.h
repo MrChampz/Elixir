@@ -116,8 +116,9 @@ namespace Elixir::Vulkan::Initializers
 
     static VkRenderingAttachmentInfo AttachmentInfo(
         const Ref<Image>& image,
-        const VkClearValue* clear = nullptr,
-        VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED
+        const ELoadAction loadAction = ELoadAction::Load,
+        const glm::vec4& clearColor = glm::vec4(0.0f),
+        const VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED
     )
     {
         const   auto vkImage = TryToGetVulkanImage(image.get());
@@ -129,11 +130,9 @@ namespace Elixir::Vulkan::Initializers
         info.imageLayout = layout == VK_IMAGE_LAYOUT_UNDEFINED
             ? Converters::GetImageLayout(image->GetLayout())
             : layout;
-        info.loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+        info.loadOp = Converters::GetLoadOp(loadAction);
         info.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-
-        if (clear)
-            info.clearValue = *clear;
+        info.clearValue.color = {{ clearColor.r, clearColor.g, clearColor.b, clearColor.a }};
 
         return info;
     }

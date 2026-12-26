@@ -1,5 +1,7 @@
 #pragma once
 
+#include <glm/vec4.hpp>
+
 namespace Elixir
 {
     class Image;
@@ -290,10 +292,29 @@ namespace Elixir
         }
     };
 
+    /** @brief Selects what happens to the contents of an image when rendering begins. */
+    enum class ELoadAction : uint8_t
+    {
+        /** Keeps the existing contents. */
+        Load,
+
+        /** Replaces the contents with a clear color. */
+        Clear,
+
+        /** Discards the contents. Pixels that rendering does not cover are undefined. */
+        NoAction
+    };
+
     struct SRenderingInfo
     {
         /** Image receiving color output. */
         Ref<Image> ColorAttachment;
+
+        /** What happens to the existing contents of the color attachment. */
+        ELoadAction LoadAction = ELoadAction::Load;
+
+        /** Linear RGBA color used only by ELoadAction::Clear. */
+        glm::vec4 ClearColor{ 0.0f };
 
         /** Optional image used for depth and stencil testing. */
         Ref<Image> DepthStencilAttachment = nullptr;

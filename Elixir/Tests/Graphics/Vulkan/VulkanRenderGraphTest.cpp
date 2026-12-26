@@ -97,6 +97,45 @@ namespace
         const auto reported = std::ranges::any_of(messages, isHazard);
         return reported;
     }
+
+    /**
+     * @brief Adds a pass that copies the first pixel of an image to a buffer.
+     * @param builder Builder that receives the pass.
+     * @param image Image with TransferSrc usage and General layout.
+     * @param buffer Staging buffer that receives the pixel.
+     */
+    void AddCopyPass(
+        RenderGraphBuilder& builder,
+        const SRGImageHandle image,
+        const SRGBufferHandle buffer
+    )
+    {
+        builder.AddPass(
+            "Copy",
+            {
+                .Images = {{ image, EResourceAccess::TransferSrc }},
+                .Buffers = {{ buffer, EResourceAccess::TransferDst }}
+            },
+            [image, buffer](const RenderGraphPassContext& pass)
+            {
+                const auto* cmd =
+                    static_cast<const VulkanCommandBuffer*>(pass.GetCommandBuffer().get());
+                const auto target = pass.GetBuffer(buffer);
+
+                VkBufferImageCopy region{};
+                region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+                region.imageExtent = { 1, 1, 1 };
+                vkCmdCopyImageToBuffer(
+                    cmd->GetVulkanCommandBuffer(),
+                    TryToGetVulkanImageHandle(pass.GetImage(image).get()),
+                    VK_IMAGE_LAYOUT_GENERAL,
+                    static_cast<const VulkanStagingBuffer*>(target.get())->GetVulkanBuffer(),
+                    1,
+                    &region
+                );
+            }
+        );
+    }
 }
 
 TEST(VulkanRenderGraphTest, SynchronizesBufferPassesAndLaterManualBarriers)
@@ -347,45 +386,18 @@ TEST(VulkanRenderGraphTest, SynchronizesARenderTargetWithACopy)
         builder.AddPass(
             "Draw",
             {
-                .Images = {{ imageHandle, EResourceAccess::RenderTarget }},
-                .Buffers = {{ vertexHandle, EResourceAccess::VertexBuffer }}
+                .Buffers = {{ vertexHandle, EResourceAccess::VertexBuffer }},
+                .RenderTarget = SRGRenderTarget{ imageHandle, ELoadAction::NoAction }
             },
             [&](const RenderGraphPassContext& pass)
             {
                 const auto& cmd = pass.GetCommandBuffer();
-                cmd->BeginRendering({ .ColorAttachment = image, .RenderArea = { 1, 1 } });
-                cmd->SetViewports({ { .Width = 1, .Height = 1, .MaxDepth = 1 } });
-                cmd->SetScissors({ { .Extent = { 1, 1 } } });
                 pipeline->Bind(cmd);
                 vertices->Bind(cmd);
                 cmd->Draw(3);
-                cmd->EndRendering();
             }
         );
-        builder.AddPass(
-            "Copy",
-            {
-                .Images = {{ imageHandle, EResourceAccess::TransferSrc }},
-                .Buffers = {{ readbackHandle, EResourceAccess::TransferDst }}
-            },
-            [&](const RenderGraphPassContext& pass)
-            {
-                const auto* cmd =
-                    static_cast<const VulkanCommandBuffer*>(pass.GetCommandBuffer().get());
-
-                VkBufferImageCopy region{};
-                region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-                region.imageExtent = { 1, 1, 1 };
-                vkCmdCopyImageToBuffer(
-                    cmd->GetVulkanCommandBuffer(),
-                    TryToGetVulkanImageHandle(image.get()),
-                    VK_IMAGE_LAYOUT_GENERAL,
-                    static_cast<const VulkanStagingBuffer*>(readback.get())->GetVulkanBuffer(),
-                    1,
-                    &region
-                );
-            }
-        );
+        AddCopyPass(builder, imageHandle, readbackHandle);
         builder.MarkOutput(readbackHandle);
 
         const auto graph = std::move(builder).Build();
@@ -399,6 +411,62 @@ TEST(VulkanRenderGraphTest, SynchronizesARenderTargetWithACopy)
         EXPECT_EQ(image->GetLayout(), EImageLayout::General);
         const auto staging = std::static_pointer_cast<StagingBuffer>(readback);
         EXPECT_EQ(ReadFirstValue(staging), 0xff0000ffu);
+    };
+    ASSERT_TRUE(context->RunRenderTaskAndWait(run));
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+
+    if (!ReportsMissingBarriers(context))
+        GTEST_SKIP() << "Requires Vulkan synchronization validation to check the barriers.";
+}
+
+TEST(VulkanRenderGraphTest, ClearsAndLoadsARenderTarget)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+    const auto run = [context]
+    {
+        const auto image = Image::Create(context, {
+            .Width = 1,
+            .Height = 1,
+            .Format = EImageFormat::R8G8B8A8_UNORM,
+            .Usage = EImageUsage::ColorAttachment | EImageUsage::TransferSrc,
+            .InitialLayout = EImageLayout::General
+        });
+        const auto readback = CreateReadback(context, sizeof(uint32_t));
+        ASSERT_TRUE(image);
+
+        RenderGraphBuilder builder;
+        const auto imageHandle = builder.RegisterExternalImage(
+            "Image",
+            image,
+            ERGInitialContents::None
+        );
+        const auto readbackHandle = builder.RegisterExternalBuffer("Readback", readback);
+
+        const glm::vec4 color(0.0f, 1.0f, 0.0f, 1.0f);
+        const auto drawNothing = [](const RenderGraphPassContext&) {};
+        builder.AddPass(
+            "Clear",
+            { .RenderTarget = SRGRenderTarget{ imageHandle, ELoadAction::Clear, color } },
+            drawNothing
+        );
+        builder.AddPass(
+            "Load",
+            { .RenderTarget = SRGRenderTarget{ imageHandle, ELoadAction::Load } },
+            drawNothing
+        );
+        AddCopyPass(builder, imageHandle, readbackHandle);
+        builder.MarkOutput(readbackHandle);
+
+        const auto graph = std::move(builder).Build();
+        ASSERT_TRUE(graph);
+
+        const auto cmd = context->GetPrimaryCommandBuffer();
+        cmd->Begin();
+        graph->Execute(cmd);
+        cmd->Flush();
+
+        EXPECT_EQ(ReadFirstValue(readback), 0xff00ff00u);
     };
     ASSERT_TRUE(context->RunRenderTaskAndWait(run));
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});

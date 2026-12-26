@@ -46,7 +46,11 @@ namespace Elixir::Renderer
         NeverCull
     };
 
-    /** @brief Declares how a pass uses a registered image. */
+    /**
+     * @brief Declares how a pass uses a registered image.
+     *
+     * Declare the image that receives color output as SRGPassParameters::RenderTarget.
+     */
     struct SRGImageAccess
     {
         SRGImageHandle Image;
@@ -64,11 +68,33 @@ namespace Elixir::Renderer
         EResourceAccess Access = EResourceAccess::None;
     };
 
+    /** @brief Declares the image that receives the color output of a pass. */
+    struct SRGRenderTarget
+    {
+        SRGImageHandle Image;
+
+        /**
+         * What happens to the earlier contents. Clear and NoAction do not need them, so the
+         * graph can cull the passes that wrote them. Use NoAction only when the pass covers
+         * every pixel.
+         */
+        ELoadAction LoadAction = ELoadAction::Load;
+
+        /** Linear RGBA color used only by ELoadAction::Clear. */
+        glm::vec4 ClearColor{ 0.0f };
+    };
+
     /** @brief Lists every graph resource used by a pass, once per resource. */
     struct SRGPassParameters
     {
         std::vector<SRGImageAccess> Images;
         std::vector<SRGBufferAccess> Buffers;
+
+        /**
+         * Optional color output. The graph begins rendering to it before the callback, with a
+         * viewport and scissor that cover the image, and ends rendering afterwards.
+         */
+        std::optional<SRGRenderTarget> RenderTarget;
     };
 
     /** @brief Orders the accesses to one resource before a pass executes. */
