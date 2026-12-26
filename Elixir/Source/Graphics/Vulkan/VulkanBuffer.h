@@ -11,7 +11,10 @@ namespace Elixir::Vulkan
     VkBuffer TryToGetVulkanBuffer(const Buffer* buffer);
 
     /**
-     * @brief Stores the uses that the next Buffer::Barrier call waits for.
+     * @brief Updates the uses that the next Buffer::Barrier call waits for.
+     *
+     * A write replaces the earlier uses. A read adds to them.
+     *
      * @param buffer Vulkan buffer whose barrier was recorded.
      * @param stages Pipeline stages that use the buffer.
      * @param accesses Memory accesses that those stages make.
@@ -55,7 +58,10 @@ namespace Elixir::Vulkan
         }
 
         /**
-         * @brief Stores the uses that the next barrier waits for.
+         * @brief Updates the uses that the next barrier waits for.
+         *
+         * A write replaces the earlier uses. A read adds to them.
+         *
          * @param stages Pipeline stages that use the buffer.
          * @param accesses Memory accesses that those stages make.
          */
@@ -81,16 +87,13 @@ namespace Elixir::Vulkan
         virtual void InitBuffer(const SBuffer& buffer);
         virtual void CreateDescriptorInfo();
 
-        /** Stages and accesses of the last recorded use. */
+        /**
+         * Stages and accesses of the last write and of every read after it. Barriers after a
+         * read also wait for the write, because MoltenVK does not chain two barriers when the
+         * stage between them is idle.
+         */
         VkPipelineStageFlags2 m_PipelineStage = VK_PIPELINE_STAGE_2_NONE;
         VkAccessFlags2 m_PipelineAccess = VK_ACCESS_2_NONE;
-
-        /**
-         * Stages and accesses of the last write. Barriers after a read also wait for them,
-         * because MoltenVK does not chain two barriers when the stage between them is idle.
-         */
-        VkPipelineStageFlags2 m_LastWriteStage = VK_PIPELINE_STAGE_2_NONE;
-        VkAccessFlags2 m_LastWriteAccess = VK_ACCESS_2_NONE;
 
         VkBuffer m_Buffer = VK_NULL_HANDLE;
         VkDescriptorBufferInfo m_DescriptorInfo{};

@@ -43,7 +43,7 @@ namespace Elixir::Vulkan
         }
 
         /**
-         * @brief Finds the type of a buffer and stores its pipeline state.
+         * @brief Finds the type of a buffer and updates its pipeline state.
          * @tparam I Index of the first buffer type to try.
          * @param buffer Vulkan buffer to change.
          * @param stages Pipeline stages that use the buffer.
@@ -151,8 +151,8 @@ namespace Elixir::Vulkan
         CommandUtils::BufferBarrier(
             vkCmd->GetVulkanCommandBuffer(),
             m_Buffer,
-            m_PipelineStage | m_LastWriteStage,
-            m_PipelineAccess | m_LastWriteAccess,
+            m_PipelineStage,
+            m_PipelineAccess,
             nextStage,
             nextAccess
         );
@@ -175,13 +175,15 @@ namespace Elixir::Vulkan
             VK_ACCESS_2_HOST_WRITE_BIT |
             VK_ACCESS_2_MEMORY_WRITE_BIT;
 
-        m_PipelineStage = stages;
-        m_PipelineAccess = accesses;
-
         if ((accesses & writeAccesses) != 0)
         {
-            m_LastWriteStage = stages;
-            m_LastWriteAccess = accesses;
+            m_PipelineStage = stages;
+            m_PipelineAccess = accesses;
+        }
+        else
+        {
+            m_PipelineStage |= stages;
+            m_PipelineAccess |= accesses;
         }
     }
 
