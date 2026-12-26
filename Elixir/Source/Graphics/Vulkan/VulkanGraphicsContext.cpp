@@ -524,7 +524,7 @@ namespace Elixir
         {
             VkSemaphoreSubmitInfo transferWait = {};
             transferWait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-            transferWait.semaphore = m_UploadQueue->GetTimeline(EQueueType::Transfer);
+            transferWait.semaphore = m_UploadQueue->GetSemaphore(EQueueType::Transfer);
             transferWait.value = prefix.TransferValue;
             transferWait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
 

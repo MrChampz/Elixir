@@ -20,76 +20,6 @@ namespace Elixir::Vulkan
         /** Time between checks for completed transfer batches while some are in flight. */
         constexpr auto TRANSFER_RECYCLE_INTERVAL = std::chrono::milliseconds(2);
 
-        /** Time between attempts of a call that ran out of memory. */
-        constexpr auto OUT_OF_MEMORY_RETRY_INTERVAL = std::chrono::milliseconds(10);
-
-        /**
-         * @brief Check whether a call failed only because memory ran out.
-         * @param result Result of the call.
-         */
-        bool IsOutOfMemory(const VkResult result)
-        {
-            return result == VK_ERROR_OUT_OF_HOST_MEMORY ||
-                result == VK_ERROR_OUT_OF_DEVICE_MEMORY;
-        }
-
-        /**
-         * @brief Repeat a timeline call until it no longer runs out of memory.
-         *
-         * Giving up would leave the timeline behind and block its waiters forever.
-         *
-         * @tparam TCall Callable that returns a VkResult.
-         * @param call Vulkan call to repeat.
-         * @return The first result that is not an out-of-memory error.
-         */
-        template <typename TCall>
-        VkResult RetryWhileOutOfMemory(const TCall& call)
-        {
-            auto result = call();
-
-            if (IsOutOfMemory(result))
-                EE_CORE_ERROR("Upload timeline is out of memory. Retrying.")
-
-            while (IsOutOfMemory(result))
-            {
-                std::this_thread::sleep_for(OUT_OF_MEMORY_RETRY_INTERVAL);
-                result = call();
-            }
-
-            return result;
-        }
-
-        /**
-         * @brief Create a timeline semaphore.
-         * @param device Device that owns the semaphore.
-         * @param initialValue First value of the timeline.
-         * @return The semaphore, or a null handle when creation fails.
-         */
-        VkSemaphore CreateTimeline(const VkDevice device, const uint64_t initialValue)
-        {
-            VkSemaphoreTypeCreateInfo typeInfo = {};
-            typeInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
-            typeInfo.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
-            typeInfo.initialValue = initialValue;
-
-            VkSemaphoreCreateInfo info = {};
-            info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-            info.pNext = &typeInfo;
-
-            VkSemaphore semaphore = VK_NULL_HANDLE;
-
-            VK_CHECK_RESULT(
-                vkCreateSemaphore(
-                    device,
-                    &info,
-                    nullptr,
-                    &semaphore
-                )
-            );
-
-            return semaphore;
-        }
-
         /**
          * @brief Tell whether an upload can write the image on the transfer queue.
          * @param upload Destination, data, and final layout.
@@ -119,13 +49,13 @@ namespace Elixir::Vulkan
         m_TransferRecorder(
             context.GetTransferQueueFamily(),
             context.GetGraphicsQueueFamily()
-        )
+        ),
+        m_GraphicsTimeline(context.GetDevice()),
+        m_TransferTimeline(context.GetDevice())
     {
         EE_PROFILE_ZONE_SCOPED()
 
         const auto device = m_GraphicsContext.GetDevice();
-        m_GraphicsTimeline = CreateTimeline(device, COMPLETED_VALUE);
-        m_TransferTimeline = CreateTimeline(device, COMPLETED_VALUE);
 
         VkCommandPoolCreateInfo poolInfo = {};
         poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -141,8 +71,8 @@ namespace Elixir::Vulkan
             )
         );
 
-        const bool isReady = m_GraphicsTimeline != VK_NULL_HANDLE &&
-            m_TransferTimeline != VK_NULL_HANDLE &&
+        const bool isReady = m_GraphicsTimeline.IsValid() &&
+            m_TransferTimeline.IsValid() &&
             m_TransferPool != VK_NULL_HANDLE;
 
         if (!isReady)
@@ -170,12 +100,6 @@ namespace Elixir::Vulkan
 
         if (m_TransferPool != VK_NULL_HANDLE)
             vkDestroyCommandPool(device, m_TransferPool, nullptr);
-
-        if (m_GraphicsTimeline != VK_NULL_HANDLE)
-            vkDestroySemaphore(device, m_GraphicsTimeline, nullptr);
-
-        if (m_TransferTimeline != VK_NULL_HANDLE)
-            vkDestroySemaphore(device, m_TransferTimeline, nullptr);
     }
 
     SSyncPoint VulkanUploadQueue::Upload(const SBufferUpload& upload)
@@ -322,7 +246,8 @@ namespace Elixir::Vulkan
         if (!point.IsValid())
             return false;
 
-        return GetReachedValue(point.Queue) >= point.Value && !IsFailed(point);
+        const auto& timeline = SelectTimeline(point.Queue);
+        return timeline.GetReachedValue() >= point.Value && !timeline.IsFailed(point.Value);
     }
 
     bool VulkanUploadQueue::Wait(const SSyncPoint point)
@@ -335,6 +260,7 @@ namespace Elixir::Vulkan
             ++m_WaiterCount;
         }
 
+        const auto& timeline = SelectTimeline(point.Queue);
         bool waited = true;
         const bool isGraphics = point.Queue != EQueueType::Transfer;
 
@@ -358,7 +284,7 @@ namespace Elixir::Vulkan
         {
             EE_PROFILE_ZONE_SCOPED_NAMED("Wait Upload Timeline")
             const auto start = std::chrono::steady_clock::now();
-            waited = WaitForValue(point.Queue, point.Value);
+            waited = timeline.Wait(point.Value);
             GraphicsStats::RecordUploadFenceWait(std::chrono::steady_clock::now() - start);
         }
 
@@ -368,7 +294,7 @@ namespace Elixir::Vulkan
                 m_WaitersFinished.notify_all();
         }
 
-        return waited && !IsFailed(point);
+        return waited && !timeline.IsFailed(point.Value);
     }
 
     SUploadSyncPoints VulkanUploadQueue::GetLastPublishedSyncPoints() const
@@ -381,15 +307,15 @@ namespace Elixir::Vulkan
 
     bool VulkanUploadQueue::IsReached(const SUploadSyncPoints& syncPoints) const
     {
-        return GetReachedValue(EQueueType::Graphics) >= syncPoints.Graphics.Value &&
-            GetReachedValue(EQueueType::Transfer) >= syncPoints.Transfer.Value;
+        return m_GraphicsTimeline.GetReachedValue() >= syncPoints.Graphics.Value &&
+            m_TransferTimeline.GetReachedValue() >= syncPoints.Transfer.Value;
     }
 
     void VulkanUploadQueue::WaitFor(const SUploadSyncPoints& syncPoints)
     {
         EE_PROFILE_ZONE_SCOPED()
 
-        WaitForValue(EQueueType::Transfer, syncPoints.Transfer.Value);
+        m_TransferTimeline.Wait(syncPoints.Transfer.Value);
 
         // Work published during a frame is submitted after it, so it cannot be waited for.
         if (syncPoints.Graphics.Value > m_SubmittedGraphicsValue)
@@ -400,7 +326,7 @@ namespace Elixir::Vulkan
             SubmitPending();
         }
 
-        WaitForValue(EQueueType::Graphics, syncPoints.Graphics.Value);
+        m_GraphicsTimeline.Wait(syncPoints.Graphics.Value);
     }
 
     void VulkanUploadQueue::SubmitPending()
@@ -449,7 +375,7 @@ namespace Elixir::Vulkan
         }
 
         SGraphicsSubmitPrefix prefix;
-        if (target > COMPLETED_VALUE)
+        if (target > VulkanUploadTimeline::COMPLETED_VALUE)
             prefix.TransferValue = target;
 
         const bool isSameFamily = m_GraphicsContext.GetTransferQueueFamily() ==
@@ -460,7 +386,7 @@ namespace Elixir::Vulkan
             // Successful batches already moved their images to the final layout.
             const auto isUploaded = [this](const SImageAcquire& acquire)
             {
-                return !IsFailed({ EQueueType::Transfer, acquire.Value });
+                return !m_TransferTimeline.IsFailed(acquire.Value);
             };
 
             std::erase_if(acquires, isUploaded);
@@ -517,11 +443,9 @@ namespace Elixir::Vulkan
         m_AvailableGraphicsCommands.push_back(std::move(command));
     }
 
-    VkSemaphore VulkanUploadQueue::GetTimeline(const EQueueType queue) const
+    VkSemaphore VulkanUploadQueue::GetSemaphore(const EQueueType queue) const
     {
-        return queue == EQueueType::Transfer
-            ? m_TransferTimeline
-            : m_GraphicsTimeline;
+        return SelectTimeline(queue).GetSemaphore();
     }
 
     void VulkanUploadQueue::Shutdown()
@@ -667,7 +591,7 @@ namespace Elixir::Vulkan
 
         VkSemaphoreSubmitInfo signal = {};
         signal.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-        signal.semaphore = m_GraphicsTimeline;
+        signal.semaphore = m_GraphicsTimeline.GetSemaphore();
         signal.value = value;
         signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
 
@@ -686,7 +610,7 @@ namespace Elixir::Vulkan
         if (result != VK_SUCCESS)
         {
             EE_CORE_ERROR("Graphics upload submit failed: {0}.", Utils::GetErrorString(result))
-            FailValue(EQueueType::Graphics, value);
+            m_GraphicsTimeline.Fail(value);
         }
         else
         {
@@ -720,7 +644,7 @@ namespace Elixir::Vulkan
         if (!submitted)
             return {};
 
-        return { EQueueType::Graphics, COMPLETED_VALUE };
+        return { EQueueType::Graphics, VulkanUploadTimeline::COMPLETED_VALUE };
     }
 
     VulkanUploadQueue::RecordFunction VulkanUploadQueue::RecordBufferUpload(
@@ -842,7 +766,7 @@ namespace Elixir::Vulkan
             barrier.image = acquire.Image;
             barrier.subresourceRange = acquire.Range;
 
-            if (IsFailed({ EQueueType::Transfer, acquire.Value }))
+            if (m_TransferTimeline.IsFailed(acquire.Value))
             {
                 // The transfer queue never owned the image, so only set its layout.
                 barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -931,7 +855,7 @@ namespace Elixir::Vulkan
 
         if (batch.Command == VK_NULL_HANDLE)
         {
-            FailValue(EQueueType::Transfer, value);
+            m_TransferTimeline.Fail(value);
             return;
         }
 
@@ -958,7 +882,7 @@ namespace Elixir::Vulkan
 
         VkSemaphoreSubmitInfo signal = {};
         signal.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-        signal.semaphore = m_TransferTimeline;
+        signal.semaphore = m_TransferTimeline.GetSemaphore();
         signal.value = value;
         signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
 
@@ -984,7 +908,7 @@ namespace Elixir::Vulkan
         if (result != VK_SUCCESS)
         {
             EE_CORE_ERROR("Transfer upload failed: {0}.", Utils::GetErrorString(result))
-            FailValue(EQueueType::Transfer, value);
+            m_TransferTimeline.Fail(value);
         }
         else
         {
@@ -1025,97 +949,11 @@ namespace Elixir::Vulkan
         return command;
     }
 
-    void VulkanUploadQueue::FailValue(const EQueueType queue, const uint64_t value)
+    const VulkanUploadTimeline& VulkanUploadQueue::SelectTimeline(const EQueueType queue) const
     {
-        {
-            std::scoped_lock lock(m_FailedMutex);
-            m_FailedPoints.push_back({ queue, value });
-        }
-
-        // Earlier batches still run, and reaching this value would mark them as complete.
-        if (!WaitForValue(queue, value - 1))
-        {
-            // Without the earlier batches, the timeline cannot advance safely.
-            EE_CORE_ERROR("Could not skip a failed upload on its timeline.")
-            return;
-        }
-
-        // Signal from the host so waiters and later submissions do not wait forever.
-        VkSemaphoreSignalInfo signalInfo = {};
-        signalInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
-        signalInfo.semaphore = GetTimeline(queue);
-        signalInfo.value = value;
-
-        const auto device = m_GraphicsContext.GetDevice();
-        const auto result = RetryWhileOutOfMemory([device, &signalInfo]
-        {
-            return vkSignalSemaphore(device, &signalInfo);
-        });
-
-        if (result != VK_SUCCESS)
-            EE_CORE_ERROR("Upload timeline signal failed: {0}.", Utils::GetErrorString(result))
-    }
-
-    bool VulkanUploadQueue::IsFailed(const SSyncPoint point) const
-    {
-        const auto timeline = point.Queue == EQueueType::Transfer
-            ? EQueueType::Transfer
-            : EQueueType::Graphics;
-
-        std::scoped_lock lock(m_FailedMutex);
-        for (const auto& failed : m_FailedPoints)
-        {
-            if (failed.Queue == timeline && failed.Value == point.Value)
-                return true;
-        }
-
-        return false;
-    }
-
-    uint64_t VulkanUploadQueue::GetReachedValue(const EQueueType queue) const
-    {
-        uint64_t value = 0;
-        const auto result = vkGetSemaphoreCounterValue(
-            m_GraphicsContext.GetDevice(),
-            GetTimeline(queue),
-            &value
-        );
-
-        if (result != VK_SUCCESS)
-        {
-            EE_CORE_ERROR("Upload timeline read failed: {0}.", Utils::GetErrorString(result))
-            return 0;
-        }
-
-        return value;
-    }
-
-    bool VulkanUploadQueue::WaitForValue(const EQueueType queue, const uint64_t value) const
-    {
-        if (value <= COMPLETED_VALUE)
-            return true;
-
-        const auto timeline = GetTimeline(queue);
-
-        VkSemaphoreWaitInfo waitInfo = {};
-        waitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
-        waitInfo.semaphoreCount = 1;
-        waitInfo.pSemaphores = &timeline;
-        waitInfo.pValues = &value;
-
-        const auto device = m_GraphicsContext.GetDevice();
-        const auto result = RetryWhileOutOfMemory([device, &waitInfo]
-        {
-            return vkWaitSemaphores(device, &waitInfo, UINT64_MAX);
-        });
-
-        if (result != VK_SUCCESS)
-        {
-            EE_CORE_ERROR("Upload wait failed: {0}.", Utils::GetErrorString(result))
-            return false;
-        }
-
-        return true;
+        return queue == EQueueType::Transfer
+            ? m_TransferTimeline
+            : m_GraphicsTimeline;
     }
 
     Ref<CommandBuffer> VulkanUploadQueue::AcquireGraphicsCommand()
@@ -1130,7 +968,7 @@ namespace Elixir::Vulkan
 
     void VulkanUploadQueue::RecycleGraphicsBatches()
     {
-        const auto reached = GetReachedValue(EQueueType::Graphics);
+        const auto reached = m_GraphicsTimeline.GetReachedValue();
         std::erase_if(m_GraphicsBatches, [this, reached](SGraphicsBatch& batch)
         {
             if (batch.Value > reached)
@@ -1148,7 +986,7 @@ namespace Elixir::Vulkan
 
     void VulkanUploadQueue::RecycleTransferBatches()
     {
-        const auto reached = GetReachedValue(EQueueType::Transfer);
+        const auto reached = m_TransferTimeline.GetReachedValue();
         std::erase_if(m_TransferBatches, [this, reached](STransferBatch& batch)
         {
             if (batch.Value > reached)

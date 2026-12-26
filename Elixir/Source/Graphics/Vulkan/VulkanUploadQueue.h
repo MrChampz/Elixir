@@ -3,6 +3,7 @@
 #include <Engine/Core/Core.h>
 #include <Engine/Graphics/SyncPoint.h>
 #include <Graphics/Vulkan/VulkanTransferRecorder.h>
+#include <Graphics/Vulkan/VulkanUploadTimeline.h>
 
 #include <vulkan/vulkan.h>
 
@@ -200,7 +201,7 @@ namespace Elixir::Vulkan
          * @param queue Graphics or transfer.
          * @return The timeline semaphore.
          */
-        VkSemaphore GetTimeline(EQueueType queue) const;
+        VkSemaphore GetSemaphore(EQueueType queue) const;
 
         /**
          * @brief Stop accepting work, submit what is pending, and stop the transfer thread.
@@ -215,12 +216,8 @@ namespace Elixir::Vulkan
         void ReleaseAfterIdle();
 
       private:
-        /**
-         * Timelines start at value 1, so a point with that value is always complete. Uploads
-         * that complete before they return use it.
-         */
-        static constexpr uint64_t COMPLETED_VALUE = 1;
-        static constexpr uint64_t FIRST_VALUE = 2;
+        /** First value that a batch signals on each timeline. */
+        static constexpr uint64_t FIRST_VALUE = VulkanUploadTimeline::COMPLETED_VALUE + 1;
 
         /** Uploaded image that a graphics submission must acquire before using it. */
         struct SImageAcquire
@@ -348,38 +345,11 @@ namespace Elixir::Vulkan
         VkCommandBuffer AcquireTransferCommand();
 
         /**
-         * @brief Signal a value from the host after its submission failed.
-         *
-         * Blocks until the GPU completes the batches submitted before it, so the timeline
-         * never passes work that is still running. Retries while memory is exhausted, because
-         * a value that is never signaled would block its waiters forever.
-         *
-         * @param queue Timeline of the value.
-         * @param value Value that no submission will signal.
+         * @brief Select the timeline of a queue.
+         * @param queue Transfer selects the transfer timeline; others select graphics.
+         * @return The timeline.
          */
-        void FailValue(EQueueType queue, uint64_t value);
-
-        /**
-         * @brief Tell whether the work of a point failed.
-         * @param point Point to look up.
-         * @return True when its submission failed.
-         */
-        bool IsFailed(SSyncPoint point) const;
-
-        /**
-         * @brief Read the current value of a timeline.
-         * @param queue Graphics or transfer.
-         * @return The last value that the GPU or the host signaled.
-         */
-        uint64_t GetReachedValue(EQueueType queue) const;
-
-        /**
-         * @brief Block until a timeline reaches a value.
-         * @param queue Graphics or transfer.
-         * @param value Value to wait for.
-         * @return True when the wait succeeded.
-         */
-        bool WaitForValue(EQueueType queue, uint64_t value) const;
+        const VulkanUploadTimeline& SelectTimeline(EQueueType queue) const;
 
         /** @brief Get a reusable primary command buffer on the rendering thread. */
         Ref<CommandBuffer> AcquireGraphicsCommand();
@@ -394,8 +364,8 @@ namespace Elixir::Vulkan
         Scope<VulkanStagingPool> m_StagingPool;
         VulkanTransferRecorder m_TransferRecorder;
 
-        VkSemaphore m_GraphicsTimeline = VK_NULL_HANDLE;
-        VkSemaphore m_TransferTimeline = VK_NULL_HANDLE;
+        VulkanUploadTimeline m_GraphicsTimeline;
+        VulkanUploadTimeline m_TransferTimeline;
 
         /** Protects the graphics lane's pending batch and task flag. */
         std::mutex m_GraphicsMutex;
@@ -435,10 +405,6 @@ namespace Elixir::Vulkan
         VkCommandPool m_TransferPool = VK_NULL_HANDLE;
         std::vector<STransferBatch> m_TransferBatches;
         std::vector<VkCommandBuffer> m_AvailableTransferCommands;
-
-        /** Protects the values whose submission failed. */
-        mutable std::mutex m_FailedMutex;
-        std::vector<SSyncPoint> m_FailedPoints;
 
         /** Number of threads inside Wait, for a safe shutdown. */
         std::mutex m_WaiterMutex;
