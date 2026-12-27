@@ -13,10 +13,10 @@ namespace Elixir::Materials::Rendering
     using Elixir::Renderer::ERGInitialContents;
     using Elixir::Renderer::RenderGraphBuilder;
     using Elixir::Renderer::RenderGraphPassContext;
-    using Elixir::Renderer::SRGDepthStencilRenderTarget;
+    using Elixir::Renderer::SRGDepthStencil;
     using Elixir::Renderer::SRGImageHandle;
     using Elixir::Renderer::SRGPassParameters;
-    using Elixir::Renderer::SRGColorRenderTarget;
+    using Elixir::Renderer::SRGRenderTarget;
 
     Renderer::Renderer(
         const GraphicsContext* context,
@@ -69,8 +69,8 @@ namespace Elixir::Materials::Rendering
     bool Renderer::SetRenderTargets(const Ref<Image>& color, const Ref<Image>& depth)
     {
         if (!color || !depth || !color->IsValid() || !depth->IsValid() ||
-            !(color->GetUsage() & EImageUsage::ColorAttachment) ||
-            !(depth->GetUsage() & EImageUsage::DepthStencilAttachment) ||
+            !(color->GetUsage() & EImageUsage::RenderTarget) ||
+            !(depth->GetUsage() & EImageUsage::DepthStencil) ||
             color->GetType() != EImageType::_2D || depth->GetType() != EImageType::_2D ||
             color->GetExtent().Width != depth->GetExtent().Width ||
             color->GetExtent().Height != depth->GetExtent().Height)
@@ -234,8 +234,8 @@ namespace Elixir::Materials::Rendering
 
         std::string name = "Opaque";
         SRGPassParameters parameters{
-            .Color = SRGColorRenderTarget{ sceneColor },
-            .DepthStencil = SRGDepthStencilRenderTarget{ sceneDepth, ELoadAction::Clear }
+            .RenderTarget = SRGRenderTarget{ sceneColor },
+            .DepthStencil = SRGDepthStencil{ sceneDepth, ELoadAction::Clear }
         };
 
         // Adds the pass that records the draws collected so far.
@@ -719,8 +719,8 @@ namespace Elixir::Materials::Rendering
         builder.SetShader(shader);
         builder.SetInputTopology(EPrimitiveTopology::TriangleList);
         builder.SetPolygonMode(EPolygonMode::Fill);
-        builder.SetColorAttachmentFormat(colorFormat);
-        builder.SetDepthAttachmentFormat(depthFormat);
+        builder.SetRenderTargetFormat(colorFormat);
+        builder.SetDepthStencilFormat(depthFormat);
         builder.SetBufferLayout(*request.VertexLayout);
         builder.DisableBlending();
 

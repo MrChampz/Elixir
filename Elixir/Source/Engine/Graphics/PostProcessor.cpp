@@ -37,7 +37,7 @@ namespace Elixir
             builder.SetPolygonMode(EPolygonMode::Fill);
             builder.DisableBlending();
             builder.DisableDepthTest();
-            builder.SetColorAttachmentFormat(colorFormat);
+            builder.SetRenderTargetFormat(colorFormat);
             builder.SetBufferLayout({});
             return builder.Build(context);
         }
@@ -99,7 +99,7 @@ namespace Elixir
             .Depth = extent.Depth,
             .Type = EImageType::_2D,
             .Format = EImageFormat::R16G16B16A16_SFLOAT,
-            .Usage = EImageUsage::ColorAttachment | EImageUsage::Sampled |
+            .Usage = EImageUsage::RenderTarget | EImageUsage::Sampled |
                 EImageUsage::TransferSrc | EImageUsage::TransferDst,
             .InitialLayout = EImageLayout::General,
         });
@@ -180,7 +180,7 @@ namespace Elixir
             "Bloom",
             {
                 .Images = {{ scene, shaderRead }},
-                .Color = SRGColorRenderTarget{ bloom, ELoadAction::NoAction }
+                .RenderTarget = SRGRenderTarget{ bloom, ELoadAction::NoAction }
             },
             [this, scene](const RenderGraphPassContext& pass)
             {
@@ -193,7 +193,7 @@ namespace Elixir
             "ToneMap",
             {
                 .Images = {{ scene, shaderRead }, { bloom, shaderRead }},
-                .Color = SRGColorRenderTarget{ output, ELoadAction::NoAction }
+                .RenderTarget = SRGRenderTarget{ output, ELoadAction::NoAction }
             },
             [this, scene, bloom](const RenderGraphPassContext& pass)
             {

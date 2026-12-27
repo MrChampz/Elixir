@@ -94,7 +94,7 @@ TEST_F(VulkanBufferTest, DefaultVertexOffsetsRenderForEveryBufferOverload)
         builder.SetCullMode(ECullMode::None, EFrontFace::CounterClockwise);
         builder.SetMultisamplingNone();
         builder.DisableDepthTest();
-        builder.SetColorAttachmentFormat(EImageFormat::R8G8B8A8_UNORM);
+        builder.SetRenderTargetFormat(EImageFormat::R8G8B8A8_UNORM);
         builder.SetBufferLayout(BufferLayout({
             { { { EDataType::Float4, "Color" } }, EInputRate::Instance }
         }));
@@ -113,7 +113,7 @@ TEST_F(VulkanBufferTest, DefaultVertexOffsetsRenderForEveryBufferOverload)
             .Height = 1,
             .Type = EImageType::_2D,
             .Format = EImageFormat::R8G8B8A8_UNORM,
-            .Usage = EImageUsage::ColorAttachment | EImageUsage::TransferSrc,
+            .Usage = EImageUsage::RenderTarget | EImageUsage::TransferSrc,
             .InitialLayout = EImageLayout::General
         };
         const auto image = Image::Create(Context, imageInfo);
@@ -124,8 +124,11 @@ TEST_F(VulkanBufferTest, DefaultVertexOffsetsRenderForEveryBufferOverload)
         for (int overload = 0; overload < 3; ++overload)
         {
             const auto cmd = Context->GetPrimaryCommandBuffer();
-            const SRenderingInfo rendering{ .ColorAttachment = image, .RenderArea = { 1, 1 } };
-            cmd->Begin(rendering);
+            const SRenderingInfo rendering{
+                .RenderTarget = image,
+                .RenderArea = { 1, 1 }
+            };
+            cmd->Begin();
             image->Transition(cmd, EImageLayout::General);
             cmd->BeginRendering(rendering);
             cmd->SetViewports({ { .Width = 1, .Height = 1, .MaxDepth = 1 } });

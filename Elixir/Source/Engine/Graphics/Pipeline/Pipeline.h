@@ -43,7 +43,7 @@ namespace Elixir
         bool AlphaToOneEnable;
     };
 
-    struct SColorBlendAttachment
+    struct SRenderTargetBlend
     {
         bool BlendEnable = false;
         EBlendFactor SrcColorBlendFactor;
@@ -60,7 +60,7 @@ namespace Elixir
     {
         bool LogicOpEnable;
         ELogicOp LogicOp;
-        std::vector<SColorBlendAttachment> Attachments;
+        std::vector<SRenderTargetBlend> RenderTargets;
         float BlendConstants[4];
     };
 
@@ -96,8 +96,8 @@ namespace Elixir
         SPipelineMultisampleInfo Multisample;
         SPipelineColorBlendInfo ColorBlend;
         SPipelineDepthStencilInfo DepthStencil;
-        EImageFormat ColorAttachmentFormat;
-        EDepthStencilImageFormat DepthAttachmentFormat = EDepthStencilImageFormat::Undefined;
+        EImageFormat RenderTargetFormat;
+        EDepthStencilImageFormat DepthStencilFormat = EDepthStencilImageFormat::Undefined;
         Ref<Shader> Shader;
         BufferLayout VertexBufferLayout;
     };
@@ -144,8 +144,8 @@ namespace Elixir
         SPipelineMultisampleInfo m_Multisample;
         SPipelineColorBlendInfo m_ColorBlend;
         SPipelineDepthStencilInfo m_DepthStencil;
-        EImageFormat m_ColorAttachmentFormat;
-        EImageFormat m_DepthAttachmentFormat;
+        EImageFormat m_RenderTargetFormat;
+        EImageFormat m_DepthStencilFormat;
 
         BufferLayout m_BufferLayout;
 

@@ -38,14 +38,14 @@ namespace Elixir
 
     void PipelineBuilder::EnableAlphaBlending()
     {
-        m_ColorBlendAttachment.BlendEnable = true;
-        m_ColorBlendAttachment.SrcColorBlendFactor = EBlendFactor::SrcAlpha;
-        m_ColorBlendAttachment.DstColorBlendFactor = EBlendFactor::OneMinusSrcAlpha;
-        m_ColorBlendAttachment.ColorBlendOp = EBlendOp::Add;
-        m_ColorBlendAttachment.SrcAlphaBlendFactor = EBlendFactor::One;
-        m_ColorBlendAttachment.DstAlphaBlendFactor = EBlendFactor::OneMinusSrcAlpha;
-        m_ColorBlendAttachment.AlphaBlendOp = EBlendOp::Add;
-        m_ColorBlendAttachment.ColorWriteMask = EColorComponent::R |
+        m_RenderTargetBlend.BlendEnable = true;
+        m_RenderTargetBlend.SrcColorBlendFactor = EBlendFactor::SrcAlpha;
+        m_RenderTargetBlend.DstColorBlendFactor = EBlendFactor::OneMinusSrcAlpha;
+        m_RenderTargetBlend.ColorBlendOp = EBlendOp::Add;
+        m_RenderTargetBlend.SrcAlphaBlendFactor = EBlendFactor::One;
+        m_RenderTargetBlend.DstAlphaBlendFactor = EBlendFactor::OneMinusSrcAlpha;
+        m_RenderTargetBlend.AlphaBlendOp = EBlendOp::Add;
+        m_RenderTargetBlend.ColorWriteMask = EColorComponent::R |
             EColorComponent::G | EColorComponent::B | EColorComponent::A;
 
         m_Multisample.RasterizationSamples = ESampleCount::_1;
@@ -53,28 +53,28 @@ namespace Elixir
 
     void PipelineBuilder::EnableAdditiveBlending()
     {
-        m_ColorBlendAttachment.BlendEnable = true;
-        m_ColorBlendAttachment.SrcColorBlendFactor = EBlendFactor::SrcAlpha;
-        m_ColorBlendAttachment.DstColorBlendFactor = EBlendFactor::One;
-        m_ColorBlendAttachment.ColorBlendOp = EBlendOp::Add;
-        m_ColorBlendAttachment.SrcAlphaBlendFactor = EBlendFactor::Zero;
-        m_ColorBlendAttachment.DstAlphaBlendFactor = EBlendFactor::One;
-        m_ColorBlendAttachment.AlphaBlendOp = EBlendOp::Add;
-        m_ColorBlendAttachment.ColorWriteMask = EColorComponent::R |
+        m_RenderTargetBlend.BlendEnable = true;
+        m_RenderTargetBlend.SrcColorBlendFactor = EBlendFactor::SrcAlpha;
+        m_RenderTargetBlend.DstColorBlendFactor = EBlendFactor::One;
+        m_RenderTargetBlend.ColorBlendOp = EBlendOp::Add;
+        m_RenderTargetBlend.SrcAlphaBlendFactor = EBlendFactor::Zero;
+        m_RenderTargetBlend.DstAlphaBlendFactor = EBlendFactor::One;
+        m_RenderTargetBlend.AlphaBlendOp = EBlendOp::Add;
+        m_RenderTargetBlend.ColorWriteMask = EColorComponent::R |
             EColorComponent::G | EColorComponent::B | EColorComponent::A;
         m_Multisample.RasterizationSamples = ESampleCount::_1;
     }
 
     void PipelineBuilder::EnableAlphaBlendingMax()
     {
-        m_ColorBlendAttachment.BlendEnable = true;
-        m_ColorBlendAttachment.SrcColorBlendFactor = EBlendFactor::SrcAlpha;
-        m_ColorBlendAttachment.DstColorBlendFactor = EBlendFactor::OneMinusSrcAlpha;
-        m_ColorBlendAttachment.ColorBlendOp = EBlendOp::Max;
-        m_ColorBlendAttachment.SrcAlphaBlendFactor = EBlendFactor::One;
-        m_ColorBlendAttachment.DstAlphaBlendFactor = EBlendFactor::OneMinusSrcAlpha;
-        m_ColorBlendAttachment.AlphaBlendOp = EBlendOp::Max;
-        m_ColorBlendAttachment.ColorWriteMask = EColorComponent::R |
+        m_RenderTargetBlend.BlendEnable = true;
+        m_RenderTargetBlend.SrcColorBlendFactor = EBlendFactor::SrcAlpha;
+        m_RenderTargetBlend.DstColorBlendFactor = EBlendFactor::OneMinusSrcAlpha;
+        m_RenderTargetBlend.ColorBlendOp = EBlendOp::Max;
+        m_RenderTargetBlend.SrcAlphaBlendFactor = EBlendFactor::One;
+        m_RenderTargetBlend.DstAlphaBlendFactor = EBlendFactor::OneMinusSrcAlpha;
+        m_RenderTargetBlend.AlphaBlendOp = EBlendOp::Max;
+        m_RenderTargetBlend.ColorWriteMask = EColorComponent::R |
             EColorComponent::G | EColorComponent::B | EColorComponent::A;
 
         m_Multisample.RasterizationSamples = ESampleCount::_1;
@@ -82,8 +82,8 @@ namespace Elixir
 
     void PipelineBuilder::DisableBlending()
     {
-        m_ColorBlendAttachment.BlendEnable = false;
-        m_ColorBlendAttachment.ColorWriteMask = EColorComponent::R |
+        m_RenderTargetBlend.BlendEnable = false;
+        m_RenderTargetBlend.ColorWriteMask = EColorComponent::R |
             EColorComponent::G | EColorComponent::B | EColorComponent::A;
     }
 
@@ -100,14 +100,14 @@ namespace Elixir
         m_DepthStencil.MaxDepthBounds = 1.0f;
     }
 
-    void PipelineBuilder::SetColorAttachmentFormat(const EImageFormat format)
+    void PipelineBuilder::SetRenderTargetFormat(const EImageFormat format)
     {
-        m_ColorAttachmentFormat = format;
+        m_RenderTargetFormat = format;
     }
 
-    void PipelineBuilder::SetDepthAttachmentFormat(const EDepthStencilImageFormat format)
+    void PipelineBuilder::SetDepthStencilFormat(const EDepthStencilImageFormat format)
     {
-        m_DepthAttachmentFormat = format;
+        m_DepthStencilFormat = format;
     }
 
     void PipelineBuilder::SetShader(const Ref<Shader>& shader)
@@ -126,10 +126,10 @@ namespace Elixir
         m_Rasterization = {};
         m_Multisample = {};
         m_DepthStencil = {};
-        m_ColorBlendAttachment = {};
+        m_RenderTargetBlend = {};
         m_Shader = nullptr;
         m_VertexBufferLayout = {};
-        m_DepthAttachmentFormat = EDepthStencilImageFormat::Undefined;
+        m_DepthStencilFormat = EDepthStencilImageFormat::Undefined;
     }
 
     SPipelineCreateInfo PipelineBuilder::GetCreateInfo() const
@@ -137,7 +137,7 @@ namespace Elixir
         SPipelineColorBlendInfo colorBlend{};
         colorBlend.LogicOpEnable = false;
         colorBlend.LogicOp = ELogicOp::Copy;
-        colorBlend.Attachments = { m_ColorBlendAttachment };
+        colorBlend.RenderTargets = { m_RenderTargetBlend };
 
         SPipelineCreateInfo info{};
         info.InputAssembly = m_InputAssembly;
@@ -145,8 +145,8 @@ namespace Elixir
         info.Multisample = m_Multisample;
         info.ColorBlend = colorBlend;
         info.DepthStencil = m_DepthStencil;
-        info.ColorAttachmentFormat = m_ColorAttachmentFormat;
-        info.DepthAttachmentFormat = m_DepthAttachmentFormat;
+        info.RenderTargetFormat = m_RenderTargetFormat;
+        info.DepthStencilFormat = m_DepthStencilFormat;
         info.Shader = m_Shader;
         info.VertexBufferLayout = m_VertexBufferLayout;
 

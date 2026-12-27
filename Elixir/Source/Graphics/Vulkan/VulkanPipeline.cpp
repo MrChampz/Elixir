@@ -65,15 +65,15 @@ namespace Elixir::Vulkan
 
     void VulkanGraphicsPipeline::CreatePipeline()
     {
-        auto colorAttachmentFormats = { Converters::GetFormat(m_ColorAttachmentFormat) };
+        auto colorAttachmentFormats = { Converters::GetFormat(m_RenderTargetFormat) };
 
         VkPipelineRenderingCreateInfo renderingInfo = {};
         renderingInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
         renderingInfo.colorAttachmentCount = colorAttachmentFormats.size();
         renderingInfo.pColorAttachmentFormats = colorAttachmentFormats.begin();
-        renderingInfo.depthAttachmentFormat = Converters::GetFormat(m_DepthAttachmentFormat);
+        renderingInfo.depthAttachmentFormat = Converters::GetFormat(m_DepthStencilFormat);
 
-        const auto aspect = Graphics::Utils::CalculateImageAspect(m_DepthAttachmentFormat);
+        const auto aspect = Graphics::Utils::CalculateImageAspect(m_DepthStencilFormat);
         if (aspect & EImageAspect::Stencil)
             renderingInfo.stencilAttachmentFormat = renderingInfo.depthAttachmentFormat;
 
@@ -220,9 +220,9 @@ namespace Elixir::Vulkan
     VkPipelineColorBlendStateCreateInfo VulkanGraphicsPipeline::CreateColorBlendState()
     {
         m_ColorBlendAttachments.clear();
-        m_ColorBlendAttachments.reserve(m_ColorBlend.Attachments.size());
+        m_ColorBlendAttachments.reserve(m_ColorBlend.RenderTargets.size());
 
-        for (const auto& attachment : m_ColorBlend.Attachments)
+        for (const auto& attachment : m_ColorBlend.RenderTargets)
         {
             VkPipelineColorBlendAttachmentState state = {};
             state.blendEnable = attachment.BlendEnable;

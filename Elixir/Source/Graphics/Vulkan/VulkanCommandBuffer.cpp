@@ -34,42 +34,13 @@ namespace Elixir::Vulkan
         EE_PROFILE_ZONE_SCOPED()
     }
 
-    void VulkanCommandBuffer::Begin(const SRenderingInfo& info)
+    void VulkanCommandBuffer::Begin()
     {
         EE_PROFILE_ZONE_SCOPED()
         if (!m_Ended) return;
 
-        m_RenderingInfo = info;
-
         VkCommandBufferInheritanceInfo inheritanceInfo{};
         inheritanceInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO;
-
-        VkCommandBufferInheritanceRenderingInfo renderingInfo{};
-        VkFormat colorFormat = VK_FORMAT_UNDEFINED;
-
-        const auto hasAttachment = info.ColorAttachment || info.DepthStencilAttachment;
-
-        if (IsSecondary() && hasAttachment)
-        {
-            renderingInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO;
-            renderingInfo.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-            if (info.ColorAttachment)
-            {
-                colorFormat = Converters::GetFormat(info.ColorAttachment->GetFormat());
-
-                renderingInfo.colorAttachmentCount = 1;
-                renderingInfo.pColorAttachmentFormats = &colorFormat;
-            }
-
-            if (info.DepthStencilAttachment)
-            {
-                renderingInfo.depthAttachmentFormat =
-                    Converters::GetFormat(info.DepthStencilAttachment->GetFormat());
-            }
-
-            inheritanceInfo.pNext = &renderingInfo;
-        }
 
         VkCommandBufferBeginInfo beginInfo = {};
         beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -202,11 +173,10 @@ namespace Elixir::Vulkan
     {
         EE_PROFILE_ZONE_SCOPED()
 
-        m_RenderingInfo = info;
-        Begin(info);
+        Begin();
 
         const auto colorInfo = Initializers::AttachmentInfo(
-            info.ColorAttachment,
+            info.RenderTarget,
             info.LoadAction,
             info.ClearColor
         );
@@ -215,16 +185,16 @@ namespace Elixir::Vulkan
         const VkRenderingAttachmentInfo* depthInfo = nullptr;
         const VkRenderingAttachmentInfo* stencilInfo = nullptr;
 
-        if (info.DepthStencilAttachment)
+        if (info.DepthStencil)
         {
             depthStencilInfo = Initializers::DepthStencilAttachmentInfo(
-                info.DepthStencilAttachment,
+                info.DepthStencil,
                 info.DepthLoadAction,
                 info.ClearDepth
             );
             depthInfo = &depthStencilInfo;
 
-            if (info.DepthStencilAttachment->GetAspect() & EImageAspect::Stencil)
+            if (info.DepthStencil->GetAspect() & EImageAspect::Stencil)
                 stencilInfo = &depthStencilInfo;
         }
 

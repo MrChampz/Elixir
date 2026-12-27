@@ -297,17 +297,17 @@ namespace Elixir::Graphics::Utils
 
     static EImageLayout CalculateImageLayout(const EImageUsage usage, const EImageFormat format)
     {
-        if (usage & EImageUsage::DepthStencilAttachment)
+        if (usage & EImageUsage::DepthStencil)
         {
             switch (format)
             {
                 case EImageFormat::D16_UNORM:
                 case EImageFormat::D32_SFLOAT:
                 case EImageFormat::X8_D24_UNORM_PACK32:
-                    return EImageLayout::DepthAttachment;
+                    return EImageLayout::DepthWrite;
                 case EImageFormat::D24_UNORM_S8_UINT:
                 case EImageFormat::D32_SFLOAT_S8_UINT:
-                    return EImageLayout::DepthStencilAttachment;
+                    return EImageLayout::DepthStencilWrite;
                 default:
                     EE_CORE_ASSERT(false, "Unknown depth ImageFormat!");
             }
@@ -315,8 +315,8 @@ namespace Elixir::Graphics::Utils
             if (usage & EImageUsage::Sampled)
                 return EImageLayout::ShaderReadOnly;
 
-            if (usage & EImageUsage::ColorAttachment)
-                return EImageLayout::ColorAttachment;
+            if (usage & EImageUsage::RenderTarget)
+                return EImageLayout::RenderTarget;
 
             return EImageLayout::Undefined;
         }

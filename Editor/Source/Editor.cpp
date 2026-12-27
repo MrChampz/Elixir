@@ -209,12 +209,12 @@ bool Editor::ResizePreview(SPreview& document, const Extent3D& extent)
             .Width = extent.Width, .Height = extent.Height, .Depth = 1, .Type = EImageType::_2D,
             .Format = format, .Usage = usage, .InitialLayout = layout});
     };
-    const auto colorUsage = EImageUsage::ColorAttachment | EImageUsage::Sampled |
+    const auto colorUsage = EImageUsage::RenderTarget | EImageUsage::Sampled |
         EImageUsage::TransferSrc | EImageUsage::TransferDst;
     auto hdr = createImage(EImageFormat::R16G16B16A16_SFLOAT, colorUsage, EImageLayout::General);
     auto display = createImage(EImageFormat::R8G8B8A8_SRGB, colorUsage, EImageLayout::General);
     auto depth = createImage(m_GraphicsContext->GetDepthStencilRenderTarget()->GetFormat(),
-        EImageUsage::DepthStencilAttachment, EImageLayout::DepthStencilAttachment);
+        EImageUsage::DepthStencil, EImageLayout::DepthStencilWrite);
     if (!hdr || !display || !depth)
     {
         EE_CORE_ERROR("Could not create asset preview targets.");
@@ -320,7 +320,7 @@ void Editor::Render(const Timestep frameTime)
             m_StrandScene.PostProcess->Apply(m_StrandScene.HDRTarget, m_StrandScene.DisplayTarget);
             const auto command =
                 m_GraphicsContext->GetSecondaryCommandBuffer("Editor Strand Display Barrier");
-            command->Begin({.ColorAttachment = m_StrandScene.DisplayTarget, .RenderArea = m_StrandScene.DisplayTarget->GetExtent()});
+            command->Begin();
             m_StrandScene.DisplayTarget->Barrier(command.get());
             command->End();
             m_GraphicsContext->EnqueueSecondaryCommandBuffer(command);
@@ -336,7 +336,7 @@ void Editor::Render(const Timestep frameTime)
         document.PostProcess->Apply(document.HDRTarget, document.DisplayTarget);
         const auto command =
             m_GraphicsContext->GetSecondaryCommandBuffer("Editor Document Display Barrier");
-        command->Begin({.ColorAttachment = document.DisplayTarget, .RenderArea = document.DisplayTarget->GetExtent()});
+        command->Begin();
         document.DisplayTarget->Barrier(command.get());
         command->End();
         m_GraphicsContext->EnqueueSecondaryCommandBuffer(command);
@@ -356,7 +356,7 @@ void Editor::Render(const Timestep frameTime)
         document.PostProcess->Apply(document.HDRTarget, document.DisplayTarget);
         const auto command =
             m_GraphicsContext->GetSecondaryCommandBuffer("Editor Mesh Display Barrier");
-        command->Begin({.ColorAttachment = document.DisplayTarget, .RenderArea = document.DisplayTarget->GetExtent()});
+        command->Begin();
         document.DisplayTarget->Barrier(command.get());
         command->End();
         m_GraphicsContext->EnqueueSecondaryCommandBuffer(command);

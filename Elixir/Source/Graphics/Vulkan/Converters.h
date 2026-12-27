@@ -475,13 +475,13 @@ namespace Elixir::Vulkan::Converters
 				return VK_IMAGE_LAYOUT_UNDEFINED;
 			case EImageLayout::General:
 				return VK_IMAGE_LAYOUT_GENERAL;
-			case EImageLayout::ColorAttachment:
+			case EImageLayout::RenderTarget:
 				return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-			case EImageLayout::DepthAttachment:
+			case EImageLayout::DepthWrite:
 				return VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-			case EImageLayout::StencilAttachment:
+			case EImageLayout::StencilWrite:
 				return VK_IMAGE_LAYOUT_STENCIL_ATTACHMENT_OPTIMAL;
-			case EImageLayout::DepthStencilAttachment:
+			case EImageLayout::DepthStencilWrite:
 				return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 			case EImageLayout::DepthReadOnly:
 				return VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL;
@@ -557,10 +557,10 @@ namespace Elixir::Vulkan::Converters
 		if (usage & EImageUsage::Storage)
 			flags = flags | VK_IMAGE_USAGE_STORAGE_BIT;
 
-		if (usage & EImageUsage::ColorAttachment)
+		if (usage & EImageUsage::RenderTarget)
 			flags = flags | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 
-		if (usage & EImageUsage::DepthStencilAttachment)
+		if (usage & EImageUsage::DepthStencil)
 			flags = flags | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
 
 		if (usage & EImageUsage::TransientAttachment)

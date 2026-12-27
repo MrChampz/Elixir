@@ -84,10 +84,10 @@ namespace Elixir::Renderer
          *
          * @param pass Diagnostic pass name.
          * @param name Diagnostic resource name.
-         * @param image Color target of the pass.
+         * @param image Render target of the pass.
          * @return False when validation finds an error.
          */
-        static bool ValidateColorRenderTarget(
+        static bool ValidateRenderTarget(
             std::string_view pass,
             std::string_view name,
             const Image& image
@@ -98,14 +98,14 @@ namespace Elixir::Renderer
          * @param pass Diagnostic pass name.
          * @param name Diagnostic resource name.
          * @param image Depth-stencil target of the pass.
-         * @param colorTarget Color target of the pass, which must have the same size.
+         * @param renderTarget Render target of the pass, which must have the same size.
          * @return False when validation finds an error.
          */
-        static bool ValidateDepthStencilRenderTarget(
+        static bool ValidateDepthStencil(
             std::string_view pass,
             std::string_view name,
             const Image& image,
-            const Image& colorTarget
+            const Image& renderTarget
         );
 
         /**

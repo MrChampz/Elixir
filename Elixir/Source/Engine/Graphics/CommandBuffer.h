@@ -26,7 +26,8 @@ namespace Elixir
     public:
         virtual ~CommandBuffer() = default;
 
-        virtual void Begin(const SRenderingInfo& info = {}) = 0;
+        /** @brief Starts recording commands. Does nothing if recording already started. */
+        virtual void Begin() = 0;
         virtual void End() = 0;
 
         virtual void Reset() = 0;

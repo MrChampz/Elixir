@@ -335,7 +335,7 @@ namespace Elixir
             .Depth = extent.Depth,
             .Type = EImageType::_2D,
             .Format = EImageFormat::R16G16B16A16_SFLOAT,
-            .Usage = EImageUsage::ColorAttachment | EImageUsage::Sampled |
+            .Usage = EImageUsage::RenderTarget | EImageUsage::Sampled |
                 EImageUsage::TransferSrc | EImageUsage::TransferDst,
             .InitialLayout = EImageLayout::General,
         });

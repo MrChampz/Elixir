@@ -112,8 +112,8 @@ namespace Elixir::Vulkan
 
         constexpr auto viewUsage = EImageUsage::Sampled |
             EImageUsage::Storage |
-            EImageUsage::ColorAttachment |
-            EImageUsage::DepthStencilAttachment |
+            EImageUsage::RenderTarget |
+            EImageUsage::DepthStencil |
             EImageUsage::InputAttachment;
 
         if (HasAnyFlags(m_Usage, viewUsage))

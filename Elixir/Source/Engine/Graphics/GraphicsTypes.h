@@ -308,18 +308,18 @@ namespace Elixir
     struct SRenderingInfo
     {
         /** Image receiving color output. */
-        Ref<Image> ColorAttachment;
+        Ref<Image> RenderTarget;
 
-        /** What happens to the existing contents of the color attachment. */
+        /** What happens to the existing contents of the render target. */
         ELoadAction LoadAction = ELoadAction::Load;
 
         /** Linear RGBA color used only by ELoadAction::Clear. */
         glm::vec4 ClearColor{ 0.0f };
 
         /** Optional image used for depth and stencil testing. */
-        Ref<Image> DepthStencilAttachment = nullptr;
+        Ref<Image> DepthStencil = nullptr;
 
-        /** What happens to the existing depth and stencil. Ignored without an attachment. */
+        /** What happens to the existing depth and stencil. Ignored without a target. */
         ELoadAction DepthLoadAction = ELoadAction::Clear;
 
         /** Depth used only by ELoadAction::Clear, which also clears stencil to zero. */

@@ -231,10 +231,10 @@ namespace Elixir
         virtual void SetVSyncEnabled(const bool enabled) { m_VSyncEnabled = enabled; }
         bool IsVSyncEnabled() const { return m_VSyncEnabled; }
 
-        /** Returns the frame's color attachment as an image resource. */
+        /** Returns the frame's render target as an image resource. */
         Ref<Image> GetRenderTarget() const { return m_RenderTarget; }
         
-        /** Returns the frame's depth/stencil attachment as an image resource. */
+        /** Returns the frame's depth-stencil target as an image resource. */
         Ref<Image> GetDepthStencilRenderTarget() const { return m_DepthStencilRenderTarget; }
 
         virtual Extent3D GetSwapchainExtent() const = 0;

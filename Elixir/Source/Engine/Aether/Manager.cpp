@@ -83,11 +83,7 @@ namespace Elixir::Aether
         const auto cmd = m_GraphicsContext->GetSecondaryCommandBuffer("Aether");
         if (!cmd) return;
 
-        cmd->Begin({
-            .ColorAttachment = sceneTarget,
-            .DepthStencilAttachment = m_GraphicsContext->GetDepthStencilRenderTarget(),
-            .RenderArea = sceneTarget->GetExtent(),
-        });
+        cmd->Begin();
 
         const auto frame = steps.empty()
             ? GetSimulator().Simulate(*submission, cmd)
