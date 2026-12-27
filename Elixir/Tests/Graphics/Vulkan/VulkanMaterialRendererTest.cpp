@@ -242,14 +242,19 @@ namespace
     /**
      * @brief Creates a blue color target, so tests notice when its contents are lost.
      * @param context Graphics context that owns the image.
+     * @param blue Blue channel of every pixel.
      * @param layout Layout of the image.
      */
     Ref<Image> CreateColorTarget(
         const VulkanGraphicsContext* context,
+        const uint8_t blue = 102,
         const EImageLayout layout = EImageLayout::General
     )
     {
-        const std::vector<uint32_t> texels(TargetSize * TargetSize, 0xff660000);
+        const std::vector<uint32_t> texels(
+            TargetSize * TargetSize,
+            0xff000000 | (uint32_t)blue << 16
+        );
         return Image::Create(context, {
             .Width = TargetSize,
             .Height = TargetSize,
@@ -410,26 +415,46 @@ TEST(VulkanMaterialRendererTest, TransmissionShowsTheLayersBehindIt)
 
     constexpr std::array expectedPixels{
         SExpectedPixel{ "Opaque", 0, 0, { 204, 51, 26, 255 } },
-        SExpectedPixel{ "Earlier contents", 15, 15, { 0, 0, 102, 255 } },
         SExpectedPixel{ "Closer opaque", 13, 3, { 26, 153, 26, 255 } },
         SExpectedPixel{ "Far transmission", 3, 3, { 92, 13, 37, 255 } },
-        SExpectedPixel{ "Near transmission", 15, 8, { 26, 0, 46, 255 } },
-        SExpectedPixel{ "Both transmissions", 11, 8, { 26, 0, 32, 255 } },
         SExpectedPixel{ "Translucent over far transmission", 5, 8, { 46, 134, 19, 255 } },
         SExpectedPixel{ "Every layer", 7, 8, { 37, 60, 9, 255 } }
     };
 
-    // Later frames reuse the scene color images of earlier frames.
-    for (int frame = 0; frame < 4; ++frame)
+    /** Blue channel of the earlier contents, alone and behind the transmissive layers. */
+    struct SBackground
     {
-        SCOPED_TRACE(std::format("Frame {}", frame));
-        const auto color = CreateColorTarget(context);
+        uint8_t Blue;
+        int NearTransmission;
+        int BothTransmissions;
+    };
+    constexpr std::array backgrounds{
+        SBackground{ 102, 46, 32 },
+        SBackground{ 204, 92, 53 },
+        SBackground{ 51, 23, 22 },
+        SBackground{ 153, 69, 42 }
+    };
+
+    // Later frames reuse the scene color copies of earlier frames. Each frame has another
+    // background, so sampling an old copy changes the pixels.
+    for (const auto& [blue, nearTransmission, bothTransmissions] : backgrounds)
+    {
+        SCOPED_TRACE(std::format("Background {}", blue));
+        const auto color = CreateColorTarget(context, blue);
         const auto result = scene.Render(color);
         EXPECT_EQ(result.MaterialCount, 5u);
         EXPECT_EQ(result.BatchCount, 5u);
         EXPECT_EQ(result.DrawCount, 5u);
         EXPECT_EQ(color->GetLayout(), EImageLayout::General);
-        ExpectPixels(ReadPixels(context, color), expectedPixels);
+
+        const std::array backgroundPixels{
+            SExpectedPixel{ "Earlier contents", 15, 15, { 0, 0, blue, 255 } },
+            SExpectedPixel{ "Near transmission", 15, 8, { 26, 0, nearTransmission, 255 } },
+            SExpectedPixel{ "Both transmissions", 11, 8, { 26, 0, bothTransmissions, 255 } }
+        };
+        const auto pixels = ReadPixels(context, color);
+        ExpectPixels(pixels, expectedPixels);
+        ExpectPixels(pixels, backgroundPixels);
     }
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
 }
@@ -440,9 +465,26 @@ TEST(VulkanMaterialRendererTest, SkipsTransmissionWhenTheTargetCannotBeCopied)
     ValidationErrors errors(*context);
     LayerScene scene(context);
 
-    const auto color = CreateColorTarget(context, EImageLayout::ColorAttachment);
+    const auto color = CreateColorTarget(context, 102, EImageLayout::ColorAttachment);
     const auto result = scene.Render(color);
     EXPECT_EQ(result.MaterialCount, 5u);
     EXPECT_EQ(result.DrawCount, 3u);
+
+    const auto prepareCopy = [&]
+    {
+        const auto cmd = context->GetPrimaryCommandBuffer();
+        cmd->Begin();
+        color->Transition(cmd, EImageLayout::General);
+        cmd->Flush();
+    };
+    ASSERT_TRUE(context->RunRenderTaskAndWait(prepareCopy));
+
+    constexpr std::array expectedPixels{
+        SExpectedPixel{ "Opaque", 0, 0, { 204, 51, 26, 255 } },
+        SExpectedPixel{ "Closer opaque", 13, 3, { 26, 153, 26, 255 } },
+        SExpectedPixel{ "Translucent over opaque", 5, 8, { 102, 153, 13, 255 } },
+        SExpectedPixel{ "Only transmission", 15, 8, { 0, 0, 102, 255 } }
+    };
+    ExpectPixels(ReadPixels(context, color), expectedPixels);
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
 }
