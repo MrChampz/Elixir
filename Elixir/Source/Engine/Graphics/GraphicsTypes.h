@@ -298,7 +298,7 @@ namespace Elixir
         /** Keeps the existing contents. */
         Load,
 
-        /** Replaces the contents with a clear color. */
+        /** Replaces the contents with a clear value. */
         Clear,
 
         /** Discards the contents. Pixels that rendering does not cover are undefined. */
@@ -319,11 +319,11 @@ namespace Elixir
         /** Optional image used for depth and stencil testing. */
         Ref<Image> DepthStencilAttachment = nullptr;
 
-        /**
-         * Clears depth to this value and stencil to zero; nullopt preserves both.
-         * Ignored without an attachment.
-         */
-        std::optional<float> DepthClearValue = 1.0f;
+        /** What happens to the existing depth and stencil. Ignored without an attachment. */
+        ELoadAction DepthLoadAction = ELoadAction::Clear;
+
+        /** Depth used only by ELoadAction::Clear, which also clears stencil to zero. */
+        float ClearDepth = 1.0f;
 
         Extent2D RenderArea;
     };

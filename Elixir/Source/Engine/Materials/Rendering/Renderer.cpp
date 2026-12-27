@@ -6,9 +6,18 @@
 #include <Engine/Graphics/Pipeline/PipelineBuilder.h>
 #include <Engine/Materials/MaterialSystem.h>
 #include <Engine/Materials/Rendering/MaterialRenderScene.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
 
 namespace Elixir::Materials::Rendering
 {
+    using Elixir::Renderer::ERGInitialContents;
+    using Elixir::Renderer::RenderGraphBuilder;
+    using Elixir::Renderer::RenderGraphPassContext;
+    using Elixir::Renderer::SRGDepthStencilRenderTarget;
+    using Elixir::Renderer::SRGImageHandle;
+    using Elixir::Renderer::SRGPassParameters;
+    using Elixir::Renderer::SRGColorRenderTarget;
+
     Renderer::Renderer(
         const GraphicsContext* context,
         const uint32_t materialCapacity,
@@ -140,33 +149,30 @@ namespace Elixir::Materials::Rendering
 
         result.MaterialCount = materialTable.GetCount();
 
+        RenderGraphBuilder builder;
+        AddPasses(builder, preparedScenes, result);
+
+        const auto graph = std::move(builder).Build();
+        if (!graph)
+            return result;
+
         const auto cmd = m_Context->GetSecondaryCommandBuffer("Materials");
-        const auto extent = m_ColorTarget->GetExtent();
+        cmd->Begin();
 
-        const SRenderingInfo renderingInfo{
-            .ColorAttachment = m_ColorTarget,
-            .DepthStencilAttachment = m_DepthTarget,
-            .RenderArea = extent,
-        };
+        graph->Execute(cmd);
 
-        cmd->Begin(renderingInfo);
-        m_ColorTarget->Barrier(cmd.get());
-        m_DepthTarget->Barrier(cmd.get());
+        cmd->End();
+        m_Context->EnqueueSecondaryCommandBuffer(cmd);
 
-        cmd->BeginRendering(renderingInfo);
+        return result;
+    }
 
-        cmd->SetViewports({{
-            .Width = (float)extent.Width,
-            .Height = (float)extent.Height,
-            .MinDepth = 0.0f,
-            .MaxDepth = 1.0f,
-        }});
-
-        cmd->SetScissors({{
-            { 0, 0 },
-            { extent.Width, extent.Height }
-        }});
-
+    void Renderer::AddPasses(
+        RenderGraphBuilder& builder,
+        const std::span<const SPreparedRenderScene> scenes,
+        SRenderResult& result
+    )
+    {
         // Sort background-dependent surfaces across all submissions, not just within one scene.
         struct SOrderedItem
         {
@@ -176,28 +182,27 @@ namespace Elixir::Materials::Rendering
 
         std::vector<SOrderedItem> transparentItems;
 
-        const auto record = [&](const SPreparedRenderScene& scene)
-        {
-            const auto sceneResult = RecordScene(cmd, scene);
-            result.BatchCount += sceneResult.BatchCount;
-            result.DrawCount += sceneResult.DrawCount;
-        };
+        // Draws of the next pass, in recording order.
+        std::vector<SPreparedRenderScene> draws;
+        bool needsSceneColorCopy = false;
 
-        for (const auto& scene : preparedScenes)
+        for (const auto& scene : scenes)
         {
             SPreparedRenderScene opaque{ .Scene = scene.Scene };
             for (const auto& item : scene.Items)
             {
-                if (item.Proxy->GetShadingModel() == EMaterialShadingModel::Transmission ||
+                const bool needsBackground = RequiresSceneColorCopy(item);
+                needsSceneColorCopy |= needsBackground;
+
+                if (needsBackground ||
                     item.Proxy->GetBlendMode() == EMaterialBlendMode::Translucent ||
-                    item.Proxy->GetBlendMode() == EMaterialBlendMode::Additive ||
-                    RequiresSceneColor(item))
+                    item.Proxy->GetBlendMode() == EMaterialBlendMode::Additive)
                     transparentItems.push_back({ scene.Scene, item });
                 else
                     opaque.Items.push_back(item);
             }
 
-            record(opaque);
+            draws.push_back(std::move(opaque));
         }
 
         std::ranges::stable_sort(
@@ -208,41 +213,93 @@ namespace Elixir::Materials::Rendering
             }
         );
 
-        auto transmissionRenderInfo = renderingInfo;
-        transmissionRenderInfo.DepthClearValue = std::nullopt;
+        const auto sceneColor = builder.RegisterExternalImage("Scene Color", m_ColorTarget);
+        const auto sceneDepth = builder.RegisterExternalImage(
+            "Scene Depth",
+            m_DepthTarget,
+            ERGInitialContents::None
+        );
+        builder.MarkOutput(sceneColor);
+
+        SRGImageHandle sceneColorCopy;
+        const bool hasSceneColorCopy = needsSceneColorCopy && PrepareSceneColorCopy();
+        if (hasSceneColorCopy)
+        {
+            sceneColorCopy = builder.RegisterExternalImage(
+                "Scene Color Copy",
+                m_FrameSlots.GetCurrent().SceneColorCopy,
+                ERGInitialContents::None
+            );
+        }
+
+        std::string name = "Opaque";
+        SRGPassParameters parameters{
+            .Color = SRGColorRenderTarget{ sceneColor },
+            .DepthStencil = SRGDepthStencilRenderTarget{ sceneDepth, ELoadAction::Clear }
+        };
+
+        // Adds the pass that records the draws collected so far.
+        const auto addDrawPass = [&]
+        {
+            auto execute = [this, &result, draws = std::move(draws)](
+                const RenderGraphPassContext& context
+            )
+            {
+                for (const auto& scene : draws)
+                {
+                    const auto recorded = RecordScene(context.GetCommandBuffer(), scene);
+                    result.BatchCount += recorded.BatchCount;
+                    result.DrawCount += recorded.DrawCount;
+                }
+            };
+            builder.AddPass(name, parameters, std::move(execute));
+            draws.clear();
+        };
 
         for (const auto& item : transparentItems)
         {
-            const bool needsBackground = RequiresSceneColor(item.Prepared) ||
-                item.Prepared.Proxy->GetShadingModel() == EMaterialShadingModel::Transmission;
-
-            if (needsBackground)
+            if (RequiresSceneColorCopy(item.Prepared))
             {
-                cmd->EndRendering();
+                if (!hasSceneColorCopy) continue;
+
+                addDrawPass();
 
                 // Each layer sees opaque geometry and all transparent layers already behind it.
-                const bool captured = CaptureSceneColor(cmd);
-                m_DepthTarget->Barrier(cmd.get());
+                builder.AddPass(
+                    "Copy Scene Color",
+                    {
+                        .Images = {
+                            { sceneColor, EResourceAccess::TransferSrc },
+                            { sceneColorCopy, EResourceAccess::TransferDst }
+                        }
+                    },
+                    [sceneColor, sceneColorCopy](const RenderGraphPassContext& context)
+                    {
+                        const auto source = context.GetImage(sceneColor);
+                        const auto copy = context.GetImage(sceneColorCopy);
+                        if (source && copy)
+                            source->Copy(context.GetCommandBuffer(), copy);
+                    }
+                );
 
-                cmd->BeginRendering(transmissionRenderInfo);
-
-                if (!captured) continue;
+                name = "Transparent";
+                parameters.Images = {{ sceneColorCopy, EResourceAccess::ShaderReadGraphics }};
+                parameters.DepthStencil->LoadAction = ELoadAction::Load;
             }
 
-            record({ .Scene = item.Scene, .Items = { item.Prepared } });
+            draws.push_back({ .Scene = item.Scene, .Items = { item.Prepared } });
         }
 
-        cmd->EndRendering();
-        cmd->End();
-        m_Context->EnqueueSecondaryCommandBuffer(cmd);
-
-        return result;
+        addDrawPass();
     }
 
-    bool Renderer::RequiresSceneColor(const SPreparedRenderItem& item)
+    bool Renderer::RequiresSceneColorCopy(const SPreparedRenderItem& item)
     {
         if (!item.Item || !item.Proxy)
             return false;
+
+        if (item.Proxy->GetShadingModel() == EMaterialShadingModel::Transmission)
+            return true;
 
         const auto compiled = item.Proxy->GetCompiledMaterial();
         if (!compiled) return false;
@@ -251,15 +308,19 @@ namespace Elixir::Materials::Rendering
         return shader && shader->HasBinding("sceneColorTexture");
     }
 
-    bool Renderer::CaptureSceneColor(const Ref<CommandBuffer>& cmd)
+    bool Renderer::PrepareSceneColorCopy()
     {
-        if (!(m_ColorTarget->GetUsage() & EImageUsage::TransferSrc))
+        if (!(m_ColorTarget->GetUsage() & EImageUsage::TransferSrc) ||
+            m_ColorTarget->GetLayout() != EImageLayout::General)
         {
-            EE_CORE_ERROR("Scene-color sampling requires a color target with TransferSrc usage.")
+            EE_CORE_ERROR(
+                "Scene-color sampling requires a color target with TransferSrc usage and "
+                "General layout."
+            )
             return false;
         }
 
-        auto& image = m_FrameSlots.GetCurrent().SceneColor;
+        auto& image = m_FrameSlots.GetCurrent().SceneColorCopy;
         const auto extent = m_ColorTarget->GetExtent();
 
         if (!image ||
@@ -288,16 +349,6 @@ namespace Elixir::Materials::Rendering
 
             image = std::move(replacement);
         }
-
-        const auto originalLayout = m_ColorTarget->GetLayout();
-
-        m_ColorTarget->Transition(cmd, EImageLayout::TransferSrc);
-        image->Transition(cmd, EImageLayout::TransferDst);
-
-        m_ColorTarget->Copy(cmd, image);
-
-        image->Transition(cmd, EImageLayout::General);
-        m_ColorTarget->Transition(cmd, originalLayout);
 
         return true;
     }
@@ -786,10 +837,10 @@ namespace Elixir::Materials::Rendering
 
         if (shader->HasBinding("sceneColorTexture"))
         {
-            const auto& sceneColor = m_FrameSlots.GetCurrent().SceneColor;
-            if (!sceneColor) return false;
+            const auto& sceneColorCopy = m_FrameSlots.GetCurrent().SceneColorCopy;
+            if (!sceneColorCopy) return false;
 
-            shader->BindImage("sceneColorTexture", sceneColor);
+            shader->BindImage("sceneColorTexture", sceneColorCopy);
             shader->BindSampler("sceneColorSampler", m_Textures.GetSampler());
         }
 

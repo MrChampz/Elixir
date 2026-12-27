@@ -50,6 +50,12 @@ namespace Elixir::Materials
 
         /**
          * @brief Selects matching color and depth targets for subsequent frames.
+         *
+         * Materials that sample the scene color need a color target with TransferSrc usage and
+         * General layout. With any other target, their surfaces are skipped with an error.
+         *
+         * @param color Color target that receives material rendering.
+         * @param depth Depth target with the same size as the color target.
          * @return False when the target pair is invalid.
          * @pre Serialize changes with frame recording.
          */

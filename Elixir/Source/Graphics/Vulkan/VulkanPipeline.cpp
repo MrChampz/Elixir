@@ -6,6 +6,8 @@
 #include "VulkanShader.h"
 #include "VulkanShaderModule.h"
 
+#include <Engine/Graphics/Utils.h>
+
 namespace Elixir::Vulkan
 {
     /* VulkanGraphicsPipeline */
@@ -70,6 +72,10 @@ namespace Elixir::Vulkan
         renderingInfo.colorAttachmentCount = colorAttachmentFormats.size();
         renderingInfo.pColorAttachmentFormats = colorAttachmentFormats.begin();
         renderingInfo.depthAttachmentFormat = Converters::GetFormat(m_DepthAttachmentFormat);
+
+        const auto aspect = Graphics::Utils::CalculateImageAspect(m_DepthAttachmentFormat);
+        if (aspect & EImageAspect::Stencil)
+            renderingInfo.stencilAttachmentFormat = renderingInfo.depthAttachmentFormat;
 
         VkGraphicsPipelineCreateInfo info = {};
         info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;

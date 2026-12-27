@@ -180,7 +180,7 @@ namespace Elixir
             "Bloom",
             {
                 .Images = {{ scene, shaderRead }},
-                .RenderTarget = SRGRenderTarget{ bloom, ELoadAction::NoAction }
+                .Color = SRGColorRenderTarget{ bloom, ELoadAction::NoAction }
             },
             [this, scene](const RenderGraphPassContext& pass)
             {
@@ -193,7 +193,7 @@ namespace Elixir
             "ToneMap",
             {
                 .Images = {{ scene, shaderRead }, { bloom, shaderRead }},
-                .RenderTarget = SRGRenderTarget{ output, ELoadAction::NoAction }
+                .Color = SRGColorRenderTarget{ output, ELoadAction::NoAction }
             },
             [this, scene, bloom](const RenderGraphPassContext& pass)
             {

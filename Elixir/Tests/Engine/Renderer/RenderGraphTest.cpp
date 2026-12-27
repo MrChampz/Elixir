@@ -268,6 +268,25 @@ namespace
         return CreateRef<NiceMock<GraphImage>>();
     }
 
+    /**
+     * @brief Creates a depth image whose lifetime is independent of a graphics context.
+     * @param width Image width in texels.
+     * @param usage Usages reported by the image.
+     */
+    Ref<NiceMock<GraphImage>> CreateDepthImage(
+        const uint32_t width = 4,
+        const EImageUsage usage = EImageUsage::DepthStencilAttachment
+    )
+    {
+        const SImageCreateInfo info{
+            .Width = width,
+            .Height = 4,
+            .Format = EImageFormat::D32_SFLOAT,
+            .Usage = usage
+        };
+        return CreateRef<NiceMock<GraphImage>>(info);
+    }
+
     /** @brief Creates a buffer whose lifetime is independent of a graphics context. */
     Ref<NiceMock<GraphBuffer>> CreateBuffer()
     {
@@ -974,7 +993,7 @@ TEST(RenderGraphTest, ReadsSinceTheLastWriteShareOneBarrier)
     constexpr auto target = EResourceAccess::RenderTarget;
     constexpr auto computeRead = EResourceAccess::ShaderReadCompute;
 
-    builder.AddPass("Draw", { .RenderTarget = SRGRenderTarget{ image } }, Skip);
+    builder.AddPass("Draw", { .Color = SRGColorRenderTarget{ image } }, Skip);
     builder.AddPass("First", { .Images = {{ image, Read }} }, Skip, ERGPassFlags::NeverCull);
     builder.AddPass(
         "Second",
@@ -1023,10 +1042,10 @@ TEST(RenderGraphTest, BarriersSkipCulledPasses)
     constexpr auto target = EResourceAccess::RenderTarget;
     constexpr auto computeRead = EResourceAccess::ShaderReadCompute;
 
-    builder.AddPass("Draw", { .RenderTarget = SRGRenderTarget{ image } }, Skip);
+    builder.AddPass("Draw", { .Color = SRGColorRenderTarget{ image } }, Skip);
     builder.AddPass("Unused", { .Images = {{ image, computeRead }} }, Skip);
     builder.AddPass("Read", { .Images = {{ image, Read }} }, Skip, ERGPassFlags::NeverCull);
-    builder.AddPass("Update", { .RenderTarget = SRGRenderTarget{ image } }, Skip);
+    builder.AddPass("Update", { .Color = SRGColorRenderTarget{ image } }, Skip);
     builder.MarkOutput(image);
 
     const auto graph = std::move(builder).Build();
@@ -1119,7 +1138,7 @@ TEST(RenderGraphTest, RejectsAccessesThatTheResourceUsageDoesNotAllow)
         RenderGraphBuilder builder;
         const auto image = CreateRef<NiceMock<GraphImage>>(usage);
         const auto handle = builder.RegisterExternalImage("Image", image);
-        const SRGPassParameters parameters{ .RenderTarget = SRGRenderTarget{ handle } };
+        const SRGPassParameters parameters{ .Color = SRGColorRenderTarget{ handle } };
         return builder.AddPass("Pass", parameters, Skip).IsValid();
     };
     EXPECT_TRUE(acceptsRenderTarget(EImageUsage::ColorAttachment));
@@ -1169,7 +1188,7 @@ TEST(RenderGraphTest, RejectsRenderTargetsWithSeveralSubresources)
         RenderGraphBuilder builder;
         const auto image = CreateRef<NiceMock<GraphImage>>(info);
         const auto handle = builder.RegisterExternalImage("Image", image);
-        const SRGPassParameters parameters{ .RenderTarget = SRGRenderTarget{ handle } };
+        const SRGPassParameters parameters{ .Color = SRGColorRenderTarget{ handle } };
         return builder.AddPass("Pass", parameters, Skip).IsValid();
     };
     EXPECT_TRUE(accepts(1, 1, 1));
@@ -1271,7 +1290,7 @@ TEST(RenderGraphTest, RendersToTheWholeRenderTargetAroundTheCallback)
     const glm::vec4 clearColor(0.1f, 0.2f, 0.3f, 0.4f);
     builder.AddPass(
         "Draw",
-        { .RenderTarget = SRGRenderTarget{ handle, ELoadAction::Clear, clearColor } },
+        { .Color = SRGColorRenderTarget{ handle, ELoadAction::Clear, clearColor } },
         [&](const RenderGraphPassContext& context)
         {
             EXPECT_EQ(context.GetImage(handle), image);
@@ -1322,8 +1341,8 @@ TEST(RenderGraphTest, OnlyLoadingKeepsTheEarlierWritersOfARenderTarget)
 
         RenderGraphBuilder builder;
         const auto image = builder.RegisterExternalImage("Image", CreateImage());
-        builder.AddPass("Old", { .RenderTarget = SRGRenderTarget{ image } }, Skip);
-        builder.AddPass("New", { .RenderTarget = SRGRenderTarget{ image, action } }, Skip);
+        builder.AddPass("Old", { .Color = SRGColorRenderTarget{ image } }, Skip);
+        builder.AddPass("New", { .Color = SRGColorRenderTarget{ image, action } }, Skip);
         builder.MarkOutput(image);
 
         const auto graph = std::move(builder).Build();
@@ -1348,11 +1367,11 @@ TEST(RenderGraphTest, DiscardingARenderTargetStillWaitsForItsReaders)
     const auto output = builder.RegisterExternalImage("Output", CreateImage());
     constexpr auto target = EResourceAccess::RenderTarget;
 
-    builder.AddPass("Draw", { .RenderTarget = SRGRenderTarget{ image } }, Skip);
+    builder.AddPass("Draw", { .Color = SRGColorRenderTarget{ image } }, Skip);
     builder.AddPass("Read", { .Images = {{ image, Read }, { output, Write }} }, Skip);
     builder.AddPass(
         "Replace",
-        { .RenderTarget = SRGRenderTarget{ image, ELoadAction::NoAction } },
+        { .Color = SRGColorRenderTarget{ image, ELoadAction::NoAction } },
         Skip
     );
     builder.MarkOutput(image);
@@ -1380,7 +1399,7 @@ TEST(RenderGraphTest, OnlyLoadingARenderTargetNeedsInitialContents)
             CreateImage(),
             ERGInitialContents::None
         );
-        builder.AddPass("Draw", { .RenderTarget = SRGRenderTarget{ image, action } }, Skip);
+        builder.AddPass("Draw", { .Color = SRGColorRenderTarget{ image, action } }, Skip);
         builder.MarkOutput(image);
 
         const auto graph = std::move(builder).Build();
@@ -1397,7 +1416,7 @@ TEST(RenderGraphTest, RejectsMisdeclaredRenderTargetsWithoutValidation)
         const auto image = builder.RegisterExternalImage("Image", CreateImage());
         SRGPassParameters parameters{ .Images = {{ image, access }} };
         if (isRenderTarget)
-            parameters.RenderTarget = SRGRenderTarget{ image };
+            parameters.Color = SRGColorRenderTarget{ image };
         return builder.AddPass("Pass", parameters, Skip).IsValid();
     };
     EXPECT_TRUE(isAccepted(Read, false));
@@ -1411,7 +1430,7 @@ TEST(RenderGraphTest, RejectsMisdeclaredRenderTargetsWithoutValidation)
         RenderGraphBuilder builder;
         const auto pass = builder.AddPass(
             "Pass",
-            { .RenderTarget = SRGRenderTarget{ handle } },
+            { .Color = SRGColorRenderTarget{ handle } },
             Skip
         );
         EXPECT_FALSE(pass.IsValid());
@@ -1428,7 +1447,7 @@ TEST(RenderGraphTest, SkipsPassesWhoseRenderTargetLostItsStorage)
     std::vector<std::string> calls;
     builder.AddPass(
         "Draw",
-        { .RenderTarget = SRGRenderTarget{ handle } },
+        { .Color = SRGColorRenderTarget{ handle } },
         Record(calls, "Draw")
     );
     builder.AddPass("After", {}, Record(calls, "After"), ERGPassFlags::NeverCull);
@@ -1442,4 +1461,238 @@ TEST(RenderGraphTest, SkipsPassesWhoseRenderTargetLostItsStorage)
     graph->Execute(cmd);
     EXPECT_THAT(calls, ElementsAre("After"));
     EXPECT_TRUE(cmd->Commands.empty());
+}
+
+TEST(RenderGraphTest, RendersWithADepthStencilRenderTarget)
+{
+    RenderGraphBuilder builder;
+    const auto image = CreateImage();
+    const auto depthImage = CreateDepthImage();
+    const auto color = builder.RegisterExternalImage("Color", image);
+    const auto depth = builder.RegisterExternalImage("Depth", depthImage);
+
+    builder.AddPass(
+        "Draw",
+        {
+            .Color = SRGColorRenderTarget{ color },
+            .DepthStencil = SRGDepthStencilRenderTarget{ depth, ELoadAction::Clear, 0.25f }
+        },
+        [&](const RenderGraphPassContext& context)
+        {
+            EXPECT_EQ(context.GetImage(depth), depthImage);
+        }
+    );
+    builder.MarkOutput(color);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+    EXPECT_THAT(
+        graph->GetPasses()[0].Barriers,
+        ElementsAre(
+            IsBarrier(color, EResourceAccess::Unknown, EResourceAccess::RenderTarget),
+            IsBarrier(depth, EResourceAccess::Unknown, EResourceAccess::DepthStencilWrite)
+        )
+    );
+
+    const auto cmd = CreateCommandBuffer();
+    graph->Execute(cmd);
+
+    ASSERT_EQ(cmd->Renderings.size(), 1u);
+    const auto& rendering = cmd->Renderings[0];
+    EXPECT_EQ(rendering.ColorAttachment, image);
+    EXPECT_EQ(rendering.LoadAction, ELoadAction::Load);
+    EXPECT_EQ(rendering.DepthStencilAttachment, depthImage);
+    EXPECT_EQ(rendering.DepthLoadAction, ELoadAction::Clear);
+    EXPECT_EQ(rendering.ClearDepth, 0.25f);
+}
+
+TEST(RenderGraphTest, OnlyLoadingKeepsTheEarlierWritersOfADepthStencilRenderTarget)
+{
+    constexpr auto depthWrite = EResourceAccess::DepthStencilWrite;
+    constexpr auto clear = ELoadAction::Clear;
+
+    for (const auto action : { ELoadAction::Load, ELoadAction::Clear, ELoadAction::NoAction })
+    {
+        SCOPED_TRACE((int)action);
+
+        RenderGraphBuilder builder;
+        const auto first = builder.RegisterExternalImage("First", CreateImage());
+        const auto second = builder.RegisterExternalImage("Second", CreateImage());
+        const auto depth = builder.RegisterExternalImage(
+            "Depth",
+            CreateDepthImage(),
+            ERGInitialContents::None
+        );
+        builder.AddPass(
+            "Old",
+            {
+                .Color = SRGColorRenderTarget{ first },
+                .DepthStencil = SRGDepthStencilRenderTarget{ depth, clear }
+            },
+            Skip
+        );
+        builder.AddPass(
+            "New",
+            {
+                .Color = SRGColorRenderTarget{ second },
+                .DepthStencil = SRGDepthStencilRenderTarget{ depth, action }
+            },
+            Skip
+        );
+        builder.MarkOutput(second);
+
+        const auto graph = std::move(builder).Build();
+        ASSERT_TRUE(graph);
+
+        const auto passes = graph->GetPasses();
+        const auto loads = action == ELoadAction::Load;
+        EXPECT_EQ(passes[0].Culled, !loads);
+        EXPECT_THAT(
+            passes[1].Barriers,
+            ElementsAre(
+                IsBarrier(second, EResourceAccess::Unknown, EResourceAccess::RenderTarget),
+                IsBarrier(depth, loads ? depthWrite : EResourceAccess::Unknown, depthWrite)
+            )
+        );
+    }
+}
+
+TEST(RenderGraphTest, LoadingADepthStencilRenderTargetNeedsInitialContents)
+{
+    RenderGraphBuilder builder;
+    const auto color = builder.RegisterExternalImage("Color", CreateImage());
+    const auto depth = builder.RegisterExternalImage(
+        "Depth",
+        CreateDepthImage(),
+        ERGInitialContents::None
+    );
+    builder.AddPass(
+        "Draw",
+        {
+            .Color = SRGColorRenderTarget{ color },
+            .DepthStencil = SRGDepthStencilRenderTarget{ depth }
+        },
+        Skip
+    );
+    builder.MarkOutput(color);
+    EXPECT_FALSE(std::move(builder).Build());
+}
+
+TEST(RenderGraphTest, RejectsMisdeclaredDepthStencilRenderTargetsWithoutValidation)
+{
+    const ScopedValidation validation(false);
+
+    struct SMistake
+    {
+        const char* Name;
+        std::function<void(SRGPassParameters&)> Apply;
+    };
+    const auto declareAsImage = [](const EResourceAccess access)
+    {
+        const auto apply = [access](SRGPassParameters& parameters)
+        {
+            parameters.Images = {{ parameters.DepthStencil->Image, access }};
+            parameters.DepthStencil.reset();
+        };
+        return apply;
+    };
+    const std::vector<SMistake> mistakes{
+        { "No color target", [](auto& parameters) { parameters.Color.reset(); } },
+        {
+            "Same image for both targets",
+            [](auto& parameters)
+            {
+                parameters.DepthStencil->Image = parameters.Color->Image;
+            }
+        },
+        {
+            "Invalid handle",
+            [](auto& parameters) { parameters.DepthStencil->Image = {}; }
+        },
+        {
+            "Target and image access",
+            [](auto& parameters)
+            {
+                parameters.Images = {{ parameters.DepthStencil->Image, Read }};
+            }
+        },
+        { "Read as an image", declareAsImage(EResourceAccess::DepthStencilRead) },
+        { "Written as an image", declareAsImage(EResourceAccess::DepthStencilWrite) }
+    };
+
+    for (const auto& [name, apply] : mistakes)
+    {
+        SCOPED_TRACE(name);
+
+        RenderGraphBuilder builder;
+        const auto color = builder.RegisterExternalImage("Color", CreateImage());
+        const auto depth = builder.RegisterExternalImage("Depth", CreateDepthImage());
+        SRGPassParameters parameters{
+            .Color = SRGColorRenderTarget{ color },
+            .DepthStencil = SRGDepthStencilRenderTarget{ depth }
+        };
+        EXPECT_TRUE(builder.AddPass("Correct", parameters, Skip).IsValid());
+
+        apply(parameters);
+        EXPECT_FALSE(builder.AddPass("Wrong", parameters, Skip).IsValid());
+    }
+}
+
+TEST(RenderGraphTest, RejectsUnsuitableDepthStencilRenderTargetsWithValidation)
+{
+    const ScopedValidation validation(true);
+    if (!RenderGraphValidator::IsEnabled())
+        GTEST_SKIP() << "Dist builds have no validation.";
+
+    const auto accepts = [](const Ref<Image>& image)
+    {
+        RenderGraphBuilder builder;
+        const auto color = builder.RegisterExternalImage("Color", CreateImage());
+        const auto depth = builder.RegisterExternalImage("Depth", image);
+        const SRGPassParameters parameters{
+            .Color = SRGColorRenderTarget{ color },
+            .DepthStencil = SRGDepthStencilRenderTarget{ depth }
+        };
+        return builder.AddPass("Pass", parameters, Skip).IsValid();
+    };
+    EXPECT_TRUE(accepts(CreateDepthImage()));
+    EXPECT_FALSE(accepts(CreateDepthImage(8)));
+    EXPECT_FALSE(accepts(CreateDepthImage(4, EImageUsage::Sampled)));
+
+    const SImageCreateInfo layered{
+        .Width = 4,
+        .Height = 4,
+        .Format = EImageFormat::D32_SFLOAT,
+        .ArrayLayers = 2,
+        .Usage = EImageUsage::DepthStencilAttachment
+    };
+    EXPECT_FALSE(accepts(CreateRef<NiceMock<GraphImage>>(layered)));
+}
+
+TEST(RenderGraphTest, SkipsPassesWhoseDepthStencilRenderTargetLostItsStorage)
+{
+    RenderGraphBuilder builder;
+    const auto depthImage = CreateDepthImage();
+    const auto color = builder.RegisterExternalImage("Color", CreateImage());
+    const auto depth = builder.RegisterExternalImage("Depth", depthImage);
+
+    std::vector<std::string> calls;
+    builder.AddPass(
+        "Draw",
+        {
+            .Color = SRGColorRenderTarget{ color },
+            .DepthStencil = SRGDepthStencilRenderTarget{ depth }
+        },
+        Record(calls, "Draw")
+    );
+    builder.MarkOutput(color);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+    ON_CALL(*depthImage, IsValid()).WillByDefault(Return(false));
+
+    const auto cmd = CreateCommandBuffer();
+    graph->Execute(cmd);
+    EXPECT_TRUE(calls.empty());
+    EXPECT_TRUE(cmd->Renderings.empty());
 }

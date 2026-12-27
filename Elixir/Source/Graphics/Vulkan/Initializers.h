@@ -139,9 +139,17 @@ namespace Elixir::Vulkan::Initializers
         return info;
     }
 
+    /**
+     * @brief Describes the depth and stencil attachment of a rendering scope.
+     * @param image Image with a depth or depth-stencil format.
+     * @param loadAction What happens to the existing depth and stencil.
+     * @param clearDepth Depth used only by ELoadAction::Clear.
+     * @param layout Layout during rendering, or undefined to use the current image layout.
+     */
     static VkRenderingAttachmentInfo DepthStencilAttachmentInfo(
         const Ref<Image>& image,
-        const std::optional<float> depthClearValue,
+        const ELoadAction loadAction,
+        const float clearDepth,
         const VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED
     )
     {
@@ -154,24 +162,26 @@ namespace Elixir::Vulkan::Initializers
         info.imageLayout = layout == VK_IMAGE_LAYOUT_UNDEFINED
             ? Converters::GetImageLayout(image->GetLayout())
             : layout;
-        info.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        info.loadOp = Converters::GetLoadOp(loadAction);
         info.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-
-        if (depthClearValue.has_value())
-            info.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-
-        info.clearValue.depthStencil = {
-            depthClearValue.value_or(1.0f),
-            0
-        };
+        info.clearValue.depthStencil = { clearDepth, 0 };
 
         return info;
     }
 
+    /**
+     * @brief Describes a rendering scope with one color attachment.
+     * @param extent Area that rendering covers, from the first pixel.
+     * @param colorAttachments Color attachment.
+     * @param depthAttachment Optional attachment for depth testing.
+     * @param stencilAttachment Optional attachment for stencil testing. When both are present,
+     * it must describe the same image as depthAttachment.
+     */
     static VkRenderingInfo RenderingInfo(
         const Extent2D& extent,
         const VkRenderingAttachmentInfo* colorAttachments,
-        const VkRenderingAttachmentInfo* depthAttachment = nullptr
+        const VkRenderingAttachmentInfo* depthAttachment = nullptr,
+        const VkRenderingAttachmentInfo* stencilAttachment = nullptr
     )
     {
         VkRenderingInfo info = {};
@@ -183,7 +193,7 @@ namespace Elixir::Vulkan::Initializers
         info.colorAttachmentCount = 1;
         info.pColorAttachments = colorAttachments;
         info.pDepthAttachment = depthAttachment;
-        info.pStencilAttachment = nullptr;
+        info.pStencilAttachment = stencilAttachment;
 
         return info;
     }

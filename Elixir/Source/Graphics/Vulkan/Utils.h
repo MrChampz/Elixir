@@ -211,10 +211,27 @@ namespace Elixir::Vulkan
             vkCmdPipelineBarrier2(cmd, &depInfo);
         }
 
+        /**
+         * @brief Records a scaled copy of one mip level.
+         * @param cmd Command buffer that receives the copy.
+         * @param src Source image.
+         * @param srcLayout Layout of the source: TRANSFER_SRC_OPTIMAL or GENERAL.
+         * @param dst Destination image.
+         * @param dstLayout Layout of the destination: TRANSFER_DST_OPTIMAL or GENERAL.
+         * @param srcExtent Source region, measured from the origin of the level.
+         * @param dstExtent Destination region, measured from the origin of the level.
+         * @param aspectMask Aspects to copy.
+         * @param filter Filter used when the regions have different sizes.
+         * @param srcMipLevel Mip level to read.
+         * @param dstMipLevel Mip level to write.
+         * @param layerCount Number of array layers to copy, from the first one.
+         */
         static void CopyImageToImage(
             const VkCommandBuffer cmd,
             const VkImage src,
+            const VkImageLayout srcLayout,
             const VkImage dst,
+            const VkImageLayout dstLayout,
             const VkExtent3D srcExtent,
             const VkExtent3D dstExtent,
             const VkImageAspectFlags aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
@@ -252,9 +269,9 @@ namespace Elixir::Vulkan
             blitInfo.sType = VK_STRUCTURE_TYPE_BLIT_IMAGE_INFO_2;
             blitInfo.pNext = nullptr;
             blitInfo.srcImage = src;
-            blitInfo.srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            blitInfo.srcImageLayout = srcLayout;
             blitInfo.dstImage = dst;
-            blitInfo.dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            blitInfo.dstImageLayout = dstLayout;
             blitInfo.filter = filter;
             blitInfo.regionCount = 1;
             blitInfo.pRegions = &blitRegion;

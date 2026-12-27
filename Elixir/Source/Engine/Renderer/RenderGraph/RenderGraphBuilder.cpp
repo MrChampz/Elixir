@@ -109,34 +109,55 @@ namespace Elixir::Renderer
         }
 
         /**
-         * @brief Checks that a render target is not also declared as an image access.
+         * @brief Checks that targets are declared once and only as targets.
          * @param pass Diagnostic pass name.
          * @param parameters Resources used by the pass.
          * @return False after logging an error.
          */
-        bool CheckRenderTarget(
-            const std::string_view pass,
-            const SRGPassParameters& parameters
-        )
+        bool CheckTargets(const std::string_view pass, const SRGPassParameters& parameters)
         {
+            const auto& target = parameters.Color;
+            const auto& depth = parameters.DepthStencil;
+
+            if (depth && !target)
+            {
+                EE_CORE_ERROR(
+                    "Render graph: Pass '{}' has a depth-stencil target but no color target.",
+                    pass
+                )
+                return false;
+            }
+
+            if (depth && depth->Image.Index == target->Image.Index)
+            {
+                EE_CORE_ERROR(
+                    "Render graph: Pass '{}' uses one image as both of its targets.",
+                    pass
+                )
+                return false;
+            }
+
+            constexpr auto depthAccesses = EResourceAccess::DepthStencilRead |
+                EResourceAccess::DepthStencilWrite;
+
             for (const auto& access : parameters.Images)
             {
-                if (HasAnyFlags(access.Access, EResourceAccess::RenderTarget))
+                if (HasAnyFlags(access.Access, EResourceAccess::RenderTarget | depthAccesses))
                 {
                     EE_CORE_ERROR(
-                        "Render graph: Pass '{}' must declare its render target as "
-                        "SRGPassParameters::RenderTarget.",
+                        "Render graph: Pass '{}' must declare its targets as "
+                        "SRGPassParameters::Color and DepthStencil.",
                         pass
                     )
                     return false;
                 }
 
-                if (parameters.RenderTarget &&
-                    parameters.RenderTarget->Image.Index == access.Image.Index)
+                const auto index = access.Image.Index;
+                if ((target && target->Image.Index == index) ||
+                    (depth && depth->Image.Index == index))
                 {
                     EE_CORE_ERROR(
-                        "Render graph: Pass '{}' also declares its render target as an "
-                        "image access.",
+                        "Render graph: Pass '{}' also declares a target as an image access.",
                         pass
                     )
                     return false;
@@ -354,10 +375,22 @@ namespace Elixir::Renderer
             }
         }
 
-        if (parameters.RenderTarget && !m_Resources.Find(parameters.RenderTarget->Image))
+        if (parameters.Color && !m_Resources.Find(parameters.Color->Image))
         {
             EE_CORE_ERROR(
-                "Render graph: Pass '{}' uses an invalid or foreign render target handle.",
+                "Render graph: Pass '{}' uses an invalid or foreign color target handle.",
+                name
+            )
+            m_Failed = true;
+            return {};
+        }
+
+        if (parameters.DepthStencil &&
+            !m_Resources.Find(parameters.DepthStencil->Image))
+        {
+            EE_CORE_ERROR(
+                "Render graph: Pass '{}' uses an invalid or foreign depth-stencil target "
+                "handle.",
                 name
             )
             m_Failed = true;
@@ -366,7 +399,7 @@ namespace Elixir::Renderer
 
         if (!CheckDeclaredOnce(name, parameters.Images, &SRGImageAccess::Image) ||
             !CheckDeclaredOnce(name, parameters.Buffers, &SRGBufferAccess::Buffer) ||
-            !CheckRenderTarget(name, parameters))
+            !CheckTargets(name, parameters))
         {
             m_Failed = true;
             return {};
@@ -408,13 +441,30 @@ namespace Elixir::Renderer
             }
         }
 
-        if (parameters.RenderTarget)
+        if (parameters.Color)
         {
-            const auto& resource = m_Resources.Entries[parameters.RenderTarget->Image.Index];
-            if (!RenderGraphValidator::ValidateRenderTarget(
+            const auto& resource = m_Resources.Entries[parameters.Color->Image.Index];
+            if (!RenderGraphValidator::ValidateColorRenderTarget(
                 name,
                 resource.Name,
                 *resource.Image
+            ))
+            {
+                m_Failed = true;
+                return {};
+            }
+        }
+
+        if (parameters.DepthStencil)
+        {
+            const auto& target = m_Resources.Entries[parameters.Color->Image.Index];
+            const auto& depth =
+                m_Resources.Entries[parameters.DepthStencil->Image.Index];
+            if (!RenderGraphValidator::ValidateDepthStencilRenderTarget(
+                name,
+                depth.Name,
+                *depth.Image,
+                *target.Image
             ))
             {
                 m_Failed = true;
@@ -522,15 +572,20 @@ namespace Elixir::Renderer
                     return std::nullopt;
             }
 
-            if (const auto& target = pass.Parameters.RenderTarget)
+            const auto recordTarget = [&](const auto& target)
             {
+                if (!target)
+                    return true;
+
                 const auto prior = target->LoadAction == ELoadAction::Load
                     ? EPriorContents::Required
                     : EPriorContents::Discarded;
+                return recordAccess(target->Image.Index, true, prior);
+            };
 
-                if (!recordAccess(target->Image.Index, true, prior))
-                    return std::nullopt;
-            }
+            if (!recordTarget(pass.Parameters.Color) ||
+                !recordTarget(pass.Parameters.DepthStencil))
+                return std::nullopt;
 
             RemoveDuplicates(pass.Dependencies);
 
@@ -647,8 +702,11 @@ namespace Elixir::Renderer
             for (const auto& access : pass.Parameters.Buffers)
                 planAccess(index, access.Buffer, access.Access);
 
-            if (const auto& target = pass.Parameters.RenderTarget)
+            if (const auto& target = pass.Parameters.Color)
                 planAccess(index, target->Image, EResourceAccess::RenderTarget);
+
+            if (const auto& target = pass.Parameters.DepthStencil)
+                planAccess(index, target->Image, EResourceAccess::DepthStencilWrite);
         }
     }
 

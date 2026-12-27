@@ -212,18 +212,27 @@ namespace Elixir::Vulkan
         );
 
         VkRenderingAttachmentInfo depthStencilInfo{};
+        const VkRenderingAttachmentInfo* depthInfo = nullptr;
+        const VkRenderingAttachmentInfo* stencilInfo = nullptr;
+
         if (info.DepthStencilAttachment)
         {
             depthStencilInfo = Initializers::DepthStencilAttachmentInfo(
                 info.DepthStencilAttachment,
-                info.DepthClearValue
+                info.DepthLoadAction,
+                info.ClearDepth
             );
+            depthInfo = &depthStencilInfo;
+
+            if (info.DepthStencilAttachment->GetAspect() & EImageAspect::Stencil)
+                stencilInfo = &depthStencilInfo;
         }
 
         const auto renderInfo = Initializers::RenderingInfo(
             info.RenderArea,
             &colorInfo,
-            info.DepthStencilAttachment ? &depthStencilInfo : nullptr
+            depthInfo,
+            stencilInfo
         );
 
         vkCmdBeginRendering(m_CommandBuffer, &renderInfo);
