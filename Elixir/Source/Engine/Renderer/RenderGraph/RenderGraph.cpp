@@ -129,12 +129,31 @@ namespace Elixir::Renderer
 
         const Extent2D extent = resource->Image->GetExtent();
 
-        cmd.BeginRendering({
+        SRenderingInfo info{
             .ColorAttachment = resource->Image,
             .LoadAction = loadAction,
             .ClearColor = clearColor,
             .RenderArea = extent
-        });
+        };
+
+        if (const auto& target = pass.Parameters.DepthStencil)
+        {
+            const auto* depth = m_Resources.Find(target->Image);
+            if (!depth || !depth->IsValid())
+            {
+                EE_CORE_ERROR(
+                    "Render graph: Pass '{}' cannot test depth in an invalid image.",
+                    pass.Name
+                )
+                return false;
+            }
+
+            info.DepthStencilAttachment = depth->Image;
+            info.DepthLoadAction = target->LoadAction;
+            info.ClearDepth = target->ClearDepth;
+        }
+
+        cmd.BeginRendering(info);
         cmd.SetViewports({{
             .Width = (float)extent.Width,
             .Height = (float)extent.Height,

@@ -49,7 +49,8 @@ namespace Elixir::Renderer
     /**
      * @brief Declares how a pass uses a registered image.
      *
-     * Declare the image that receives color output as SRGPassParameters::RenderTarget.
+     * Declare the image that receives color output as SRGPassParameters::RenderTarget and the
+     * image used for depth testing as SRGPassParameters::DepthStencil.
      */
     struct SRGImageAccess
     {
@@ -85,6 +86,22 @@ namespace Elixir::Renderer
         glm::vec4 ClearColor{ 0.0f };
     };
 
+    /** @brief Declares the image that a pass uses for depth and stencil testing. */
+    struct SRGDepthStencilRenderTarget
+    {
+        /** Image with one mip level, one array layer, and the size of the render target. */
+        SRGImageHandle Image;
+
+        /**
+         * What happens to the earlier depth and stencil. Clear and NoAction do not need them,
+         * so the graph can cull the passes that wrote them.
+         */
+        ELoadAction LoadAction = ELoadAction::Load;
+
+        /** Depth used only by ELoadAction::Clear, which also clears stencil to zero. */
+        float ClearDepth = 1.0f;
+    };
+
     /** @brief Lists every graph resource used by a pass, once per resource. */
     struct SRGPassParameters
     {
@@ -96,6 +113,12 @@ namespace Elixir::Renderer
          * viewport and scissor that cover the image, and ends rendering afterwards.
          */
         std::optional<SRGRenderTarget> RenderTarget;
+
+        /**
+         * Optional depth and stencil of the rendering that RenderTarget begins. Requires a
+         * render target. The graph treats it as written, even if the pass only tests it.
+         */
+        std::optional<SRGDepthStencilRenderTarget> DepthStencil;
     };
 
     /** @brief Orders the accesses to one resource before a pass executes. */

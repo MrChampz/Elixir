@@ -316,7 +316,8 @@ namespace Elixir
         /**
          * @brief Blits the base level into dst.
          *
-         * Images must already use transfer layouts and usages.
+         * The source needs TransferSrc usage and the destination needs TransferDst usage.
+         * Each image needs the matching transfer layout or General.
          *
          * @param cmd Recording command buffer that receives the blit.
          * @param dst Destination image whose base level receives the scaled source pixels.
@@ -326,7 +327,8 @@ namespace Elixir
         /**
          * @brief Blits the base level into dst.
          *
-         * Images must already use transfer layouts and usages.
+         * The source needs TransferSrc usage and the destination needs TransferDst usage.
+         * Each image needs the matching transfer layout or General.
          *
          * @param cmd Recording command buffer that receives the blit.
          * @param dst Destination image whose base level receives the scaled source pixels.
@@ -336,7 +338,8 @@ namespace Elixir
         /**
          * @brief Blits the base level into dst.
          *
-         * Images must already use transfer layouts and usages.
+         * The source needs TransferSrc usage and the destination needs TransferDst usage.
+         * Each image needs the matching transfer layout or General.
          *
          * @param cmd Recording command buffer that receives the blit.
          * @param dst Destination image whose base level receives the scaled source pixels.
@@ -346,7 +349,8 @@ namespace Elixir
         /**
          * @brief Blits the base level into dst.
          *
-         * Images must already use transfer layouts and usages.
+         * The source needs TransferSrc usage and the destination needs TransferDst usage.
+         * Each image needs the matching transfer layout or General.
          *
          * @param cmd Recording command buffer that receives the blit.
          * @param dst Destination image whose base level receives the scaled source pixels.
@@ -356,7 +360,8 @@ namespace Elixir
         /**
          * @brief Blits between base-level extents without resizing either image.
          *
-         * Transfer layouts are required.
+         * The source needs TransferSrc usage and the destination needs TransferDst usage.
+         * Each image needs the matching transfer layout or General.
          *
          * @param cmd Recording command buffer that receives the blit.
          * @param dst Destination image that receives the scaled source pixels.
@@ -375,7 +380,8 @@ namespace Elixir
         /**
          * @brief Blits between base-level extents without resizing either image.
          *
-         * Transfer layouts are required.
+         * The source needs TransferSrc usage and the destination needs TransferDst usage.
+         * Each image needs the matching transfer layout or General.
          *
          * @param cmd Recording command buffer that receives the blit.
          * @param dst Destination image that receives the scaled source pixels.
@@ -394,7 +400,8 @@ namespace Elixir
         /**
          * @brief Blits between base-level extents without resizing either image.
          *
-         * Transfer layouts are required.
+         * The source needs TransferSrc usage and the destination needs TransferDst usage.
+         * Each image needs the matching transfer layout or General.
          *
          * @param cmd Recording command buffer that receives the blit.
          * @param dst Destination image that receives the scaled source pixels.
@@ -413,7 +420,8 @@ namespace Elixir
         /**
          * @brief Blits between base-level extents without resizing either image.
          *
-         * Transfer layouts are required.
+         * The source needs TransferSrc usage and the destination needs TransferDst usage.
+         * Each image needs the matching transfer layout or General.
          *
          * @param cmd Recording command buffer that receives the blit.
          * @param dst Destination image that receives the scaled source pixels.

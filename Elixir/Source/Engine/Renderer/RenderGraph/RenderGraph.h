@@ -113,9 +113,9 @@ namespace Elixir::Renderer
          * @brief Records the barriers and callback of each retained pass, sequentially.
          *
          * Each call records the passes again. A callback that cannot record its pass does
-         * not stop the remaining callbacks. A pass whose render target lost its storage logs
-         * an error and does not execute. A null command buffer logs an error and records
-         * nothing. The caller submits the command buffer.
+         * not stop the remaining callbacks. A pass whose render target or depth-stencil
+         * target lost its storage logs an error and does not execute. A null command buffer
+         * logs an error and records nothing. The caller submits the command buffer.
          *
          * @param cmd Command buffer that records every pass.
          * @pre The command buffer is recording, outside BeginRendering and EndRendering.
@@ -194,10 +194,10 @@ namespace Elixir::Renderer
         void RecordBarriers(CommandBuffer& cmd, const SRGPass& pass) const;
 
         /**
-         * @brief Begins rendering to the render target of a pass, over the whole image.
+         * @brief Begins rendering to the targets of a pass, over the whole image.
          * @param cmd Command buffer that records the pass.
          * @param pass Pass that declares a render target.
-         * @return False after logging an error when the render target has no storage.
+         * @return False after logging an error when a target has no storage.
          */
         bool BeginRendering(CommandBuffer& cmd, const SRGPass& pass) const;
 

@@ -77,6 +77,17 @@ namespace Elixir::Renderer
 
             return allowed & access;
         }
+
+        /**
+         * @brief Checks that rendering to one mip level and layer covers the whole image.
+         * @param image Image used as a target.
+         */
+        bool HasSingleSubresource(const Image& image)
+        {
+            return image.GetMipLevels() == 1 &&
+                image.GetArrayLayers() == 1 &&
+                image.GetExtent().Depth == 1;
+        }
     }
 
     ValidationFlag RenderGraphValidator::s_Flag("RenderGraph.Validation");
@@ -199,14 +210,50 @@ namespace Elixir::Renderer
         if (!ValidateImageAccess(pass, name, image, EResourceAccess::RenderTarget))
             return false;
 
-        if (image.GetMipLevels() == 1 &&
-            image.GetArrayLayers() == 1 &&
-            image.GetExtent().Depth == 1)
+        if (HasSingleSubresource(image))
             return true;
 
         EE_CORE_ERROR(
             "Render graph: Pass '{}' renders to image '{}', which has several mip levels, "
             "array layers, or depth slices.",
+            pass,
+            name
+        )
+        return false;
+    }
+
+    bool RenderGraphValidator::ValidateDepthStencilRenderTarget(
+        const std::string_view pass,
+        const std::string_view name,
+        const Image& image,
+        const Image& renderTarget
+    )
+    {
+        if (!IsEnabled())
+            return true;
+
+        if (!ValidateImageAccess(pass, name, image, EResourceAccess::DepthStencilWrite))
+            return false;
+
+        if (!HasSingleSubresource(image))
+        {
+            EE_CORE_ERROR(
+                "Render graph: Pass '{}' tests depth in image '{}', which has several mip "
+                "levels, array layers, or depth slices.",
+                pass,
+                name
+            )
+            return false;
+        }
+
+        const auto extent = image.GetExtent();
+        const auto targetExtent = renderTarget.GetExtent();
+        if (extent.Width == targetExtent.Width && extent.Height == targetExtent.Height)
+            return true;
+
+        EE_CORE_ERROR(
+            "Render graph: Pass '{}' uses depth-stencil target '{}', whose size differs from "
+            "the render target.",
             pass,
             name
         )
@@ -250,6 +297,10 @@ namespace Elixir::Renderer
 
         const auto& target = pass.Parameters.RenderTarget;
         if (target && target->Image.Index == handle.Index)
+            return true;
+
+        const auto& depth = pass.Parameters.DepthStencil;
+        if (depth && depth->Image.Index == handle.Index)
             return true;
 
         EE_CORE_ERROR(

@@ -1117,7 +1117,9 @@ namespace Elixir
         CommandUtils::CopyImageToImage(
             m_MainCommandBuffer->GetVulkanCommandBuffer(),
             TryToGetVulkanImage(m_RenderTarget.get())->GetVulkanImage(),
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
             swapchain.Image,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             GetExtent3D(m_RenderTarget->GetExtent()),
             GetExtent3D(m_SwapchainExtent)
         );

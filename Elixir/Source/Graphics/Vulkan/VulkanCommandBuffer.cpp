@@ -216,7 +216,8 @@ namespace Elixir::Vulkan
         {
             depthStencilInfo = Initializers::DepthStencilAttachmentInfo(
                 info.DepthStencilAttachment,
-                info.DepthClearValue
+                info.DepthLoadAction,
+                info.ClearDepth
             );
         }
 

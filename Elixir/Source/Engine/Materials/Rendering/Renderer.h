@@ -14,6 +14,7 @@ namespace Elixir
 }
 
 namespace Elixir::Materials { struct SMaterialSystemConfig; }
+namespace Elixir::Renderer { class RenderGraphBuilder; }
 
 namespace Elixir::Materials::Rendering
 {
@@ -337,7 +338,7 @@ namespace Elixir::Materials::Rendering
         struct SFrameSlot
         {
             Ref<DynamicStorageBuffer> MaterialBuffer;
-            Ref<Image> SceneColor;
+            Ref<Image> SceneColorCopy;
         };
 
         struct SBatchKey
@@ -374,13 +375,25 @@ namespace Elixir::Materials::Rendering
          * @brief Reports whether a draw samples a copy of its background.
          * @param item Prepared draw and compiled material.
          */
-        static bool RequiresSceneColor(const SPreparedRenderItem& item);
+        static bool RequiresSceneColorCopy(const SPreparedRenderItem& item);
 
         /**
-         * Copies the current color target into a sampled image owned by the active frame
-         * slot.
+         * @brief Creates or reuses the scene color copy of the active frame slot.
+         * @return False after logging an error when the color target cannot be copied.
          */
-        bool CaptureSceneColor(const Ref<CommandBuffer>& cmd);
+        bool PrepareSceneColorCopy();
+
+        /**
+         * @brief Adds the passes that draw every scene, in order.
+         * @param builder Builder that receives the passes. Execute its graph in this frame.
+         * @param scenes Scenes with prepared material indices.
+         * @param result Receives the recorded batches and draws while the graph executes.
+         */
+        void AddPasses(
+            Elixir::Renderer::RenderGraphBuilder& builder,
+            std::span<const SPreparedRenderScene> scenes,
+            SRenderResult& result
+        );
 
         /** Prepares a shader and graphics pipeline for a material pass. */
         std::optional<SPreparedPass> PreparePass(const SPassRequest& request);

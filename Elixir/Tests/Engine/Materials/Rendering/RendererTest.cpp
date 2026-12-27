@@ -35,15 +35,15 @@ namespace
 TEST(RendererTest, MapsParticlePassesToMaterialUsages)
 {
     EXPECT_EQ(
-        Renderer::GetUsage(EMaterialPass::ParticleSprite),
+        Rendering::Renderer::GetUsage(EMaterialPass::ParticleSprite),
         EMaterialUsage::Particle
     );
     EXPECT_EQ(
-        Renderer::GetUsage(EMaterialPass::ParticleRibbon),
+        Rendering::Renderer::GetUsage(EMaterialPass::ParticleRibbon),
         EMaterialUsage::Particle
     );
     EXPECT_EQ(
-        Renderer::GetUsage(EMaterialPass::ParticleMesh),
+        Rendering::Renderer::GetUsage(EMaterialPass::ParticleMesh),
         EMaterialUsage::Particle
     );
 }

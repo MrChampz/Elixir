@@ -215,7 +215,9 @@ namespace Elixir::Vulkan
             CommandUtils::CopyImageToImage(
                 vkCmd->GetVulkanCommandBuffer(),
                 m_Image,
+                Converters::GetImageLayout(m_Layout),
                 target,
+                Converters::GetImageLayout(dst->GetLayout()),
                 Converters::GetExtent3D(srcExtent),
                 Converters::GetExtent3D(dstExtent),
                 Converters::GetImageAspect(aspect),
@@ -293,7 +295,9 @@ namespace Elixir::Vulkan
             CommandUtils::CopyImageToImage(
                 vkCmd->GetVulkanCommandBuffer(),
                 m_Image,
+                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                 m_Image,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                 Converters::GetExtent3D(GetMipExtent(level - 1)),
                 Converters::GetExtent3D(GetMipExtent(level)),
                 aspect,

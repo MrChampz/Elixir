@@ -1,0 +1,448 @@
+#include <gtest/gtest.h>
+using namespace testing;
+
+#include <Engine/Camera/Camera.h>
+#include <Engine/Graphics/CommandBuffer.h>
+#include <Engine/Graphics/Shader/ShaderLoader.h>
+#include <Engine/Materials/MaterialSystem.h>
+#include <Engine/Materials/Nodes/Constant.h>
+#include <Engine/Mesh/GeometryPool.h>
+#include <Engine/Mesh/StaticMeshRenderer.h>
+#include <Graphics/Vulkan/VulkanBuffer.h>
+#include <Graphics/Vulkan/VulkanCommandBuffer.h>
+#include <Graphics/Vulkan/VulkanImage.h>
+
+#include "HostReadback.h"
+#include "ValidationErrors.h"
+#include "VulkanTestContext.h"
+
+using namespace Elixir::Vulkan;
+
+namespace
+{
+    constexpr uint32_t TargetSize = 16;
+
+    using Pixel = std::array<uint8_t, 4>;
+
+    /** @brief Maps the pixels of the target to world units and depth to negative Z. */
+    class PixelCamera final : public Camera
+    {
+    public:
+        PixelCamera()
+        {
+            m_Position = { 0.0f, 0.0f, 10.0f };
+            RecalculateProjectionMatrix();
+        }
+
+        EProjectionType GetProjectionType() const override
+        {
+            return EProjectionType::Orthographic;
+        }
+
+    protected:
+        /** @brief Keeps the view fixed, because the position only affects lighting. */
+        void RecalculateViewMatrix() override {}
+
+        /** @brief Maps pixel (0, 0) to the first corner and Z in [-1, 0] to depth. */
+        void RecalculateProjectionMatrix() override
+        {
+            constexpr auto scale = 2.0f / TargetSize;
+            m_ProjectionMatrix = glm::mat4(
+                scale, 0.0f, 0.0f, 0.0f,
+                0.0f, scale, 0.0f, 0.0f,
+                0.0f, 0.0f, -1.0f, 0.0f,
+                -1.0f, -1.0f, 0.0f, 1.0f
+            );
+            RecalculateViewProjectionMatrix();
+        }
+    };
+
+    /** @brief Describes a rectangle that faces the camera. */
+    struct SRectangle
+    {
+        /** First covered pixel. */
+        glm::vec2 Min;
+
+        /** Pixel after the last covered one. */
+        glm::vec2 Max;
+
+        /** Depth in [0, 1]. Smaller values are closer to the camera. */
+        float Depth = 0.0f;
+
+        Ref<Material> Material;
+    };
+
+    /**
+     * @brief Creates a surface material with constant colors.
+     * @param model Shading model of the material.
+     * @param blend Blend mode of the material.
+     * @param color Linear base color, with the opacity in the last channel.
+     * @param emissive Linear emitted color.
+     */
+    Ref<Material> CreateMaterial(
+        const EMaterialShadingModel model,
+        const EMaterialBlendMode blend,
+        const glm::vec4& color,
+        const glm::vec3& emissive = glm::vec3(0.0f)
+    )
+    {
+        using Nodes::Constant;
+
+        MaterialGraph graph;
+        const auto setChannel = [&graph](
+            const EMaterialChannel channel,
+            const glm::vec4& value,
+            const EMaterialValueType type
+        )
+        {
+            graph.SetChannel(channel, graph.AddNode<Constant>(value, type));
+        };
+        setChannel(EMaterialChannel::BaseColor, color, EMaterialValueType::Float3);
+        setChannel(
+            EMaterialChannel::Opacity,
+            glm::vec4(color.a),
+            EMaterialValueType::Float
+        );
+        setChannel(
+            EMaterialChannel::Emissive,
+            glm::vec4(emissive, 0.0f),
+            EMaterialValueType::Float3
+        );
+        if (model == EMaterialShadingModel::Transmission)
+        {
+            setChannel(
+                EMaterialChannel::Transmission,
+                glm::vec4(1.0f),
+                EMaterialValueType::Float
+            );
+        }
+
+        const auto material = CreateRef<Material>("Test", EMaterialUsage::Surface);
+        material->SetGraph(std::move(graph));
+        material->SetShadingModel(model);
+        material->SetBlendMode(blend);
+        material->SetDoubleSided(true);
+        return material;
+    }
+
+    /**
+     * @brief Creates one mesh with a section for each rectangle.
+     * @param pool Pool that stores the geometry.
+     * @param rectangles Rectangles to draw.
+     */
+    Ref<StaticMesh> CreateMesh(GeometryPool& pool, const std::vector<SRectangle>& rectangles)
+    {
+        SStaticMeshData data;
+        data.Indices = { 0, 1, 2, 2, 1, 3 };
+
+        for (const auto& [min, max, depth, material] : rectangles)
+        {
+            data.Sections.push_back({
+                .IndexCount = 6,
+                .VertexOffset = (uint32_t)data.Vertices.size(),
+                .MaterialIndex = (uint32_t)data.Materials.size(),
+                .LocalBounds = { glm::vec3(min, -depth), glm::vec3(max, -depth) }
+            });
+            data.Materials.push_back(material);
+
+            const std::array corners{
+                min,
+                glm::vec2(max.x, min.y),
+                glm::vec2(min.x, max.y),
+                max
+            };
+            for (const auto& corner : corners)
+            {
+                data.Vertices.push_back({
+                    .Position = glm::vec3(corner, -depth),
+                    .Normal = glm::vec3(0.0f, 0.0f, 1.0f)
+                });
+            }
+        }
+
+        return StaticMesh::Create(
+            "Rectangles",
+            pool.Upload(data),
+            data.Sections,
+            data.Materials,
+            { glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(TargetSize, TargetSize, 0.0f) }
+        );
+    }
+
+    /**
+     * @brief Creates lighting that adds nothing, so only the tested colors remain.
+     * @param context Graphics context that owns the textures.
+     */
+    SMeshLighting CreateBlackLighting(const VulkanGraphicsContext* context)
+    {
+        constexpr uint32_t black = 0xff000000;
+        const auto texture = Texture2D::Create(
+            context,
+            EImageFormat::R8G8B8A8_UNORM,
+            1,
+            1,
+            &black
+        );
+        return {
+            .Environment = {
+                .Environment = texture,
+                .Irradiance = texture,
+                .Prefiltered = texture,
+                .Sampler = Sampler::Create(context, {}),
+                .Intensity = 0.0f
+            },
+            .DirectionalLightIntensity = 0.0f
+        };
+    }
+
+    /**
+     * @brief Copies an RGBA8 image to the CPU.
+     * @param context Graphics context that owns the image.
+     * @param image Image with TransferSrc usage and General layout.
+     */
+    std::vector<Pixel> ReadPixels(
+        const VulkanGraphicsContext* context,
+        const Ref<Image>& image
+    )
+    {
+        std::vector<Pixel> pixels(TargetSize * TargetSize);
+        const auto size = pixels.size() * sizeof(Pixel);
+
+        auto info = StagingBuffer::CreateBufferInfo(size, nullptr);
+        info.Usage = EBufferUsage::TransferDst;
+        const Ref<StagingBuffer> readback = CreateRef<VulkanStagingBuffer>(context, info);
+
+        const auto copy = [&]
+        {
+            const auto cmd = context->GetPrimaryCommandBuffer();
+            cmd->Begin();
+            image->Barrier(cmd.get());
+
+            VkBufferImageCopy region{};
+            region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+            region.imageExtent = { TargetSize, TargetSize, 1 };
+            vkCmdCopyImageToBuffer(
+                static_cast<VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
+                TryToGetVulkanImageHandle(image.get()),
+                VK_IMAGE_LAYOUT_GENERAL,
+                static_cast<const VulkanStagingBuffer*>(readback.get())->GetVulkanBuffer(),
+                1,
+                &region
+            );
+            MakeCopiesVisibleToHost(cmd);
+            cmd->Flush();
+        };
+        EXPECT_TRUE(context->RunRenderTaskAndWait(copy));
+
+        std::memcpy(pixels.data(), readback->Map(), size);
+        readback->Unmap();
+        return pixels;
+    }
+
+    /**
+     * @brief Creates a blue color target, so tests notice when its contents are lost.
+     * @param context Graphics context that owns the image.
+     * @param layout Layout of the image.
+     */
+    Ref<Image> CreateColorTarget(
+        const VulkanGraphicsContext* context,
+        const EImageLayout layout = EImageLayout::General
+    )
+    {
+        const std::vector<uint32_t> texels(TargetSize * TargetSize, 0xff660000);
+        return Image::Create(context, {
+            .Width = TargetSize,
+            .Height = TargetSize,
+            .Type = EImageType::_2D,
+            .Format = EImageFormat::R8G8B8A8_UNORM,
+            .Usage = EImageUsage::ColorAttachment | EImageUsage::TransferSrc,
+            .InitialLayout = layout,
+            .InitialData = texels.data()
+        });
+    }
+
+    /**
+     * @brief Creates a depth target with the format of the graphics context.
+     * @param context Graphics context that owns the image.
+     */
+    Ref<Image> CreateDepthTarget(const VulkanGraphicsContext* context)
+    {
+        return Image::Create(context, {
+            .Width = TargetSize,
+            .Height = TargetSize,
+            .Type = EImageType::_2D,
+            .Format = context->GetDepthStencilRenderTarget()->GetFormat(),
+            .Usage = EImageUsage::DepthStencilAttachment,
+            .InitialLayout = EImageLayout::DepthAttachment
+        });
+    }
+
+    /** @brief Creates opaque, transmissive, and translucent rectangles that overlap. */
+    std::vector<SRectangle> CreateLayers()
+    {
+        using enum EMaterialBlendMode;
+        using enum EMaterialShadingModel;
+
+        // The draw order differs from the depth order to test the sorting.
+        return {
+            {
+                { 6, 0 }, { 16, 12 }, 0.3f,
+                CreateMaterial(
+                    Transmission,
+                    Opaque,
+                    { 0.5f, 0.9f, 0.9f, 1.0f },
+                    { 0.1f, 0.0f, 0.0f }
+                )
+            },
+            {
+                { 4, 6 }, { 10, 16 }, 0.4f,
+                CreateMaterial(Unlit, Translucent, { 0.0f, 1.0f, 0.0f, 0.5f })
+            },
+            {
+                { 2, 2 }, { 14, 14 }, 0.5f,
+                CreateMaterial(
+                    Transmission,
+                    Opaque,
+                    { 0.9f, 0.5f, 0.9f, 1.0f },
+                    { 0.0f, 0.0f, 0.1f }
+                )
+            },
+            {
+                { 0, 0 }, { 8, 16 }, 0.6f,
+                CreateMaterial(Unlit, Opaque, { 0.8f, 0.2f, 0.1f, 1.0f })
+            },
+            {
+                { 12, 0 }, { 16, 4 }, 0.1f,
+                CreateMaterial(Unlit, Opaque, { 0.1f, 0.6f, 0.1f, 1.0f })
+            }
+        };
+    }
+
+    /** @brief Expects one pixel of the target to have a color. */
+    struct SExpectedPixel
+    {
+        /** Layers that the pixel shows. */
+        const char* Name;
+        uint32_t X;
+        uint32_t Y;
+        std::array<int, 4> Color;
+    };
+
+    /** @brief Renders the overlapping layers through the material system. */
+    class LayerScene final
+    {
+    public:
+        /**
+         * @brief Uploads the layers.
+         * @param context Graphics context that renders them.
+         */
+        explicit LayerScene(VulkanGraphicsContext* context)
+          : m_Context(context),
+            m_Loader(context),
+            m_Materials(
+                context,
+                {},
+                &m_Loader,
+                CreateColorTarget(context),
+                CreateDepthTarget(context)
+            ),
+            m_Pool(*context, { .VertexCapacity = 64, .IndexCapacity = 64 }),
+            m_Renderer(*context, m_Materials, m_Pool),
+            m_Mesh(CreateMesh(m_Pool, CreateLayers())),
+            m_Lighting(CreateBlackLighting(context)) {}
+
+        /**
+         * @brief Renders one frame and waits for the GPU.
+         * @param color Color target of the frame.
+         */
+        SRenderResult Render(const Ref<Image>& color)
+        {
+            EXPECT_TRUE(m_Materials.SetRenderTargets(color, CreateDepthTarget(m_Context)));
+
+            SRenderResult result;
+            m_Context->RenderFrame([&]
+            {
+                m_Materials.BeginFrame();
+                m_Renderer.BeginFrame(PixelCamera(), m_Lighting);
+                EXPECT_TRUE(m_Renderer.Render(m_Mesh));
+                m_Renderer.EndFrame();
+                result = m_Materials.RenderFrame();
+            });
+            EXPECT_TRUE(m_Context->RunRenderTaskAndWait([] {}));
+            m_Context->WaitDeviceIdle();
+            return result;
+        }
+
+    private:
+        VulkanGraphicsContext* m_Context;
+        ShaderLoader m_Loader;
+        MaterialSystem m_Materials;
+        GeometryPool m_Pool;
+        StaticMeshRenderer m_Renderer;
+        Ref<StaticMesh> m_Mesh;
+        SMeshLighting m_Lighting;
+    };
+
+    /**
+     * @brief Compares some pixels, with a tolerance for rounding on different GPUs.
+     * @param pixels Every pixel of the target.
+     * @param expectedPixels Pixels to compare.
+     */
+    void ExpectPixels(
+        const std::vector<Pixel>& pixels,
+        const std::span<const SExpectedPixel> expectedPixels
+    )
+    {
+        for (const auto& [name, x, y, color] : expectedPixels)
+        {
+            SCOPED_TRACE(name);
+            for (size_t channel = 0; channel < color.size(); ++channel)
+                EXPECT_NEAR(pixels[y * TargetSize + x][channel], color[channel], 2);
+        }
+    }
+}
+
+TEST(VulkanMaterialRendererTest, TransmissionShowsTheLayersBehindIt)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+    LayerScene scene(context);
+
+    constexpr std::array expectedPixels{
+        SExpectedPixel{ "Opaque", 0, 0, { 204, 51, 26, 255 } },
+        SExpectedPixel{ "Earlier contents", 15, 15, { 0, 0, 102, 255 } },
+        SExpectedPixel{ "Closer opaque", 13, 3, { 26, 153, 26, 255 } },
+        SExpectedPixel{ "Far transmission", 3, 3, { 92, 13, 37, 255 } },
+        SExpectedPixel{ "Near transmission", 15, 8, { 26, 0, 46, 255 } },
+        SExpectedPixel{ "Both transmissions", 11, 8, { 26, 0, 32, 255 } },
+        SExpectedPixel{ "Translucent over far transmission", 5, 8, { 46, 134, 19, 255 } },
+        SExpectedPixel{ "Every layer", 7, 8, { 37, 60, 9, 255 } }
+    };
+
+    // Later frames reuse the scene color images of earlier frames.
+    for (int frame = 0; frame < 4; ++frame)
+    {
+        SCOPED_TRACE(std::format("Frame {}", frame));
+        const auto color = CreateColorTarget(context);
+        const auto result = scene.Render(color);
+        EXPECT_EQ(result.MaterialCount, 5u);
+        EXPECT_EQ(result.BatchCount, 5u);
+        EXPECT_EQ(result.DrawCount, 5u);
+        EXPECT_EQ(color->GetLayout(), EImageLayout::General);
+        ExpectPixels(ReadPixels(context, color), expectedPixels);
+    }
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
+TEST(VulkanMaterialRendererTest, SkipsTransmissionWhenTheTargetCannotBeCopied)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+    LayerScene scene(context);
+
+    const auto color = CreateColorTarget(context, EImageLayout::ColorAttachment);
+    const auto result = scene.Render(color);
+    EXPECT_EQ(result.MaterialCount, 5u);
+    EXPECT_EQ(result.DrawCount, 3u);
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
