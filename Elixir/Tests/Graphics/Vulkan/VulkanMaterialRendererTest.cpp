@@ -260,7 +260,7 @@ namespace
             .Height = TargetSize,
             .Type = EImageType::_2D,
             .Format = EImageFormat::R8G8B8A8_UNORM,
-            .Usage = EImageUsage::ColorAttachment | EImageUsage::TransferSrc,
+            .Usage = EImageUsage::RenderTarget | EImageUsage::TransferSrc,
             .InitialLayout = layout,
             .InitialData = texels.data()
         });
@@ -277,8 +277,8 @@ namespace
             .Height = TargetSize,
             .Type = EImageType::_2D,
             .Format = context->GetDepthStencilRenderTarget()->GetFormat(),
-            .Usage = EImageUsage::DepthStencilAttachment,
-            .InitialLayout = EImageLayout::DepthAttachment
+            .Usage = EImageUsage::DepthStencil,
+            .InitialLayout = EImageLayout::DepthWrite
         });
     }
 
@@ -465,7 +465,7 @@ TEST(VulkanMaterialRendererTest, SkipsTransmissionWhenTheTargetCannotBeCopied)
     ValidationErrors errors(*context);
     LayerScene scene(context);
 
-    const auto color = CreateColorTarget(context, 102, EImageLayout::ColorAttachment);
+    const auto color = CreateColorTarget(context, 102, EImageLayout::RenderTarget);
     const auto result = scene.Render(color);
     EXPECT_EQ(result.MaterialCount, 5u);
     EXPECT_EQ(result.DrawCount, 3u);

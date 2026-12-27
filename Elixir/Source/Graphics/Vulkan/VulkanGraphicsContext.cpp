@@ -995,7 +995,7 @@ namespace Elixir
             .Height = m_SwapchainExtent.Height,
             .Type = EImageType::_2D,
             .Format = EImageFormat::R8G8B8A8_SRGB,
-            .Usage = EImageUsage::ColorAttachment | EImageUsage::TransferSrc |
+            .Usage = EImageUsage::RenderTarget | EImageUsage::TransferSrc |
                 EImageUsage::TransferDst,
             .InitialLayout = EImageLayout::General,
         };
@@ -1006,9 +1006,9 @@ namespace Elixir
             .Height = m_SwapchainExtent.Height,
             .Type = EImageType::_2D,
             .Format = EImageFormat::D32_SFLOAT,
-            .Usage = EImageUsage::Sampled | EImageUsage::DepthStencilAttachment |
+            .Usage = EImageUsage::Sampled | EImageUsage::DepthStencil |
                 EImageUsage::TransferSrc | EImageUsage::TransferDst,
-            .InitialLayout = EImageLayout::DepthAttachment,
+            .InitialLayout = EImageLayout::DepthWrite,
         };
         m_DepthStencilRenderTarget = Image::Create(this, depthInfo);
     }

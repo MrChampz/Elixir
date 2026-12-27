@@ -108,7 +108,7 @@ TEST(VulkanPostProcessorTest, AppliesBloomAndToneMapping)
         .Width = TargetSize,
         .Height = TargetSize,
         .Format = EImageFormat::R8G8B8A8_SRGB,
-        .Usage = EImageUsage::ColorAttachment | EImageUsage::TransferSrc,
+        .Usage = EImageUsage::RenderTarget | EImageUsage::TransferSrc,
         .InitialLayout = EImageLayout::General
     });
     ASSERT_TRUE(scene && target);
@@ -158,7 +158,7 @@ TEST(VulkanPostProcessorTest, IgnoresMissingTargets)
         .Width = TargetSize,
         .Height = TargetSize,
         .Format = EImageFormat::R8G8B8A8_SRGB,
-        .Usage = EImageUsage::ColorAttachment | EImageUsage::Sampled,
+        .Usage = EImageUsage::RenderTarget | EImageUsage::Sampled,
         .InitialLayout = EImageLayout::General
     });
     ASSERT_TRUE(image);

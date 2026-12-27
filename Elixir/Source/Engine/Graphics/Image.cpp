@@ -310,10 +310,10 @@ namespace Elixir
             return nullptr;
         }
 
-        if ((info.Usage & EImageUsage::DepthStencilAttachment) &&
+        if ((info.Usage & EImageUsage::DepthStencil) &&
             Utils::CalculateImageAspect(info.Format) == EImageAspect::Color)
         {
-            EE_CORE_ERROR("A depth/stencil attachment requires a depth format.")
+            EE_CORE_ERROR("A depth-stencil target requires a depth format.")
             return nullptr;
         }
 

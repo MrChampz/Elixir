@@ -29,7 +29,7 @@ namespace Elixir::Vulkan
         );
         ~VulkanCommandBuffer() override;
 
-        void Begin(const SRenderingInfo& info = {}) override;
+        void Begin() override;
         void End() override;
 
         void Reset() override;
@@ -147,7 +147,6 @@ namespace Elixir::Vulkan
 
       private:
         bool m_Ended;
-        SRenderingInfo m_RenderingInfo;
 
         VkCommandPool m_CommandPool;
         VkCommandBuffer m_CommandBuffer;

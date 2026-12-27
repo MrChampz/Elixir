@@ -69,22 +69,22 @@ class VulkanImageTest : public testing::Test
 
 GraphicsContext* VulkanImageTest::Context = nullptr;
 
-TEST_F(VulkanImageTest, MaterialRendererAcceptsIndependentMatchingAttachments)
+TEST_F(VulkanImageTest, MaterialRendererAcceptsIndependentMatchingRenderTargets)
 {
     const auto color = Image::Create(Context, {
         .Width = 96, .Height = 48, .Format = EImageFormat::R16G16B16A16_SFLOAT,
-        .Usage = EImageUsage::ColorAttachment | EImageUsage::Sampled,
+        .Usage = EImageUsage::RenderTarget | EImageUsage::Sampled,
         .InitialLayout = EImageLayout::General,
     });
     const auto depth = Image::Create(Context, {
         .Width = 96, .Height = 48, .Format = EImageFormat::D32_SFLOAT,
-        .Usage = EImageUsage::DepthStencilAttachment,
-        .InitialLayout = EImageLayout::DepthAttachment,
+        .Usage = EImageUsage::DepthStencil,
+        .InitialLayout = EImageLayout::DepthWrite,
     });
     const auto mismatchedDepth = Image::Create(Context, {
         .Width = 48, .Height = 48, .Format = EImageFormat::D32_SFLOAT,
-        .Usage = EImageUsage::DepthStencilAttachment,
-        .InitialLayout = EImageLayout::DepthAttachment,
+        .Usage = EImageUsage::DepthStencil,
+        .InitialLayout = EImageLayout::DepthWrite,
     });
     ASSERT_TRUE(color && depth && mismatchedDepth);
     Materials::Rendering::Renderer renderer(Context, 8, color);
@@ -130,8 +130,8 @@ TEST_F(VulkanImageTest, DepthImagesUseTheSameBackend)
         const bool stencil = format == EImageFormat::D32_SFLOAT_S8_UINT;
         SImageCreateInfo info{
             .Width = 64, .Height = 32, .Format = format,
-            .Usage = EImageUsage::Sampled | EImageUsage::DepthStencilAttachment,
-            .InitialLayout = stencil ? EImageLayout::DepthStencilAttachment : EImageLayout::DepthAttachment
+            .Usage = EImageUsage::Sampled | EImageUsage::DepthStencil,
+            .InitialLayout = stencil ? EImageLayout::DepthStencilWrite : EImageLayout::DepthWrite
         };
         const auto image = Image::Create(Context, info);
         ASSERT_NE(TryToGetVulkanImage(image.get()), nullptr);
@@ -141,7 +141,7 @@ TEST_F(VulkanImageTest, DepthImagesUseTheSameBackend)
     }
 }
 
-TEST_F(VulkanImageTest, DepthImagesWithoutAttachmentUsageAreUploadedWithoutValidationErrors)
+TEST_F(VulkanImageTest, DepthImagesWithoutDepthStencilUsageAreUploadedWithoutValidationErrors)
 {
     const auto instance = static_cast<VulkanGraphicsContext*>(Context)->GetInstance();
     const auto createMessenger = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(
@@ -209,13 +209,13 @@ TEST_F(VulkanImageTest, DepthImagesWithoutAttachmentUsageAreUploadedWithoutValid
         ADD_FAILURE() << error;
 }
 
-TEST_F(VulkanImageTest, ColorFormatsCannotBeDepthStencilAttachments)
+TEST_F(VulkanImageTest, ColorFormatsCannotBeDepthStencilTargets)
 {
     const auto image = Image::Create(
         Context,
         {
             .Width = 4, .Height = 4, .Format = EImageFormat::R8G8B8A8_UNORM,
-            .Usage = EImageUsage::DepthStencilAttachment,
+            .Usage = EImageUsage::DepthStencil,
         }
     );
     EXPECT_FALSE(image);
@@ -229,7 +229,7 @@ TEST_F(VulkanImageTest, DepthDataIsUploadedOnTheGraphicsQueue)
 
     const auto image = Image::Create(Context, {
         .Width = 16, .Height = 8, .Format = EImageFormat::D32_SFLOAT,
-        .Usage = EImageUsage::Sampled | EImageUsage::DepthStencilAttachment |
+        .Usage = EImageUsage::Sampled | EImageUsage::DepthStencil |
             EImageUsage::TransferSrc | EImageUsage::TransferDst,
         .InitialLayout = EImageLayout::ShaderReadOnly,
         .InitialData = depths.data(),
@@ -277,7 +277,7 @@ TEST_F(VulkanImageTest, GUICommandRetainsThePreviewImageDirectly)
     auto image = Image::Create(Context, {
         .Width = 64, .Height = 32, .Type = EImageType::_2D,
         .Format = EImageFormat::R16G16B16A16_SFLOAT,
-        .Usage = EImageUsage::Sampled | EImageUsage::ColorAttachment,
+        .Usage = EImageUsage::Sampled | EImageUsage::RenderTarget,
         .InitialLayout = EImageLayout::General,
     });
     ASSERT_TRUE(image);
@@ -303,8 +303,8 @@ TEST_F(VulkanImageTest, GUICommandRetainsThePreviewImageDirectly)
     batch.AddImage(Image::Create(Context, EImageFormat::R8G8B8A8_UNORM, 4), {}, {1, 1, 1, 1});
     batch.AddImage(Image::Create(Context, {
         .Width = 8, .Height = 8, .Format = EImageFormat::D32_SFLOAT,
-        .Usage = EImageUsage::Sampled | EImageUsage::DepthStencilAttachment,
-        .InitialLayout = EImageLayout::DepthAttachment,
+        .Usage = EImageUsage::Sampled | EImageUsage::DepthStencil,
+        .InitialLayout = EImageLayout::DepthWrite,
     }), {}, {1, 1, 1, 1});
     EXPECT_TRUE(batch.GetCommands().empty());
 }
@@ -343,15 +343,15 @@ TEST_F(VulkanImageTest, TextureAssetsAndDirectImagesShareOneDescriptorRegistrati
     EXPECT_EQ(pool->GetImageCount(), originalCount);
     pool->FlushDescriptors(); // Removed images must not remain in pending descriptor writes.
     EXPECT_FALSE(first->AddImage(nullptr).IsValid());
-    const auto attachmentOnly = Image::Create(Context, {
+    const auto renderTargetOnly = Image::Create(Context, {
         .Width = 8, .Height = 8, .Format = EImageFormat::R8G8B8A8_UNORM,
-        .Usage = EImageUsage::ColorAttachment,
+        .Usage = EImageUsage::RenderTarget,
         .InitialLayout = EImageLayout::General,
     });
-    ASSERT_TRUE(attachmentOnly && attachmentOnly->IsValid());
-    EXPECT_FALSE(first->AddImage(attachmentOnly).IsValid());
+    ASSERT_TRUE(renderTargetOnly && renderTargetOnly->IsValid());
+    EXPECT_FALSE(first->AddImage(renderTargetOnly).IsValid());
     batch.Clear();
-    batch.AddImage(attachmentOnly, {}, {1, 1, 1, 1});
+    batch.AddImage(renderTargetOnly, {}, {1, 1, 1, 1});
     EXPECT_TRUE(batch.GetCommands().empty());
 }
 

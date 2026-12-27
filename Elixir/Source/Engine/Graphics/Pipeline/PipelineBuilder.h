@@ -19,8 +19,8 @@ namespace Elixir
         void EnableAlphaBlendingMax();
         void DisableBlending();
         void DisableDepthTest();
-        void SetColorAttachmentFormat(EImageFormat format);
-        void SetDepthAttachmentFormat(EDepthStencilImageFormat format);
+        void SetRenderTargetFormat(EImageFormat format);
+        void SetDepthStencilFormat(EDepthStencilImageFormat format);
         void SetShader(const Ref<Shader>& shader);
         void SetBufferLayout(const BufferLayout& layout);
 
@@ -33,11 +33,11 @@ namespace Elixir
         SPipelineInputAssemblyInfo m_InputAssembly;
         SPipelineRasterizationInfo m_Rasterization;
         SPipelineMultisampleInfo m_Multisample;
-        SColorBlendAttachment m_ColorBlendAttachment;
+        SRenderTargetBlend m_RenderTargetBlend;
         SPipelineDepthStencilInfo m_DepthStencil;
 
-        EImageFormat m_ColorAttachmentFormat;
-        EDepthStencilImageFormat m_DepthAttachmentFormat;
+        EImageFormat m_RenderTargetFormat;
+        EDepthStencilImageFormat m_DepthStencilFormat;
 
         Ref<Shader> m_Shader;
         BufferLayout m_VertexBufferLayout;

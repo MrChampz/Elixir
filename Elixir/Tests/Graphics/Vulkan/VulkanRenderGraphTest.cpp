@@ -61,8 +61,8 @@ namespace
         builder.SetCullMode(ECullMode::None, EFrontFace::CounterClockwise);
         builder.SetMultisamplingNone();
         builder.DisableDepthTest();
-        builder.SetColorAttachmentFormat(EImageFormat::R8G8B8A8_UNORM);
-        builder.SetDepthAttachmentFormat(depthFormat);
+        builder.SetRenderTargetFormat(EImageFormat::R8G8B8A8_UNORM);
+        builder.SetDepthStencilFormat(depthFormat);
         builder.SetBufferLayout(BufferLayout({
             { { { EDataType::Float4, "Color" } }, EInputRate::Instance }
         }));
@@ -393,7 +393,7 @@ TEST(VulkanRenderGraphTest, SynchronizesARenderTargetWithACopy)
             .Height = 1,
             .Type = EImageType::_2D,
             .Format = EImageFormat::R8G8B8A8_UNORM,
-            .Usage = EImageUsage::ColorAttachment | EImageUsage::TransferSrc,
+            .Usage = EImageUsage::RenderTarget | EImageUsage::TransferSrc,
             .InitialLayout = EImageLayout::General
         });
         const Ref<Buffer> readback = CreateReadback(context, sizeof(uint32_t));
@@ -408,7 +408,7 @@ TEST(VulkanRenderGraphTest, SynchronizesARenderTargetWithACopy)
             "Draw",
             {
                 .Buffers = {{ vertexHandle, EResourceAccess::VertexBuffer }},
-                .Color = SRGColorRenderTarget{ imageHandle, ELoadAction::NoAction }
+                .RenderTarget = SRGRenderTarget{ imageHandle, ELoadAction::NoAction }
             },
             [&](const RenderGraphPassContext& pass)
             {
@@ -451,7 +451,7 @@ TEST(VulkanRenderGraphTest, ClearsAndLoadsARenderTarget)
             .Width = 1,
             .Height = 1,
             .Format = EImageFormat::R8G8B8A8_UNORM,
-            .Usage = EImageUsage::ColorAttachment | EImageUsage::TransferSrc,
+            .Usage = EImageUsage::RenderTarget | EImageUsage::TransferSrc,
             .InitialLayout = EImageLayout::General
         });
         const auto readback = CreateReadback(context, sizeof(uint32_t));
@@ -469,12 +469,12 @@ TEST(VulkanRenderGraphTest, ClearsAndLoadsARenderTarget)
         const auto drawNothing = [](const RenderGraphPassContext&) {};
         builder.AddPass(
             "Clear",
-            { .Color = SRGColorRenderTarget{ imageHandle, ELoadAction::Clear, color } },
+            { .RenderTarget = SRGRenderTarget{ imageHandle, ELoadAction::Clear, color } },
             drawNothing
         );
         builder.AddPass(
             "Load",
-            { .Color = SRGColorRenderTarget{ imageHandle, ELoadAction::Load } },
+            { .RenderTarget = SRGRenderTarget{ imageHandle, ELoadAction::Load } },
             drawNothing
         );
         AddCopyPass(builder, imageHandle, readbackHandle);
@@ -525,7 +525,7 @@ TEST(VulkanRenderGraphTest, ClearsDepthAndStencilTogether)
             .Height = 1,
             .Type = EImageType::_2D,
             .Format = EImageFormat::R8G8B8A8_UNORM,
-            .Usage = EImageUsage::ColorAttachment,
+            .Usage = EImageUsage::RenderTarget,
             .InitialLayout = EImageLayout::General
         });
         const auto depth = Image::Create(context, {
@@ -533,7 +533,7 @@ TEST(VulkanRenderGraphTest, ClearsDepthAndStencilTogether)
             .Height = 1,
             .Type = EImageType::_2D,
             .Format = EImageFormat::D32_SFLOAT_S8_UINT,
-            .Usage = EImageUsage::DepthStencilAttachment |
+            .Usage = EImageUsage::DepthStencil |
                 EImageUsage::TransferSrc | EImageUsage::TransferDst,
             .InitialLayout = EImageLayout::General
         });
@@ -572,8 +572,8 @@ TEST(VulkanRenderGraphTest, ClearsDepthAndStencilTogether)
             "Draw",
             {
                 .Buffers = {{ vertexHandle, EResourceAccess::VertexBuffer }},
-                .Color = SRGColorRenderTarget{ colorHandle, ELoadAction::NoAction },
-                .DepthStencil = SRGDepthStencilRenderTarget{
+                .RenderTarget = SRGRenderTarget{ colorHandle, ELoadAction::NoAction },
+                .DepthStencil = SRGDepthStencil{
                     depthHandle,
                     ELoadAction::Clear,
                     0.25f

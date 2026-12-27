@@ -49,8 +49,8 @@ namespace Elixir::Renderer
     /**
      * @brief Declares how a pass uses a registered image.
      *
-     * Declare the image that receives color output as SRGPassParameters::Color and the image
-     * used for depth testing as SRGPassParameters::DepthStencil.
+     * Declare the image that receives color output as SRGPassParameters::RenderTarget and the
+     * image used for depth testing as SRGPassParameters::DepthStencil.
      */
     struct SRGImageAccess
     {
@@ -70,7 +70,7 @@ namespace Elixir::Renderer
     };
 
     /** @brief Declares the image that receives the color output of a pass. */
-    struct SRGColorRenderTarget
+    struct SRGRenderTarget
     {
         /** Image with one mip level, one array layer, and a depth of one. */
         SRGImageHandle Image;
@@ -87,9 +87,9 @@ namespace Elixir::Renderer
     };
 
     /** @brief Declares the image that a pass uses for depth and stencil testing. */
-    struct SRGDepthStencilRenderTarget
+    struct SRGDepthStencil
     {
-        /** Image with one mip level, one array layer, and the size of the color target. */
+        /** Image with one mip level, one array layer, and the size of the render target. */
         SRGImageHandle Image;
 
         /**
@@ -112,13 +112,13 @@ namespace Elixir::Renderer
          * Optional color output. The graph begins rendering to it before the callback, with a
          * viewport and scissor that cover the image, and ends rendering afterwards.
          */
-        std::optional<SRGColorRenderTarget> Color;
+        std::optional<SRGRenderTarget> RenderTarget;
 
         /**
-         * Optional depth and stencil of the rendering that Color begins. Requires a color
-         * target. The graph treats it as written, even if the pass only tests it.
+         * Optional depth and stencil of the rendering that RenderTarget begins. Requires a
+         * render target. The graph treats it as written, even if the pass only tests it.
          */
-        std::optional<SRGDepthStencilRenderTarget> DepthStencil;
+        std::optional<SRGDepthStencil> DepthStencil;
     };
 
     /** @brief Orders the accesses to one resource before a pass executes. */

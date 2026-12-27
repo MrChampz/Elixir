@@ -35,8 +35,8 @@ namespace Elixir
         m_Multisample = info.Multisample;
         m_ColorBlend = info.ColorBlend;
         m_DepthStencil = info.DepthStencil;
-        m_ColorAttachmentFormat = info.ColorAttachmentFormat;
-        m_DepthAttachmentFormat = Converters::GetImageFormat(info.DepthAttachmentFormat);
+        m_RenderTargetFormat = info.RenderTargetFormat;
+        m_DepthStencilFormat = Converters::GetImageFormat(info.DepthStencilFormat);
         m_BufferLayout = info.VertexBufferLayout;
     }
 

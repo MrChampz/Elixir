@@ -27,9 +27,9 @@ namespace Elixir::Renderer
             { EResourceAccess::ShaderReadCompute, ReadableImageUsages },
             { EResourceAccess::ShaderWriteGraphics, EImageUsage::Storage },
             { EResourceAccess::ShaderWriteCompute, EImageUsage::Storage },
-            { EResourceAccess::RenderTarget, EImageUsage::ColorAttachment },
-            { EResourceAccess::DepthStencilRead, EImageUsage::DepthStencilAttachment },
-            { EResourceAccess::DepthStencilWrite, EImageUsage::DepthStencilAttachment },
+            { EResourceAccess::RenderTarget, EImageUsage::RenderTarget },
+            { EResourceAccess::DepthStencilRead, EImageUsage::DepthStencil },
+            { EResourceAccess::DepthStencilWrite, EImageUsage::DepthStencil },
             { EResourceAccess::TransferSrc, EImageUsage::TransferSrc },
             { EResourceAccess::TransferDst, EImageUsage::TransferDst }
         };
@@ -198,7 +198,7 @@ namespace Elixir::Renderer
         return false;
     }
 
-    bool RenderGraphValidator::ValidateColorRenderTarget(
+    bool RenderGraphValidator::ValidateRenderTarget(
         const std::string_view pass,
         const std::string_view name,
         const Image& image
@@ -222,11 +222,11 @@ namespace Elixir::Renderer
         return false;
     }
 
-    bool RenderGraphValidator::ValidateDepthStencilRenderTarget(
+    bool RenderGraphValidator::ValidateDepthStencil(
         const std::string_view pass,
         const std::string_view name,
         const Image& image,
-        const Image& colorTarget
+        const Image& renderTarget
     )
     {
         if (!IsEnabled())
@@ -247,13 +247,13 @@ namespace Elixir::Renderer
         }
 
         const auto extent = image.GetExtent();
-        const auto targetExtent = colorTarget.GetExtent();
+        const auto targetExtent = renderTarget.GetExtent();
         if (extent.Width == targetExtent.Width && extent.Height == targetExtent.Height)
             return true;
 
         EE_CORE_ERROR(
             "Render graph: Pass '{}' uses depth-stencil target '{}', whose size differs from "
-            "the color target.",
+            "the render target.",
             pass,
             name
         )
@@ -295,7 +295,7 @@ namespace Elixir::Renderer
                 return true;
         }
 
-        const auto& target = pass.Parameters.Color;
+        const auto& target = pass.Parameters.RenderTarget;
         if (target && target->Image.Index == handle.Index)
             return true;
 

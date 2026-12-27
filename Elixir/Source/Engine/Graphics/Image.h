@@ -11,10 +11,10 @@ namespace Elixir
     {
         Undefined,
 		General,
-		ColorAttachment,
-		DepthAttachment,
-		StencilAttachment,
-		DepthStencilAttachment,
+		RenderTarget,
+		DepthWrite,
+		StencilWrite,
+		DepthStencilWrite,
 		DepthReadOnly,
 		StencilReadOnly,
 		DepthStencilReadOnly,
@@ -31,8 +31,8 @@ namespace Elixir
 		TransferDst				= 0x00000002,
 		Sampled					= 0x00000004,
 		Storage					= 0x00000008,
-		ColorAttachment			= 0x00000010,
-		DepthStencilAttachment	= 0x00000020,
+		RenderTarget			= 0x00000010,
+		DepthStencil			= 0x00000020,
 		TransientAttachment		= 0x00000040,
 		InputAttachment			= 0x00000080
 	};

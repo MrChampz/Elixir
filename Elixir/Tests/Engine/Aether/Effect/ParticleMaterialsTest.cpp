@@ -143,11 +143,12 @@ TEST(ParticleMaterialsTest, AdditiveBlendPreservesBackgroundAndAlpha)
     PipelineBuilder builder;
     builder.EnableAdditiveBlending();
     const auto info = builder.GetCreateInfo();
-    EXPECT_TRUE(info.ColorBlend.Attachments.front().BlendEnable);
-    EXPECT_EQ(info.ColorBlend.Attachments.front().SrcColorBlendFactor, EBlendFactor::SrcAlpha);
-    EXPECT_EQ(info.ColorBlend.Attachments.front().DstColorBlendFactor, EBlendFactor::One);
-    EXPECT_EQ(info.ColorBlend.Attachments.front().SrcAlphaBlendFactor, EBlendFactor::Zero);
-    EXPECT_EQ(info.ColorBlend.Attachments.front().DstAlphaBlendFactor, EBlendFactor::One);
+    const auto& blend = info.ColorBlend.RenderTargets.front();
+    EXPECT_TRUE(blend.BlendEnable);
+    EXPECT_EQ(blend.SrcColorBlendFactor, EBlendFactor::SrcAlpha);
+    EXPECT_EQ(blend.DstColorBlendFactor, EBlendFactor::One);
+    EXPECT_EQ(blend.SrcAlphaBlendFactor, EBlendFactor::Zero);
+    EXPECT_EQ(blend.DstAlphaBlendFactor, EBlendFactor::One);
 }
 
 

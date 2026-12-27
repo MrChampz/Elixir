@@ -74,13 +74,13 @@ namespace Elixir::Renderer
             EE_PROFILE_ZONE_SCOPED_TRANSIENT(pass.Name.c_str())
             RecordBarriers(*cmd, pass);
 
-            const auto hasColorTarget = pass.Parameters.Color.has_value();
-            if (hasColorTarget && !BeginRendering(*cmd, pass))
+            const auto hasRenderTarget = pass.Parameters.RenderTarget.has_value();
+            if (hasRenderTarget && !BeginRendering(*cmd, pass))
                 continue;
 
             pass.Execute(RenderGraphPassContext(*this, pass, cmd));
 
-            if (hasColorTarget)
+            if (hasRenderTarget)
                 cmd->EndRendering();
         }
     }
@@ -115,7 +115,7 @@ namespace Elixir::Renderer
 
     bool RenderGraph::BeginRendering(CommandBuffer& cmd, const SRGPass& pass) const
     {
-        const auto& [handle, loadAction, clearColor] = *pass.Parameters.Color;
+        const auto& [handle, loadAction, clearColor] = *pass.Parameters.RenderTarget;
 
         const auto* resource = m_Resources.Find(handle);
         if (!resource || !resource->IsValid())
@@ -130,7 +130,7 @@ namespace Elixir::Renderer
         const Extent2D extent = resource->Image->GetExtent();
 
         SRenderingInfo info{
-            .ColorAttachment = resource->Image,
+            .RenderTarget = resource->Image,
             .LoadAction = loadAction,
             .ClearColor = clearColor,
             .RenderArea = extent
@@ -148,7 +148,7 @@ namespace Elixir::Renderer
                 return false;
             }
 
-            info.DepthStencilAttachment = depth->Image;
+            info.DepthStencil = depth->Image;
             info.DepthLoadAction = target->LoadAction;
             info.ClearDepth = target->ClearDepth;
         }

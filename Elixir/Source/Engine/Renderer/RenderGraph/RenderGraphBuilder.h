@@ -9,7 +9,7 @@ namespace Elixir::Renderer
      *
      * Reads consume the latest preceding write in declaration order, or existing external
      * contents. Writes can be partial, so they keep the passes that wrote before them. Only
-     * a color or depth-stencil target with ELoadAction::Clear or ELoadAction::NoAction
+     * a render target or depth-stencil target with ELoadAction::Clear or ELoadAction::NoAction
      * discards those writes.
      *
      * Invalid use logs one error and fails the builder; a failed builder ignores later

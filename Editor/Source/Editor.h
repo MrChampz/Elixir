@@ -70,7 +70,7 @@ private:
         VFXPanel* Panel;
         int Tab;
     };
-    // Recreates preview attachments when the viewport dimensions change.
+    // Recreates preview render targets when the viewport dimensions change.
     bool ResizePreview(SPreview& document, const Extent3D& extent);
     struct SMeshDocument : SPreview
     {

@@ -144,7 +144,7 @@ namespace Elixir::GUI
         const auto extent = renderTarget->GetExtent();
         const auto renderingInfo = SRenderingInfo
         {
-            .ColorAttachment = renderTarget,
+            .RenderTarget = renderTarget,
             .RenderArea = extent
         };
 
@@ -161,7 +161,7 @@ namespace Elixir::GUI
         scissor.Extent = extent;
 
         // The GUI blends over the output of earlier passes, so their writes must finish first.
-        cmd->Begin(renderingInfo);
+        cmd->Begin();
         renderTarget->Barrier(cmd.get());
 
         cmd->BeginRendering(renderingInfo);

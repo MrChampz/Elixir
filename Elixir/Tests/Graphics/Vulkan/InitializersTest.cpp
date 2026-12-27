@@ -65,7 +65,7 @@ TEST(InitializersTest_AttachmentInfo, ConvertsTheClearColorOnlyWhenClearing)
         .Width = 1,
         .Height = 1,
         .Format = EImageFormat::R32G32B32A32_UINT,
-        .Usage = EImageUsage::ColorAttachment
+        .Usage = EImageUsage::RenderTarget
     };
     const Ref<Image> image = CreateRef<Elixir::Vulkan::VulkanImage>(nullptr, info);
     const glm::vec4 color(5.0f);

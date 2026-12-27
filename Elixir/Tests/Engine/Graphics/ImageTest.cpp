@@ -115,7 +115,7 @@ TEST(ImageTest, ImageUsageCanTestAnyFlags)
 {
     const auto usage = EImageUsage::Sampled | EImageUsage::TransferDst;
     EXPECT_TRUE(HasAnyFlags(usage, EImageUsage::Sampled | EImageUsage::Storage));
-    EXPECT_FALSE(HasAnyFlags(usage, EImageUsage::Storage | EImageUsage::ColorAttachment));
+    EXPECT_FALSE(HasAnyFlags(usage, EImageUsage::Storage | EImageUsage::RenderTarget));
 }
 
 TEST(ImageTest, AspectDependsOnTheFormatAndNotOnTheUsage)
@@ -135,7 +135,7 @@ TEST(ImageTest, AspectDependsOnTheFormatAndNotOnTheUsage)
     for (const auto& [format, aspect] : expectations)
     {
         SCOPED_TRACE(static_cast<int>(format));
-        for (const auto usage : { EImageUsage::Sampled, EImageUsage::DepthStencilAttachment })
+        for (const auto usage : { EImageUsage::Sampled, EImageUsage::DepthStencil })
         {
             const ImageMetadata image({
                 .Width = 4, .Height = 4, .Format = format, .Usage = usage | transfer,
