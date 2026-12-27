@@ -133,7 +133,6 @@ namespace Elixir::Vulkan::Initializers
         info.loadOp = Converters::GetLoadOp(loadAction);
         info.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 
-        // Other actions ignore the color, which may not fit an integer format.
         if (loadAction == ELoadAction::Clear)
             info.clearValue.color = Converters::GetClearColor(clearColor, image->GetFormat());
 
