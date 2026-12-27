@@ -43,6 +43,33 @@ namespace
     }
 
     /**
+     * @brief Creates a pipeline that fills the target with the color of each instance.
+     * @param context Graphics context that owns the pipeline.
+     * @param shader VertexOffsets shader.
+     * @param depthFormat Format of the depth-stencil target, or undefined without one.
+     */
+    Ref<GraphicsPipeline> CreateFillPipeline(
+        const GraphicsContext* context,
+        const Ref<Shader>& shader,
+        const EDepthStencilImageFormat depthFormat = EDepthStencilImageFormat::Undefined
+    )
+    {
+        PipelineBuilder builder;
+        builder.SetShader(shader);
+        builder.SetInputTopology(EPrimitiveTopology::TriangleList);
+        builder.SetPolygonMode(EPolygonMode::Fill);
+        builder.SetCullMode(ECullMode::None, EFrontFace::CounterClockwise);
+        builder.SetMultisamplingNone();
+        builder.DisableDepthTest();
+        builder.SetColorAttachmentFormat(EImageFormat::R8G8B8A8_UNORM);
+        builder.SetDepthAttachmentFormat(depthFormat);
+        builder.SetBufferLayout(BufferLayout({
+            { { { EDataType::Float4, "Color" } }, EInputRate::Instance }
+        }));
+        return builder.Build(context);
+    }
+
+    /**
      * @brief Checks whether the validation layer reports missing barriers.
      *
      * Records a dispatch and a fill of the same buffer without a barrier between them. The
@@ -104,11 +131,13 @@ namespace
      * @param builder Builder that receives the pass.
      * @param image Image with TransferSrc usage and General layout.
      * @param buffer Staging buffer that receives the pixel.
+     * @param aspect Part of the image to copy.
      */
     void AddCopyPass(
         RenderGraphBuilder& builder,
         const SRGImageHandle image,
-        const SRGBufferHandle buffer
+        const SRGBufferHandle buffer,
+        const VkImageAspectFlagBits aspect = VK_IMAGE_ASPECT_COLOR_BIT
     )
     {
         builder.AddPass(
@@ -117,14 +146,14 @@ namespace
                 .Images = {{ image, EResourceAccess::TransferSrc }},
                 .Buffers = {{ buffer, EResourceAccess::TransferDst }}
             },
-            [image, buffer](const RenderGraphPassContext& pass)
+            [image, buffer, aspect](const RenderGraphPassContext& pass)
             {
                 const auto* cmd =
                     static_cast<const VulkanCommandBuffer*>(pass.GetCommandBuffer().get());
                 const auto target = pass.GetBuffer(buffer);
 
                 VkBufferImageCopy region{};
-                region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+                region.imageSubresource = { (VkImageAspectFlags)aspect, 0, 0, 1 };
                 region.imageExtent = { 1, 1, 1 };
                 vkCmdCopyImageToBuffer(
                     cmd->GetVulkanCommandBuffer(),
@@ -350,18 +379,7 @@ TEST(VulkanRenderGraphTest, SynchronizesARenderTargetWithACopy)
         const auto shader = loader.LoadShader(ELIXIR_TEST_SHADER_DIR, "VertexOffsets");
         ASSERT_TRUE(shader);
 
-        PipelineBuilder pipelineBuilder;
-        pipelineBuilder.SetShader(shader);
-        pipelineBuilder.SetInputTopology(EPrimitiveTopology::TriangleList);
-        pipelineBuilder.SetPolygonMode(EPolygonMode::Fill);
-        pipelineBuilder.SetCullMode(ECullMode::None, EFrontFace::CounterClockwise);
-        pipelineBuilder.SetMultisamplingNone();
-        pipelineBuilder.DisableDepthTest();
-        pipelineBuilder.SetColorAttachmentFormat(EImageFormat::R8G8B8A8_UNORM);
-        pipelineBuilder.SetBufferLayout(BufferLayout({
-            { { { EDataType::Float4, "Color" } }, EInputRate::Instance }
-        }));
-        const auto pipeline = pipelineBuilder.Build(context);
+        const auto pipeline = CreateFillPipeline(context, shader);
         ASSERT_TRUE(pipeline);
 
         const std::array<float, 4> color{ 1, 0, 0, 1 };
@@ -478,4 +496,114 @@ TEST(VulkanRenderGraphTest, ClearsAndLoadsARenderTarget)
 
     if (!ReportsMissingBarriers(context))
         GTEST_SKIP() << "Requires Vulkan synchronization validation to check the barriers.";
+}
+
+TEST(VulkanRenderGraphTest, ClearsDepthAndStencilTogether)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+    const auto run = [context]
+    {
+        ShaderLoader loader(context);
+        const auto shader = loader.LoadShader(ELIXIR_TEST_SHADER_DIR, "VertexOffsets");
+        ASSERT_TRUE(shader);
+        const auto pipeline = CreateFillPipeline(
+            context,
+            shader,
+            EDepthStencilImageFormat::D32_SFLOAT_S8_UINT
+        );
+        ASSERT_TRUE(pipeline);
+
+        const std::array<float, 4> red{ 1, 0, 0, 1 };
+        const Ref<VertexBuffer> vertices = VertexBuffer::Create(
+            context,
+            sizeof(red),
+            red.data()
+        );
+        const auto color = Image::Create(context, {
+            .Width = 1,
+            .Height = 1,
+            .Type = EImageType::_2D,
+            .Format = EImageFormat::R8G8B8A8_UNORM,
+            .Usage = EImageUsage::ColorAttachment,
+            .InitialLayout = EImageLayout::General
+        });
+        const auto depth = Image::Create(context, {
+            .Width = 1,
+            .Height = 1,
+            .Type = EImageType::_2D,
+            .Format = EImageFormat::D32_SFLOAT_S8_UINT,
+            .Usage = EImageUsage::DepthStencilAttachment |
+                EImageUsage::TransferSrc | EImageUsage::TransferDst,
+            .InitialLayout = EImageLayout::General
+        });
+        const auto depthReadback = CreateReadback(context, sizeof(uint32_t));
+        const auto stencilReadback = CreateReadback(context, sizeof(uint32_t));
+        ASSERT_TRUE(vertices && color && depth);
+
+        // Start with other values, so the test notices when the clear skips an aspect.
+        const auto cmd = context->GetPrimaryCommandBuffer();
+        cmd->Begin();
+        constexpr VkClearDepthStencilValue initial{ 0.75f, 7 };
+        constexpr VkImageSubresourceRange range{
+            VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1
+        };
+        depth->Barrier(cmd.get());
+        vkCmdClearDepthStencilImage(
+            static_cast<const VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
+            TryToGetVulkanImageHandle(depth.get()),
+            VK_IMAGE_LAYOUT_GENERAL,
+            &initial,
+            1,
+            &range
+        );
+
+        RenderGraphBuilder builder;
+        const auto vertexHandle = builder.RegisterExternalBuffer("Vertices", vertices);
+        const auto colorHandle = builder.RegisterExternalImage("Color", color);
+        const auto depthHandle = builder.RegisterExternalImage("Depth", depth);
+        const auto depthCopy = builder.RegisterExternalBuffer("Depth Copy", depthReadback);
+        const auto stencilCopy = builder.RegisterExternalBuffer(
+            "Stencil Copy",
+            stencilReadback
+        );
+
+        builder.AddPass(
+            "Draw",
+            {
+                .Buffers = {{ vertexHandle, EResourceAccess::VertexBuffer }},
+                .Color = SRGColorRenderTarget{ colorHandle, ELoadAction::NoAction },
+                .DepthStencil = SRGDepthStencilRenderTarget{
+                    depthHandle,
+                    ELoadAction::Clear,
+                    0.25f
+                }
+            },
+            [&](const RenderGraphPassContext& pass)
+            {
+                const auto& commands = pass.GetCommandBuffer();
+                pipeline->Bind(commands);
+                vertices->Bind(commands);
+                commands->Draw(3);
+            }
+        );
+        AddCopyPass(builder, depthHandle, depthCopy, VK_IMAGE_ASPECT_DEPTH_BIT);
+        AddCopyPass(builder, depthHandle, stencilCopy, VK_IMAGE_ASPECT_STENCIL_BIT);
+        builder.MarkOutput(depthCopy);
+        builder.MarkOutput(stencilCopy);
+
+        const auto graph = std::move(builder).Build();
+        ASSERT_TRUE(graph);
+
+        graph->Execute(cmd);
+        MakeCopiesVisibleToHost(cmd);
+        cmd->Flush();
+
+        EXPECT_EQ(std::bit_cast<float>(ReadFirstValue(depthReadback)), 0.25f);
+
+        // Stencil copies write one byte per pixel.
+        EXPECT_EQ(ReadFirstValue(stencilReadback) & 0xff, 0u);
+    };
+    ASSERT_TRUE(context->RunRenderTaskAndWait(run));
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
 }
