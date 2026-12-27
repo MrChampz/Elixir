@@ -68,12 +68,20 @@ namespace Elixir::Renderer
 
         for (const auto& pass : m_Passes)
         {
-            if (!pass.Culled)
-            {
-                EE_PROFILE_ZONE_SCOPED_TRANSIENT(pass.Name.c_str())
-                RecordBarriers(*cmd, pass);
-                pass.Execute(RenderGraphPassContext(*this, pass, cmd));
-            }
+            if (pass.Culled)
+                continue;
+
+            EE_PROFILE_ZONE_SCOPED_TRANSIENT(pass.Name.c_str())
+            RecordBarriers(*cmd, pass);
+
+            const auto hasRenderTarget = pass.Parameters.RenderTarget.has_value();
+            if (hasRenderTarget && !BeginRendering(*cmd, pass))
+                continue;
+
+            pass.Execute(RenderGraphPassContext(*this, pass, cmd));
+
+            if (hasRenderTarget)
+                cmd->EndRendering();
         }
     }
 
@@ -103,6 +111,37 @@ namespace Elixir::Renderer
 
         if (!barriers.empty())
             cmd.Barrier(barriers);
+    }
+
+    bool RenderGraph::BeginRendering(CommandBuffer& cmd, const SRGPass& pass) const
+    {
+        const auto& [handle, loadAction, clearColor] = *pass.Parameters.RenderTarget;
+
+        const auto* resource = m_Resources.Find(handle);
+        if (!resource || !resource->IsValid())
+        {
+            EE_CORE_ERROR(
+                "Render graph: Pass '{}' cannot render to an invalid image.",
+                pass.Name
+            )
+            return false;
+        }
+
+        const Extent2D extent = resource->Image->GetExtent();
+
+        cmd.BeginRendering({
+            .ColorAttachment = resource->Image,
+            .LoadAction = loadAction,
+            .ClearColor = clearColor,
+            .RenderArea = extent
+        });
+        cmd.SetViewports({{
+            .Width = (float)extent.Width,
+            .Height = (float)extent.Height,
+            .MaxDepth = 1.0f
+        }});
+        cmd.SetScissors({{ .Extent = extent }});
+        return true;
     }
 
     /* RenderGraph::SResource */

@@ -160,6 +160,10 @@ namespace Elixir::GUI
         scissor.Offset = { 0, 0 };
         scissor.Extent = extent;
 
+        // The GUI blends over the output of earlier passes, so their writes must finish first.
+        cmd->Begin(renderingInfo);
+        renderTarget->Barrier(cmd.get());
+
         cmd->BeginRendering(renderingInfo);
         cmd->SetViewports({ viewport });
         cmd->SetScissors({ scissor });

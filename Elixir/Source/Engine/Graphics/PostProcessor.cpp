@@ -6,9 +6,12 @@
 #include <Engine/Graphics/Pipeline/PipelineBuilder.h>
 #include <Engine/Graphics/SamplerBuilder.h>
 #include <Engine/Graphics/Shader/ShaderLoader.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
 
 namespace Elixir
 {
+    using namespace Renderer;
+
     namespace
     {
         struct alignas(16) SPostProcessFrameData
@@ -123,8 +126,13 @@ namespace Elixir
     )
     {
         EE_PROFILE_ZONE_SCOPED_NAMED("PostProcessor::Apply")
-        EE_CORE_ASSERT(sceneTarget, "Post processing requires a scene target.")
-        EE_CORE_ASSERT(renderTarget, "Post processing requires a render target.")
+
+        if (!sceneTarget || !renderTarget)
+        {
+            EE_CORE_ERROR("Post processing requires a scene target and a render target.")
+            return;
+        }
+
         EE_CORE_ASSERT(
             HasEqualExtent(sceneTarget->GetExtent(), renderTarget->GetExtent()),
             "Post-process targets must have equal extents."
@@ -152,58 +160,62 @@ namespace Elixir
         m_BloomShader->BindConstantBuffer("cbPostProcess", frameBuffer);
         m_ToneMapShader->BindConstantBuffer("cbPostProcess", frameBuffer);
 
-        const SRenderingInfo bloomRenderingInfo{
-            .ColorAttachment = m_BloomTarget,
-            .RenderArea = extent,
-        };
+        RenderGraphBuilder builder;
+        const auto scene = builder.RegisterExternalImage("Scene", sceneTarget);
+        const auto bloom = builder.RegisterExternalImage(
+            "Bloom",
+            m_BloomTarget,
+            ERGInitialContents::None
+        );
+        const auto output = builder.RegisterExternalImage(
+            "Output",
+            renderTarget,
+            ERGInitialContents::None
+        );
 
-        const auto bloomCommandBuffer =
-            m_Context->GetSecondaryCommandBuffer("Post Process Bloom");
-        bloomCommandBuffer->Begin(bloomRenderingInfo);
+        constexpr auto shaderRead = EResourceAccess::ShaderReadGraphics;
 
-        sceneTarget->Barrier(bloomCommandBuffer.get());
-        m_BloomTarget->Barrier(bloomCommandBuffer.get());
-        m_BloomShader->BindImage("sceneTarget", sceneTarget);
-        bloomCommandBuffer->BeginRendering(bloomRenderingInfo);
-        bloomCommandBuffer->SetViewports({{
-            .Width = static_cast<float>(extent.Width),
-            .Height = static_cast<float>(extent.Height),
-            .MaxDepth = 1.0f,
-        }});
-        bloomCommandBuffer->SetScissors({{ .Extent = { extent.Width, extent.Height } }});
-        m_BloomPipeline->Bind(bloomCommandBuffer);
-        bloomCommandBuffer->Draw(3);
-        bloomCommandBuffer->EndRendering();
+        // Both passes draw one triangle that covers every pixel.
+        builder.AddPass(
+            "Bloom",
+            {
+                .Images = {{ scene, shaderRead }},
+                .RenderTarget = SRGRenderTarget{ bloom, ELoadAction::NoAction }
+            },
+            [this, scene](const RenderGraphPassContext& pass)
+            {
+                m_BloomShader->BindImage("sceneTarget", pass.GetImage(scene));
+                m_BloomPipeline->Bind(pass.GetCommandBuffer());
+                pass.GetCommandBuffer()->Draw(3);
+            }
+        );
+        builder.AddPass(
+            "ToneMap",
+            {
+                .Images = {{ scene, shaderRead }, { bloom, shaderRead }},
+                .RenderTarget = SRGRenderTarget{ output, ELoadAction::NoAction }
+            },
+            [this, scene, bloom](const RenderGraphPassContext& pass)
+            {
+                m_ToneMapShader->BindImage("sceneTarget", pass.GetImage(scene));
+                m_ToneMapShader->BindImage("bloomTarget", pass.GetImage(bloom));
+                m_ToneMapPipeline->Bind(pass.GetCommandBuffer());
+                pass.GetCommandBuffer()->Draw(3);
+            }
+        );
+        builder.MarkOutput(output);
 
-        bloomCommandBuffer->End();
-        m_Context->EnqueueSecondaryCommandBuffer(bloomCommandBuffer);
+        // The builder already logged the reason when it cannot produce a graph.
+        const auto graph = std::move(builder).Build();
+        if (!graph) return;
 
-        const SRenderingInfo toneMapRenderingInfo{
-            .ColorAttachment = renderTarget,
-            .RenderArea = extent,
-        };
+        const auto cmd = m_Context->GetSecondaryCommandBuffer("Post Process");
+        cmd->Begin();
 
-        const auto toneMapCommandBuffer =
-            m_Context->GetSecondaryCommandBuffer("Post Process Tone Map");
-        toneMapCommandBuffer->Begin(toneMapRenderingInfo);
+        graph->Execute(cmd);
 
-        m_BloomTarget->Barrier(toneMapCommandBuffer.get());
-        renderTarget->Barrier(toneMapCommandBuffer.get());
-        m_ToneMapShader->BindImage("sceneTarget", sceneTarget);
-        m_ToneMapShader->BindImage("bloomTarget", m_BloomTarget);
-        toneMapCommandBuffer->BeginRendering(toneMapRenderingInfo);
-        toneMapCommandBuffer->SetViewports({{
-            .Width = static_cast<float>(extent.Width),
-            .Height = static_cast<float>(extent.Height),
-            .MaxDepth = 1.0f,
-        }});
-        toneMapCommandBuffer->SetScissors({{ .Extent = { extent.Width, extent.Height } }});
-        m_ToneMapPipeline->Bind(toneMapCommandBuffer);
-        toneMapCommandBuffer->Draw(3);
-        toneMapCommandBuffer->EndRendering();
-
-        toneMapCommandBuffer->End();
-        m_Context->EnqueueSecondaryCommandBuffer(toneMapCommandBuffer);
+        cmd->End();
+        m_Context->EnqueueSecondaryCommandBuffer(cmd);
     }
 
 }

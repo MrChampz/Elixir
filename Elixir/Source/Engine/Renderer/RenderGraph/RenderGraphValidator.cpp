@@ -187,6 +187,32 @@ namespace Elixir::Renderer
         return false;
     }
 
+    bool RenderGraphValidator::ValidateRenderTarget(
+        const std::string_view pass,
+        const std::string_view name,
+        const Image& image
+    )
+    {
+        if (!IsEnabled())
+            return true;
+
+        if (!ValidateImageAccess(pass, name, image, EResourceAccess::RenderTarget))
+            return false;
+
+        if (image.GetMipLevels() == 1 &&
+            image.GetArrayLayers() == 1 &&
+            image.GetExtent().Depth == 1)
+            return true;
+
+        EE_CORE_ERROR(
+            "Render graph: Pass '{}' renders to image '{}', which has several mip levels, "
+            "array layers, or depth slices.",
+            pass,
+            name
+        )
+        return false;
+    }
+
     bool RenderGraphValidator::ValidateBufferAccess(
         const std::string_view pass,
         const std::string_view name,
@@ -221,6 +247,10 @@ namespace Elixir::Renderer
             if (access.Image.Index == handle.Index)
                 return true;
         }
+
+        const auto& target = pass.Parameters.RenderTarget;
+        if (target && target->Image.Index == handle.Index)
+            return true;
 
         EE_CORE_ERROR(
             "Render graph: Pass '{}' tried to resolve an undeclared image.",

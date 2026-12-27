@@ -2,6 +2,7 @@
 
 #include <Engine/Graphics/Buffer.h>
 #include <Graphics/Vulkan/Initializers.h>
+#include <Graphics/Vulkan/VulkanImage.h>
 using namespace Elixir;
 using namespace Elixir::Vulkan::Initializers;
 
@@ -56,4 +57,25 @@ TEST(InitializersTest_BufferCreateInfo, ZeroSize)
 
     EXPECT_EQ(bufferInfo.size, 0u);
     EXPECT_EQ(bufferInfo.usage, 0u);
+}
+
+TEST(InitializersTest_AttachmentInfo, ConvertsTheClearColorOnlyWhenClearing)
+{
+    const SImageCreateInfo info{
+        .Width = 1,
+        .Height = 1,
+        .Format = EImageFormat::R32G32B32A32_UINT,
+        .Usage = EImageUsage::ColorAttachment
+    };
+    const Ref<Image> image = CreateRef<Elixir::Vulkan::VulkanImage>(nullptr, info);
+    const glm::vec4 color(5.0f);
+
+    const auto clear = AttachmentInfo(image, ELoadAction::Clear, color);
+    EXPECT_EQ(clear.clearValue.color.uint32[0], 5u);
+
+    const auto load = AttachmentInfo(image, ELoadAction::Load, color);
+    EXPECT_EQ(load.clearValue.color.uint32[0], 0u);
+
+    const auto noAction = AttachmentInfo(image, ELoadAction::NoAction, color);
+    EXPECT_EQ(noAction.clearValue.color.uint32[0], 0u);
 }

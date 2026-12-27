@@ -205,7 +205,11 @@ namespace Elixir::Vulkan
         m_RenderingInfo = info;
         Begin(info);
 
-        const auto colorInfo = Initializers::AttachmentInfo(info.ColorAttachment);
+        const auto colorInfo = Initializers::AttachmentInfo(
+            info.ColorAttachment,
+            info.LoadAction,
+            info.ClearColor
+        );
 
         VkRenderingAttachmentInfo depthStencilInfo{};
         if (info.DepthStencilAttachment)

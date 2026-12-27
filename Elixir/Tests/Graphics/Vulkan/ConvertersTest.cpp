@@ -158,3 +158,44 @@ TEST(ConvertersTest_GetResourceAccess, CombinesAccesses)
         VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT
     );
 }
+
+TEST(ConvertersTest_GetLoadOp, ConvertsEachAction)
+{
+    using namespace Elixir::Vulkan;
+
+    EXPECT_EQ(Converters::GetLoadOp(ELoadAction::Load), VK_ATTACHMENT_LOAD_OP_LOAD);
+    EXPECT_EQ(Converters::GetLoadOp(ELoadAction::Clear), VK_ATTACHMENT_LOAD_OP_CLEAR);
+    EXPECT_EQ(Converters::GetLoadOp(ELoadAction::NoAction), VK_ATTACHMENT_LOAD_OP_DONT_CARE);
+}
+
+TEST(ConvertersTest_GetClearColor, UsesTheNumericTypeOfTheFormat)
+{
+    using namespace Elixir::Vulkan;
+
+    const auto real = Converters::GetClearColor(
+        { 0.25f, 0.5f, 0.0f, 1.0f },
+        EImageFormat::R8G8B8A8_SRGB
+    );
+    EXPECT_EQ(real.float32[0], 0.25f);
+    EXPECT_EQ(real.float32[1], 0.5f);
+    EXPECT_EQ(real.float32[2], 0.0f);
+    EXPECT_EQ(real.float32[3], 1.0f);
+
+    const auto natural = Converters::GetClearColor(
+        { 1.0f, 200.0f, 0.0f, 3.0f },
+        EImageFormat::R32G32B32A32_UINT
+    );
+    EXPECT_EQ(natural.uint32[0], 1u);
+    EXPECT_EQ(natural.uint32[1], 200u);
+    EXPECT_EQ(natural.uint32[2], 0u);
+    EXPECT_EQ(natural.uint32[3], 3u);
+
+    const auto integer = Converters::GetClearColor(
+        { -1.0f, 5.0f, 0.0f, -7.0f },
+        EImageFormat::R16G16B16A16_SINT
+    );
+    EXPECT_EQ(integer.int32[0], -1);
+    EXPECT_EQ(integer.int32[1], 5);
+    EXPECT_EQ(integer.int32[2], 0);
+    EXPECT_EQ(integer.int32[3], -7);
+}

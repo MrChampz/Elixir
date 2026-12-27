@@ -400,6 +400,73 @@ namespace Elixir::Vulkan::Converters
         return VK_FORMAT_UNDEFINED;
     }
 
+    /**
+     * @brief Converts a load action to the matching attachment load operation.
+     * @param action Load action to convert.
+     */
+    static VkAttachmentLoadOp GetLoadOp(const ELoadAction action)
+    {
+        switch (action)
+        {
+            case ELoadAction::Load:
+                return VK_ATTACHMENT_LOAD_OP_LOAD;
+            case ELoadAction::Clear:
+                return VK_ATTACHMENT_LOAD_OP_CLEAR;
+            case ELoadAction::NoAction:
+                return VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        }
+
+        EE_CORE_ASSERT(false, "Unknown ELoadAction!")
+        return VK_ATTACHMENT_LOAD_OP_LOAD;
+    }
+
+    /**
+     * @brief Converts a clear color to the numeric type that an image format stores.
+     *
+     * Integer formats drop the fraction of each channel.
+     *
+     * @param color RGBA color, within the range of the format.
+     * @param format Format of the image being cleared.
+     */
+    static VkClearColorValue GetClearColor(const glm::vec4& color, const EImageFormat format)
+    {
+        VkClearColorValue value{};
+
+        switch (format)
+        {
+            case EImageFormat::R8_UINT:
+            case EImageFormat::R8G8B8_UINT:
+            case EImageFormat::R16G16B16_UINT:
+            case EImageFormat::R32G32B32_UINT:
+            case EImageFormat::R64G64B64_UINT:
+            case EImageFormat::R8G8B8A8_UINT:
+            case EImageFormat::R16G16B16A16_UINT:
+            case EImageFormat::R32G32B32A32_UINT:
+            case EImageFormat::R64G64B64A64_UINT:
+                for (int i = 0; i < 4; ++i)
+                    value.uint32[i] = (uint32_t)color[i];
+                break;
+            case EImageFormat::R8_SINT:
+            case EImageFormat::R8G8B8_SINT:
+            case EImageFormat::R16G16B16_SINT:
+            case EImageFormat::R32G32B32_SINT:
+            case EImageFormat::R64G64B64_SINT:
+            case EImageFormat::R8G8B8A8_SINT:
+            case EImageFormat::R16G16B16A16_SINT:
+            case EImageFormat::R32G32B32A32_SINT:
+            case EImageFormat::R64G64B64A64_SINT:
+                for (int i = 0; i < 4; ++i)
+                    value.int32[i] = (int32_t)color[i];
+                break;
+            default:
+                for (int i = 0; i < 4; ++i)
+                    value.float32[i] = color[i];
+                break;
+        }
+
+        return value;
+    }
+
     static VkImageLayout GetImageLayout(const EImageLayout layout)
     {
         switch (layout)

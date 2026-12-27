@@ -974,6 +974,9 @@ namespace Elixir
         EE_PROFILE_ZONE_SCOPED()
         EE_CORE_ASSERT(image, "An target image is required for clearing.")
 
+        // The previous frame can still be using the image.
+        image->Barrier(m_MainCommandBuffer.get());
+
         const auto range = Initializers::ImageSubresourceRange(EImageAspect::Color);
         vkCmdClearColorImage(
             m_MainCommandBuffer->GetVulkanCommandBuffer(),
