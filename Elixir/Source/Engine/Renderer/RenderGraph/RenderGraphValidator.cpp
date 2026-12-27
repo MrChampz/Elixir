@@ -198,7 +198,7 @@ namespace Elixir::Renderer
         return false;
     }
 
-    bool RenderGraphValidator::ValidateRenderTarget(
+    bool RenderGraphValidator::ValidateColorRenderTarget(
         const std::string_view pass,
         const std::string_view name,
         const Image& image
@@ -226,7 +226,7 @@ namespace Elixir::Renderer
         const std::string_view pass,
         const std::string_view name,
         const Image& image,
-        const Image& renderTarget
+        const Image& colorTarget
     )
     {
         if (!IsEnabled())
@@ -247,13 +247,13 @@ namespace Elixir::Renderer
         }
 
         const auto extent = image.GetExtent();
-        const auto targetExtent = renderTarget.GetExtent();
+        const auto targetExtent = colorTarget.GetExtent();
         if (extent.Width == targetExtent.Width && extent.Height == targetExtent.Height)
             return true;
 
         EE_CORE_ERROR(
             "Render graph: Pass '{}' uses depth-stencil target '{}', whose size differs from "
-            "the render target.",
+            "the color target.",
             pass,
             name
         )
@@ -295,7 +295,7 @@ namespace Elixir::Renderer
                 return true;
         }
 
-        const auto& target = pass.Parameters.RenderTarget;
+        const auto& target = pass.Parameters.Color;
         if (target && target->Image.Index == handle.Index)
             return true;
 

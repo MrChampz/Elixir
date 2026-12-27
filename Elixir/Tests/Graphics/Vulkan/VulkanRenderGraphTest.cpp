@@ -390,7 +390,7 @@ TEST(VulkanRenderGraphTest, SynchronizesARenderTargetWithACopy)
             "Draw",
             {
                 .Buffers = {{ vertexHandle, EResourceAccess::VertexBuffer }},
-                .RenderTarget = SRGRenderTarget{ imageHandle, ELoadAction::NoAction }
+                .Color = SRGColorRenderTarget{ imageHandle, ELoadAction::NoAction }
             },
             [&](const RenderGraphPassContext& pass)
             {
@@ -451,12 +451,12 @@ TEST(VulkanRenderGraphTest, ClearsAndLoadsARenderTarget)
         const auto drawNothing = [](const RenderGraphPassContext&) {};
         builder.AddPass(
             "Clear",
-            { .RenderTarget = SRGRenderTarget{ imageHandle, ELoadAction::Clear, color } },
+            { .Color = SRGColorRenderTarget{ imageHandle, ELoadAction::Clear, color } },
             drawNothing
         );
         builder.AddPass(
             "Load",
-            { .RenderTarget = SRGRenderTarget{ imageHandle, ELoadAction::Load } },
+            { .Color = SRGColorRenderTarget{ imageHandle, ELoadAction::Load } },
             drawNothing
         );
         AddCopyPass(builder, imageHandle, readbackHandle);

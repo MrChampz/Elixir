@@ -116,13 +116,13 @@ namespace Elixir::Renderer
          */
         bool CheckTargets(const std::string_view pass, const SRGPassParameters& parameters)
         {
-            const auto& target = parameters.RenderTarget;
+            const auto& target = parameters.Color;
             const auto& depth = parameters.DepthStencil;
 
             if (depth && !target)
             {
                 EE_CORE_ERROR(
-                    "Render graph: Pass '{}' has a depth-stencil target but no render target.",
+                    "Render graph: Pass '{}' has a depth-stencil target but no color target.",
                     pass
                 )
                 return false;
@@ -146,7 +146,7 @@ namespace Elixir::Renderer
                 {
                     EE_CORE_ERROR(
                         "Render graph: Pass '{}' must declare its targets as "
-                        "SRGPassParameters::RenderTarget and DepthStencil.",
+                        "SRGPassParameters::Color and DepthStencil.",
                         pass
                     )
                     return false;
@@ -375,10 +375,10 @@ namespace Elixir::Renderer
             }
         }
 
-        if (parameters.RenderTarget && !m_Resources.Find(parameters.RenderTarget->Image))
+        if (parameters.Color && !m_Resources.Find(parameters.Color->Image))
         {
             EE_CORE_ERROR(
-                "Render graph: Pass '{}' uses an invalid or foreign render target handle.",
+                "Render graph: Pass '{}' uses an invalid or foreign color target handle.",
                 name
             )
             m_Failed = true;
@@ -441,10 +441,10 @@ namespace Elixir::Renderer
             }
         }
 
-        if (parameters.RenderTarget)
+        if (parameters.Color)
         {
-            const auto& resource = m_Resources.Entries[parameters.RenderTarget->Image.Index];
-            if (!RenderGraphValidator::ValidateRenderTarget(
+            const auto& resource = m_Resources.Entries[parameters.Color->Image.Index];
+            if (!RenderGraphValidator::ValidateColorRenderTarget(
                 name,
                 resource.Name,
                 *resource.Image
@@ -457,7 +457,7 @@ namespace Elixir::Renderer
 
         if (parameters.DepthStencil)
         {
-            const auto& target = m_Resources.Entries[parameters.RenderTarget->Image.Index];
+            const auto& target = m_Resources.Entries[parameters.Color->Image.Index];
             const auto& depth =
                 m_Resources.Entries[parameters.DepthStencil->Image.Index];
             if (!RenderGraphValidator::ValidateDepthStencilRenderTarget(
@@ -583,7 +583,7 @@ namespace Elixir::Renderer
                 return recordAccess(target->Image.Index, true, prior);
             };
 
-            if (!recordTarget(pass.Parameters.RenderTarget) ||
+            if (!recordTarget(pass.Parameters.Color) ||
                 !recordTarget(pass.Parameters.DepthStencil))
                 return std::nullopt;
 
@@ -702,7 +702,7 @@ namespace Elixir::Renderer
             for (const auto& access : pass.Parameters.Buffers)
                 planAccess(index, access.Buffer, access.Access);
 
-            if (const auto& target = pass.Parameters.RenderTarget)
+            if (const auto& target = pass.Parameters.Color)
                 planAccess(index, target->Image, EResourceAccess::RenderTarget);
 
             if (const auto& target = pass.Parameters.DepthStencil)

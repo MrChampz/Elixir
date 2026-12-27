@@ -49,8 +49,8 @@ namespace Elixir::Renderer
     /**
      * @brief Declares how a pass uses a registered image.
      *
-     * Declare the image that receives color output as SRGPassParameters::RenderTarget and the
-     * image used for depth testing as SRGPassParameters::DepthStencil.
+     * Declare the image that receives color output as SRGPassParameters::Color and the image
+     * used for depth testing as SRGPassParameters::DepthStencil.
      */
     struct SRGImageAccess
     {
@@ -70,7 +70,7 @@ namespace Elixir::Renderer
     };
 
     /** @brief Declares the image that receives the color output of a pass. */
-    struct SRGRenderTarget
+    struct SRGColorRenderTarget
     {
         /** Image with one mip level, one array layer, and a depth of one. */
         SRGImageHandle Image;
@@ -89,7 +89,7 @@ namespace Elixir::Renderer
     /** @brief Declares the image that a pass uses for depth and stencil testing. */
     struct SRGDepthStencilRenderTarget
     {
-        /** Image with one mip level, one array layer, and the size of the render target. */
+        /** Image with one mip level, one array layer, and the size of the color target. */
         SRGImageHandle Image;
 
         /**
@@ -112,11 +112,11 @@ namespace Elixir::Renderer
          * Optional color output. The graph begins rendering to it before the callback, with a
          * viewport and scissor that cover the image, and ends rendering afterwards.
          */
-        std::optional<SRGRenderTarget> RenderTarget;
+        std::optional<SRGColorRenderTarget> Color;
 
         /**
-         * Optional depth and stencil of the rendering that RenderTarget begins. Requires a
-         * render target. The graph treats it as written, even if the pass only tests it.
+         * Optional depth and stencil of the rendering that Color begins. Requires a color
+         * target. The graph treats it as written, even if the pass only tests it.
          */
         std::optional<SRGDepthStencilRenderTarget> DepthStencil;
     };

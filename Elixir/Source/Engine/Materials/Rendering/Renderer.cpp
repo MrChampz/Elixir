@@ -16,7 +16,7 @@ namespace Elixir::Materials::Rendering
     using Elixir::Renderer::SRGDepthStencilRenderTarget;
     using Elixir::Renderer::SRGImageHandle;
     using Elixir::Renderer::SRGPassParameters;
-    using Elixir::Renderer::SRGRenderTarget;
+    using Elixir::Renderer::SRGColorRenderTarget;
 
     Renderer::Renderer(
         const GraphicsContext* context,
@@ -234,7 +234,7 @@ namespace Elixir::Materials::Rendering
 
         std::string name = "Opaque";
         SRGPassParameters parameters{
-            .RenderTarget = SRGRenderTarget{ sceneColor },
+            .Color = SRGColorRenderTarget{ sceneColor },
             .DepthStencil = SRGDepthStencilRenderTarget{ sceneDepth, ELoadAction::Clear }
         };
 

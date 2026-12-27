@@ -74,13 +74,13 @@ namespace Elixir::Renderer
             EE_PROFILE_ZONE_SCOPED_TRANSIENT(pass.Name.c_str())
             RecordBarriers(*cmd, pass);
 
-            const auto hasRenderTarget = pass.Parameters.RenderTarget.has_value();
-            if (hasRenderTarget && !BeginRendering(*cmd, pass))
+            const auto hasColorTarget = pass.Parameters.Color.has_value();
+            if (hasColorTarget && !BeginRendering(*cmd, pass))
                 continue;
 
             pass.Execute(RenderGraphPassContext(*this, pass, cmd));
 
-            if (hasRenderTarget)
+            if (hasColorTarget)
                 cmd->EndRendering();
         }
     }
@@ -115,7 +115,7 @@ namespace Elixir::Renderer
 
     bool RenderGraph::BeginRendering(CommandBuffer& cmd, const SRGPass& pass) const
     {
-        const auto& [handle, loadAction, clearColor] = *pass.Parameters.RenderTarget;
+        const auto& [handle, loadAction, clearColor] = *pass.Parameters.Color;
 
         const auto* resource = m_Resources.Find(handle);
         if (!resource || !resource->IsValid())
