@@ -6,6 +6,7 @@
 #include <Engine/Materials/Rendering/FrameTable.h>
 #include <Engine/Materials/Rendering/MaterialRenderProxy.h>
 #include <Engine/Materials/Rendering/TextureRegistry.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphDefinitions.h>
 
 namespace Elixir
 {
@@ -195,7 +196,7 @@ namespace Elixir::Materials::Rendering
      * @brief Owns frame material resources and records material draw commands.
      *
      * The renderer owns texture bindings, per-frame material buffers, descriptor
-     * bindings, graphics pipelines, and secondary command buffers.
+     * bindings, and graphics pipelines.
      */
     class ELIXIR_API Renderer final
     {
@@ -232,11 +233,27 @@ namespace Elixir::Materials::Rendering
         void BeginFrame();
 
         /**
-         * @brief Records all resolved material scenes for the current frame.
+         * @brief Adds the passes that draw all resolved material scenes, in order.
+         *
+         * A handle of an image other than the color target logs an error and adds no passes.
+         *
+         * @param graphBuilder Builder of the frame graph that receives the passes.
+         * @param sceneColor Color target set at construction or by SetRenderTargets.
          * @param scenes Scenes with material proxies resolved by MaterialSystem.
-         * @return Counts of materials, batches, and draw commands recorded.
+         * @pre The material render scenes stay valid until the graph executes in this frame.
          */
-        SRenderResult RenderFrame(std::span<const SPreparedScene> scenes);
+        void AddPasses(
+            Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+            Elixir::Renderer::SRGImageHandle sceneColor,
+            std::span<const SPreparedScene> scenes
+        );
+
+        /**
+         * @brief Returns the work recorded for the last frame.
+         * @return Counts of materials, batches, and draws. Batches and draws are counted while
+         * the graph executes.
+         */
+        const SRenderResult& GetLastRenderResult() const { return m_LastResult; }
 
         /**
          * @brief Returns the program key for a material pass.
@@ -390,15 +407,15 @@ namespace Elixir::Materials::Rendering
         bool PrepareSceneColorCopy();
 
         /**
-         * @brief Adds the passes that draw every scene, in order.
-         * @param builder Builder that receives the passes. Execute its graph in this frame.
+         * @brief Adds the passes that draw scenes with prepared material indices, in order.
+         * @param graphBuilder Builder of the frame graph that receives the passes.
+         * @param sceneColor Color target of the passes.
          * @param scenes Scenes with prepared material indices.
-         * @param result Receives the recorded batches and draws while the graph executes.
          */
-        void AddPasses(
-            Elixir::Renderer::RenderGraphBuilder& builder,
-            std::span<const SPreparedRenderScene> scenes,
-            SRenderResult& result
+        void AddScenePasses(
+            Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+            Elixir::Renderer::SRGImageHandle sceneColor,
+            std::span<const SPreparedRenderScene> scenes
         );
 
         /** Prepares a shader and graphics pipeline for a material pass. */
@@ -431,6 +448,7 @@ namespace Elixir::Materials::Rendering
         Ref<Image> m_DepthTarget;
         FrameSlotState<SFrameSlot> m_FrameSlots;
         uint64_t m_CurrentFrameNumber = UINT64_MAX;
+        SRenderResult m_LastResult;
 
         const GraphicsContext* m_Context = nullptr;
     };

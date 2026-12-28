@@ -12,8 +12,9 @@
 
 namespace Elixir
 {
-    namespace GUI { class TextBlock; }
+    namespace Renderer { class RenderGraphBuilder; }
     namespace Aether { class Manager; }
+    namespace GUI { class TextBlock; }
 
     namespace Materials
     {
@@ -26,6 +27,7 @@ namespace Elixir
 
 namespace Elixir
 {
+    using namespace Elixir::Renderer;
     using namespace Elixir::Materials;
 
     class ELIXIR_API Application
@@ -43,11 +45,22 @@ namespace Elixir
         virtual void Prepare(Timestep frameTime) {}
 
         /**
-         * @brief Record world rendering directly on the rendering thread.
+         * @brief Submit world rendering on the rendering thread.
+         *
+         * The application adds its material, post-process, and GUI passes after this call.
+         * The graph executes after every pass was added, so commands recorded directly by
+         * this method run before all of its passes.
+         *
          * @param frameTime Elapsed application frame time captured for this callback.
+         * @param graphBuilder Builder of the frame graph. Resources used by its passes must
+         * stay valid until the graph executes, after this method returns.
          * @pre Consume retained animation results instead of reading mutable playback state.
          */
-        virtual void Render(Timestep frameTime) {}
+        virtual void Render(
+            Timestep frameTime,
+            RenderGraphBuilder& graphBuilder
+        ) {}
+
         virtual void OnEvent(Event& event);
 
         const Window* GetWindow() const { return m_Window.get(); }
@@ -67,6 +80,16 @@ namespace Elixir
         bool OnWindowClose(WindowCloseEvent& event);
         bool OnWindowResize(WindowResizeEvent& event);
         bool OnFramebufferResize(const FramebufferResizeEvent& event);
+
+        /**
+         * @brief Build and execute the single render graph of a frame.
+         *
+         * When the graph cannot be built, log an error and execute none of its passes.
+         *
+         * @param frameTime Elapsed application frame time captured for this frame.
+         * @param guiFrame GUI commands captured for this frame, or null.
+         */
+        void RenderFrame(Timestep frameTime, const Ref<const GUI::RenderBatch>& guiFrame);
 
         // Creates the application-owned HDR target used by world renderers.
         void CreateSceneTarget(const Extent3D& extent);

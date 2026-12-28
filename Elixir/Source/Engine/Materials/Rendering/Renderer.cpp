@@ -97,10 +97,14 @@ namespace Elixir::Materials::Rendering
         m_Textures.BeginFrame(m_CurrentFrameNumber);
     }
 
-    SRenderResult Renderer::RenderFrame(const std::span<const SPreparedScene> scenes)
+    void Renderer::AddPasses(
+        RenderGraphBuilder& graphBuilder,
+        const SRGImageHandle sceneColor,
+        const std::span<const SPreparedScene> scenes
+    )
     {
-        EE_PROFILE_ZONE_SCOPED_NAMED("Materials::Renderer::RenderFrame")
-        SRenderResult result{};
+        EE_PROFILE_ZONE_SCOPED_NAMED("Materials::Renderer::AddPasses")
+        m_LastResult = {};
 
         EE_CORE_ASSERT(m_ColorTarget, "Material rendering requires a color target.")
 
@@ -109,17 +113,26 @@ namespace Elixir::Materials::Rendering
             "Material rendering requires BeginFrame for the current graphics frame."
         )
 
+        // Pipelines and the scene color copy are prepared for m_ColorTarget.
+        const auto colorTarget = graphBuilder.GetImage(sceneColor);
+        if (!colorTarget || colorTarget != m_ColorTarget)
+        {
+            EE_CORE_ERROR("Material rendering requires a handle of its color target.")
+            m_Textures.EndFrame();
+            return;
+        }
+
         if (scenes.empty())
         {
             m_Textures.EndFrame();
-            return result;
+            return;
         }
 
         if (m_Textures.GetFallbackIndex() == UINT32_MAX)
         {
             EE_CORE_ERROR("Material fallback texture registration failed.")
             m_Textures.EndFrame();
-            return result;
+            return;
         }
 
         FrameTable materialTable{
@@ -147,30 +160,14 @@ namespace Elixir::Materials::Rendering
             );
         }
 
-        result.MaterialCount = materialTable.GetCount();
-
-        RenderGraphBuilder builder;
-        AddPasses(builder, preparedScenes, result);
-
-        const auto graph = std::move(builder).Build();
-        if (!graph)
-            return result;
-
-        const auto cmd = m_Context->GetSecondaryCommandBuffer("Materials");
-        cmd->Begin();
-
-        graph->Execute(cmd);
-
-        cmd->End();
-        m_Context->EnqueueSecondaryCommandBuffer(cmd);
-
-        return result;
+        m_LastResult.MaterialCount = materialTable.GetCount();
+        AddScenePasses(graphBuilder, sceneColor, preparedScenes);
     }
 
-    void Renderer::AddPasses(
-        RenderGraphBuilder& builder,
-        const std::span<const SPreparedRenderScene> scenes,
-        SRenderResult& result
+    void Renderer::AddScenePasses(
+        RenderGraphBuilder& graphBuilder,
+        const SRGImageHandle sceneColor,
+        const std::span<const SPreparedRenderScene> scenes
     )
     {
         // Sort background-dependent surfaces across all submissions, not just within one scene.
@@ -213,19 +210,17 @@ namespace Elixir::Materials::Rendering
             }
         );
 
-        const auto sceneColor = builder.RegisterExternalImage("Scene Color", m_ColorTarget);
-        const auto sceneDepth = builder.RegisterExternalImage(
+        const auto sceneDepth = graphBuilder.RegisterExternalImage(
             "Scene Depth",
             m_DepthTarget,
             ERGInitialContents::None
         );
-        builder.MarkOutput(sceneColor);
 
         SRGImageHandle sceneColorCopy;
         const bool hasSceneColorCopy = needsSceneColorCopy && PrepareSceneColorCopy();
         if (hasSceneColorCopy)
         {
-            sceneColorCopy = builder.RegisterExternalImage(
+            sceneColorCopy = graphBuilder.RegisterExternalImage(
                 "Scene Color Copy",
                 m_FrameSlots.GetCurrent().SceneColorCopy,
                 ERGInitialContents::None
@@ -241,18 +236,18 @@ namespace Elixir::Materials::Rendering
         // Adds the pass that records the draws collected so far.
         const auto addDrawPass = [&]
         {
-            auto execute = [this, &result, draws = std::move(draws)](
+            auto execute = [this, draws = std::move(draws)](
                 const RenderGraphPassContext& context
             )
             {
                 for (const auto& scene : draws)
                 {
                     const auto recorded = RecordScene(context.GetCommandBuffer(), scene);
-                    result.BatchCount += recorded.BatchCount;
-                    result.DrawCount += recorded.DrawCount;
+                    m_LastResult.BatchCount += recorded.BatchCount;
+                    m_LastResult.DrawCount += recorded.DrawCount;
                 }
             };
-            builder.AddPass(name, parameters, std::move(execute));
+            graphBuilder.AddPass(name, parameters, std::move(execute));
             draws.clear();
         };
 
@@ -265,7 +260,7 @@ namespace Elixir::Materials::Rendering
                 addDrawPass();
 
                 // Each layer sees opaque geometry and all transparent layers already behind it.
-                builder.AddPass(
+                graphBuilder.AddPass(
                     "Copy Scene Color",
                     {
                         .Images = {

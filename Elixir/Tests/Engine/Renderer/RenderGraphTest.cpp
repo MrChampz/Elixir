@@ -587,6 +587,24 @@ TEST(RenderGraphTest, RejectsForeignHandlesWithoutValidation)
     EXPECT_FALSE(std::move(second).Build());
 }
 
+TEST(RenderGraphTest, BuilderReturnsTheImageOfItsHandles)
+{
+    const auto image = CreateImage();
+
+    RenderGraphBuilder builder;
+    const auto handle = builder.RegisterExternalImage("Image", image);
+    EXPECT_EQ(builder.GetImage(handle), image);
+
+    RenderGraphBuilder other;
+    const auto foreign = other.RegisterExternalImage("Foreign", CreateImage());
+    EXPECT_FALSE(builder.GetImage(foreign));
+    EXPECT_FALSE(builder.GetImage({}));
+
+    // Asking for an unknown image does not fail the builder.
+    builder.MarkOutput(handle);
+    EXPECT_TRUE(std::move(builder).Build());
+}
+
 TEST(RenderGraphTest, RejectsConflictingInitialContentsWithValidation)
 {
     const ScopedValidation validation(true);

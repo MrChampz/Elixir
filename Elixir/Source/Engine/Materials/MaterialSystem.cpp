@@ -40,7 +40,10 @@ namespace Elixir::Materials
         m_SubmittedScenes.push_back(std::move(scene));
     }
 
-    SRenderResult MaterialSystem::RenderFrame()
+    void MaterialSystem::AddPasses(
+        Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+        const Elixir::Renderer::SRGImageHandle sceneColor
+    )
     {
         EE_CORE_ASSERT(m_IsCollectingFrame, "Material rendering requires BeginFrame.")
 
@@ -51,7 +54,12 @@ namespace Elixir::Materials
             scenes.push_back(PrepareScene(scene));
 
         m_IsCollectingFrame = false;
-        return m_Renderer->RenderFrame(scenes);
+        m_Renderer->AddPasses(graphBuilder, sceneColor, scenes);
+    }
+
+    const SRenderResult& MaterialSystem::GetLastRenderResult() const
+    {
+        return m_Renderer->GetLastRenderResult();
     }
 
     SPreparedScene MaterialSystem::PrepareScene(const MaterialRenderScene& scene)

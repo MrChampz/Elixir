@@ -310,6 +310,12 @@ namespace Elixir::Renderer
         return { index, m_Resources.Generation };
     }
 
+    Ref<Image> RenderGraphBuilder::GetImage(const SRGImageHandle handle) const
+    {
+        const auto* resource = m_Resources.Find(handle);
+        return resource ? resource->Image : nullptr;
+    }
+
     void RenderGraphBuilder::MarkOutput(const SRGImageHandle handle)
     {
         MarkResourceOutput(handle);

@@ -120,13 +120,16 @@ namespace Elixir
             m_BloomTarget->Resize(extent);
     }
 
-    void PostProcessor::Apply(
-        const Ref<Image>& sceneTarget,
-        const Ref<Image>& renderTarget
+    void PostProcessor::AddPasses(
+        RenderGraphBuilder& graphBuilder,
+        const SRGImageHandle sceneColor,
+        const SRGImageHandle output
     )
     {
-        EE_PROFILE_ZONE_SCOPED_NAMED("PostProcessor::Apply")
+        EE_PROFILE_ZONE_SCOPED_NAMED("PostProcessor::AddPasses")
 
+        const auto sceneTarget = graphBuilder.GetImage(sceneColor);
+        const auto renderTarget = graphBuilder.GetImage(output);
         if (!sceneTarget || !renderTarget)
         {
             EE_CORE_ERROR("Post processing requires a scene target and a render target.")
@@ -141,7 +144,7 @@ namespace Elixir
         const auto extent = sceneTarget->GetExtent();
         EE_CORE_ASSERT(
             m_BloomTarget && HasEqualExtent(m_BloomTarget->GetExtent(), extent),
-            "Post-process targets must be resized before Apply."
+            "Post-process targets must be resized before AddPasses."
         )
 
         const SPostProcessFrameData frameData{
@@ -160,62 +163,42 @@ namespace Elixir
         m_BloomShader->BindConstantBuffer("cbPostProcess", frameBuffer);
         m_ToneMapShader->BindConstantBuffer("cbPostProcess", frameBuffer);
 
-        RenderGraphBuilder builder;
-        const auto scene = builder.RegisterExternalImage("Scene", sceneTarget);
-        const auto bloom = builder.RegisterExternalImage(
+        const auto bloom = graphBuilder.RegisterExternalImage(
             "Bloom",
             m_BloomTarget,
-            ERGInitialContents::None
-        );
-        const auto output = builder.RegisterExternalImage(
-            "Output",
-            renderTarget,
             ERGInitialContents::None
         );
 
         constexpr auto shaderRead = EResourceAccess::ShaderReadGraphics;
 
         // Both passes draw one triangle that covers every pixel.
-        builder.AddPass(
+        graphBuilder.AddPass(
             "Bloom",
             {
-                .Images = {{ scene, shaderRead }},
+                .Images = {{ sceneColor, shaderRead }},
                 .RenderTarget = SRGRenderTarget{ bloom, ELoadAction::NoAction }
             },
-            [this, scene](const RenderGraphPassContext& pass)
+            [this, sceneColor](const RenderGraphPassContext& pass)
             {
-                m_BloomShader->BindImage("sceneTarget", pass.GetImage(scene));
+                m_BloomShader->BindImage("sceneTarget", pass.GetImage(sceneColor));
                 m_BloomPipeline->Bind(pass.GetCommandBuffer());
                 pass.GetCommandBuffer()->Draw(3);
             }
         );
-        builder.AddPass(
+        graphBuilder.AddPass(
             "ToneMap",
             {
-                .Images = {{ scene, shaderRead }, { bloom, shaderRead }},
+                .Images = {{ sceneColor, shaderRead }, { bloom, shaderRead }},
                 .RenderTarget = SRGRenderTarget{ output, ELoadAction::NoAction }
             },
-            [this, scene, bloom](const RenderGraphPassContext& pass)
+            [this, sceneColor, bloom](const RenderGraphPassContext& pass)
             {
-                m_ToneMapShader->BindImage("sceneTarget", pass.GetImage(scene));
+                m_ToneMapShader->BindImage("sceneTarget", pass.GetImage(sceneColor));
                 m_ToneMapShader->BindImage("bloomTarget", pass.GetImage(bloom));
                 m_ToneMapPipeline->Bind(pass.GetCommandBuffer());
                 pass.GetCommandBuffer()->Draw(3);
             }
         );
-        builder.MarkOutput(output);
-
-        // The builder already logged the reason when it cannot produce a graph.
-        const auto graph = std::move(builder).Build();
-        if (!graph) return;
-
-        const auto cmd = m_Context->GetSecondaryCommandBuffer("Post Process");
-        cmd->Begin();
-
-        graph->Execute(cmd);
-
-        cmd->End();
-        m_Context->EnqueueSecondaryCommandBuffer(cmd);
     }
 
 }

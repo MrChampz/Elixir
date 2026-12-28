@@ -9,15 +9,23 @@
 #include <Engine/GUI/Renderer/TextRenderPass.h>
 #include <Engine/GUI/Renderer/DebugRenderPass.h>
 #include <Engine/Graphics/Pipeline/PipelineBuilder.h>
-#include <Engine/Graphics/CommandBuffer.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
 
 namespace Elixir::GUI
 {
+    using Elixir::Renderer::RenderGraphBuilder;
+    using Elixir::Renderer::RenderGraphPassContext;
+    using Elixir::Renderer::SRGImageHandle;
+    using Elixir::Renderer::SRGPassParameters;
+    using Elixir::Renderer::SRGRenderTarget;
+
     Renderer::Renderer(
         const GraphicsContext* context,
         const ShaderLoader* shaderLoader,
         const Extent2D& extent
-    ) : m_DPIScale(context->GetDPIScale()), m_RenderExtent(extent), m_GraphicsContext(context)
+    ) : m_DPIScale(context->GetDPIScale()),
+        m_RenderExtent(extent),
+        m_GraphicsContext(context)
     {
         EE_CORE_ASSERT(extent.Width > 0 && extent.Height > 0, "Render extent must be greater than zero!")
         EE_CORE_INFO("Initializing GUI Renderer {}.", extent)
@@ -70,27 +78,59 @@ namespace Elixir::GUI
 
         for (const auto& pass : m_RenderPasses)
             pass->EndFrame();
+
+        m_SampledTargets.clear();
+
+        for (const auto& command : batch.GetCommands())
+        {
+            // Other images only receive uploads, which the graph does not track.
+            const auto& image = command.Image;
+            if (!image || !(image->GetUsage() & EImageUsage::RenderTarget)) continue;
+
+            if (std::ranges::find(m_SampledTargets, image) == m_SampledTargets.end())
+                m_SampledTargets.push_back(image);
+        }
     }
 
-    void Renderer::Draw() const
+    void Renderer::AddPasses(
+        RenderGraphBuilder& graphBuilder,
+        const SRGImageHandle output
+    ) const
     {
-        EE_PROFILE_ZONE_SCOPED_NAMED("GUI::Renderer::Draw")
-        const auto cmd = m_GraphicsContext->GetSecondaryCommandBuffer("GUI");
-        BeginRendering(cmd);
+        EE_PROFILE_ZONE_SCOPED_NAMED("GUI::Renderer::AddPasses")
 
-        RenderPass* lastPass = nullptr;
-        for (const auto& item : m_DrawItems)
+        // The GUI blends over the output of earlier passes.
+        SRGPassParameters parameters{ .RenderTarget = SRGRenderTarget{ output } };
+
+        for (const auto& image : m_SampledTargets)
         {
-            if (item.Pass != lastPass)
-            {
-                item.Pass->Bind(cmd);
-                lastPass = item.Pass;
-            }
+            // Skip an image that lost its storage, so it does not fail the whole frame.
+            if (!image->IsValid()) continue;
 
-            item.Pass->Render(cmd, item.FirstInstance, item.InstanceCount);
+            const auto handle = graphBuilder.RegisterExternalImage("GUI Image", image);
+            parameters.Images.push_back({ handle, EResourceAccess::ShaderReadGraphics });
         }
 
-        EndRendering(cmd);
+        graphBuilder.AddPass(
+            "GUI",
+            std::move(parameters),
+            [this](const RenderGraphPassContext& context)
+            {
+                const auto& cmd = context.GetCommandBuffer();
+
+                const RenderPass* lastPass = nullptr;
+                for (const auto& item : m_DrawItems)
+                {
+                    if (item.Pass != lastPass)
+                    {
+                        item.Pass->Bind(cmd);
+                        lastPass = item.Pass;
+                    }
+
+                    item.Pass->Render(cmd, item.FirstInstance, item.InstanceCount);
+                }
+            }
+        );
     }
 
     void Renderer::RegisterRenderPass(const Ref<RenderPass>& pass)
@@ -136,43 +176,6 @@ namespace Elixir::GUI
             m_PerFrameConstantBuffer
         );
         RegisterRenderPass(debug);
-    }
-
-    void Renderer::BeginRendering(const Ref<CommandBuffer>& cmd) const
-    {
-        const auto renderTarget = m_GraphicsContext->GetRenderTarget();
-        const auto extent = renderTarget->GetExtent();
-        const auto renderingInfo = SRenderingInfo
-        {
-            .RenderTarget = renderTarget,
-            .RenderArea = extent
-        };
-
-        Viewport viewport = {};
-        viewport.X = 0;
-        viewport.Y = 0;
-        viewport.Width = extent.Width;
-        viewport.Height = extent.Height;
-        viewport.MinDepth = 0.0f;
-        viewport.MaxDepth = 1.0f;
-
-        Rect2D scissor = {};
-        scissor.Offset = { 0, 0 };
-        scissor.Extent = extent;
-
-        // The GUI blends over the output of earlier passes, so their writes must finish first.
-        cmd->Begin();
-        renderTarget->Barrier(cmd.get());
-
-        cmd->BeginRendering(renderingInfo);
-        cmd->SetViewports({ viewport });
-        cmd->SetScissors({ scissor });
-    }
-
-    void Renderer::EndRendering(const Ref<CommandBuffer>& cmd) const
-    {
-        cmd->EndRendering();
-        m_GraphicsContext->EnqueueSecondaryCommandBuffer(cmd);
     }
 
     void Renderer::CalculateProjectionMatrix()

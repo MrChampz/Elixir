@@ -9,6 +9,7 @@
 #include "UI/Panels/StrandsPanel.h"
 #include "Assets/MeshAssets.h"
 #include <Engine/Mesh/MeshLoaderRegistry.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
 #include "Environment.h"
 #include <iostream>
 
@@ -283,7 +284,10 @@ void Editor::OnGUI(const Timestep frameTime)
     }
 }
 
-void Editor::Render(const Timestep frameTime)
+void Editor::Render(
+    const Timestep frameTime,
+    Elixir::Renderer::RenderGraphBuilder& graphBuilder
+)
 {
     EE_PROFILE_ZONE_SCOPED()
     m_GraphicsContext->Clear();
@@ -314,16 +318,18 @@ void Editor::Render(const Timestep frameTime)
             }
             m_StrandScene.Manager->Render(camera, m_StrandScene.HDRTarget);
         }
-        m_StrandScene.Materials->RenderFrame();
+        const auto sceneColor = graphBuilder.RegisterExternalImage(
+            "Strand Scene Color",
+            m_StrandScene.HDRTarget
+        );
+        m_StrandScene.Materials->AddPasses(graphBuilder, sceneColor);
         if (active)
         {
-            m_StrandScene.PostProcess->Apply(m_StrandScene.HDRTarget, m_StrandScene.DisplayTarget);
-            const auto command =
-                m_GraphicsContext->GetSecondaryCommandBuffer("Editor Strand Display Barrier");
-            command->Begin();
-            m_StrandScene.DisplayTarget->Barrier(command.get());
-            command->End();
-            m_GraphicsContext->EnqueueSecondaryCommandBuffer(command);
+            const auto output = graphBuilder.RegisterExternalImage(
+                "Strand Display",
+                m_StrandScene.DisplayTarget
+            );
+            m_StrandScene.PostProcess->AddPasses(graphBuilder, sceneColor, output);
         }
     }
     for (const auto& document : m_Documents)
@@ -331,15 +337,17 @@ void Editor::Render(const Timestep frameTime)
         document.Materials->BeginFrame();
         if (document.Panel->IsActive()) m_GraphicsContext->Clear(document.HDRTarget);
         document.Panel->Render(frameTime, document.HDRTarget);
-        document.Materials->RenderFrame();
+        const auto sceneColor = graphBuilder.RegisterExternalImage(
+            "Document Scene Color",
+            document.HDRTarget
+        );
+        document.Materials->AddPasses(graphBuilder, sceneColor);
         if (!document.Panel->IsActive()) continue;
-        document.PostProcess->Apply(document.HDRTarget, document.DisplayTarget);
-        const auto command =
-            m_GraphicsContext->GetSecondaryCommandBuffer("Editor Document Display Barrier");
-        command->Begin();
-        document.DisplayTarget->Barrier(command.get());
-        command->End();
-        m_GraphicsContext->EnqueueSecondaryCommandBuffer(command);
+        const auto output = graphBuilder.RegisterExternalImage(
+            "Document Display",
+            document.DisplayTarget
+        );
+        document.PostProcess->AddPasses(graphBuilder, sceneColor, output);
     }
     for (const auto& document : m_MeshDocuments)
     {
@@ -352,14 +360,16 @@ void Editor::Render(const Timestep frameTime)
             document.Renderer->Render(document.Mesh);
             document.Renderer->EndFrame();
         }
-        document.Materials->RenderFrame();
-        document.PostProcess->Apply(document.HDRTarget, document.DisplayTarget);
-        const auto command =
-            m_GraphicsContext->GetSecondaryCommandBuffer("Editor Mesh Display Barrier");
-        command->Begin();
-        document.DisplayTarget->Barrier(command.get());
-        command->End();
-        m_GraphicsContext->EnqueueSecondaryCommandBuffer(command);
+        const auto sceneColor = graphBuilder.RegisterExternalImage(
+            "Mesh Scene Color",
+            document.HDRTarget
+        );
+        document.Materials->AddPasses(graphBuilder, sceneColor);
+        const auto output = graphBuilder.RegisterExternalImage(
+            "Mesh Display",
+            document.DisplayTarget
+        );
+        document.PostProcess->AddPasses(graphBuilder, sceneColor, output);
     }
 }
 

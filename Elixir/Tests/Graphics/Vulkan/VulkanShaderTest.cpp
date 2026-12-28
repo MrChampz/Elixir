@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <Graphics/Vulkan/VulkanDescriptorPool.h>
 #include <Graphics/Vulkan/VulkanShader.h>
+#include "RenderGraphFrame.h"
 #include "VulkanTestContext.h"
 #include <cstring>
 #include <Engine/Graphics/CommandBuffer.h>
@@ -168,7 +169,15 @@ TEST(VulkanShaderTest, StrandEffectSimulatesAndRecordsTubeDrawsThroughAether)
             materials.BeginFrame();
             manager.BeginFrame(Timestep(1.0f / 30));
             manager.Render(camera, context->GetRenderTarget());
-            result = materials.RenderFrame();
+            RecordRenderGraph(
+                context,
+                context->GetRenderTarget(),
+                [&](auto& graphBuilder, const auto target)
+                {
+                    materials.AddPasses(graphBuilder, target);
+                }
+            );
+            result = materials.GetLastRenderResult();
         });
         ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));
     }
@@ -206,7 +215,15 @@ TEST(VulkanShaderTest, StrandSamplesCompileAndRenderWithMovingRoots)
                 materials.BeginFrame();
                 manager.BeginFrame(Timestep(0.1f));
                 manager.Render(camera, context->GetRenderTarget());
-                result = materials.RenderFrame();
+                RecordRenderGraph(
+                    context,
+                    context->GetRenderTarget(),
+                    [&](auto& graphBuilder, const auto target)
+                    {
+                        materials.AddPasses(graphBuilder, target);
+                    }
+                );
+                result = materials.GetLastRenderResult();
             });
             ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));
         }
@@ -767,7 +784,15 @@ TEST(VulkanShaderTest, StrandRendererUsesDefaultsWithoutAuthoredRenderConfig)
         materials.BeginFrame();
         manager.BeginFrame(Timestep(1.0f / 60));
         manager.Render(camera, context->GetRenderTarget());
-        result = materials.RenderFrame();
+        RecordRenderGraph(
+            context,
+            context->GetRenderTarget(),
+            [&](auto& graphBuilder, const auto target)
+            {
+                materials.AddPasses(graphBuilder, target);
+            }
+        );
+        result = materials.GetLastRenderResult();
     });
     ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));
     context->WaitDeviceIdle();
@@ -982,7 +1007,15 @@ TEST(VulkanShaderTest, MigratedEffectsRenderAdditiveAndRefractiveMaterialsThroug
                 materials.BeginFrame();
                 manager.BeginFrame(Timestep(1.0f / 30));
                 manager.Render(camera, context->GetRenderTarget());
-                result = materials.RenderFrame();
+                RecordRenderGraph(
+                    context,
+                    context->GetRenderTarget(),
+                    [&](auto& graphBuilder, const auto target)
+                    {
+                        materials.AddPasses(graphBuilder, target);
+                    }
+                );
+                result = materials.GetLastRenderResult();
             });
             ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));
         }

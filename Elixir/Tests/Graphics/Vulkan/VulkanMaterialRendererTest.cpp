@@ -14,6 +14,7 @@ using namespace testing;
 
 #include "HostReadback.h"
 #include "ValidationErrors.h"
+#include "RenderGraphFrame.h"
 #include "VulkanTestContext.h"
 
 using namespace Elixir::Vulkan;
@@ -359,8 +360,9 @@ namespace
         /**
          * @brief Renders one frame and waits for the GPU.
          * @param color Color target of the frame.
+         * @param graphTarget Image whose handle the materials receive.
          */
-        SRenderResult Render(const Ref<Image>& color)
+        SRenderResult Render(const Ref<Image>& color, const Ref<Image>& graphTarget)
         {
             EXPECT_TRUE(m_Materials.SetRenderTargets(color, CreateDepthTarget(m_Context)));
 
@@ -371,12 +373,26 @@ namespace
                 m_Renderer.BeginFrame(PixelCamera(), m_Lighting);
                 EXPECT_TRUE(m_Renderer.Render(m_Mesh));
                 m_Renderer.EndFrame();
-                result = m_Materials.RenderFrame();
+                RecordRenderGraph(
+                    m_Context,
+                    graphTarget,
+                    [&](auto& graphBuilder, const auto target)
+                    {
+                        m_Materials.AddPasses(graphBuilder, target);
+                    }
+                );
+                result = m_Materials.GetLastRenderResult();
             });
             EXPECT_TRUE(m_Context->RunRenderTaskAndWait([] {}));
             m_Context->WaitDeviceIdle();
             return result;
         }
+
+        /**
+         * @brief Renders one frame to a color target and waits for the GPU.
+         * @param color Color target of the frame.
+         */
+        SRenderResult Render(const Ref<Image>& color) { return Render(color, color); }
 
     private:
         VulkanGraphicsContext* m_Context;
@@ -486,5 +502,22 @@ TEST(VulkanMaterialRendererTest, SkipsTransmissionWhenTheTargetCannotBeCopied)
         SExpectedPixel{ "Only transmission", 15, 8, { 0, 0, 102, 255 } }
     };
     ExpectPixels(ReadPixels(context, color), expectedPixels);
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
+TEST(VulkanMaterialRendererTest, SkipsPassesWhenTheHandleIsNotItsColorTarget)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+    LayerScene scene(context);
+
+    const auto color = CreateColorTarget(context);
+    const auto other = CreateColorTarget(context);
+    const auto skipped = scene.Render(color, other);
+    EXPECT_EQ(skipped.MaterialCount, 0u);
+    EXPECT_EQ(skipped.DrawCount, 0u);
+
+    // The skipped frame does not affect the next one.
+    EXPECT_GT(scene.Render(color).DrawCount, 0u);
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
 }

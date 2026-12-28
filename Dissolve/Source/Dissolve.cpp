@@ -465,10 +465,13 @@ void Dissolve::Prepare(const Timestep frameTime)
     m_RequestedStrafe.store(requested.x, std::memory_order_relaxed);
 }
 
-void Dissolve::Render(const Timestep frameTime)
+void Dissolve::Render(
+    const Timestep frameTime,
+    Elixir::Renderer::RenderGraphBuilder& graphBuilder
+)
 {
     EE_PROFILE_ZONE_SCOPED()
-    Application::Render(frameTime);
+    Application::Render(frameTime, graphBuilder);
 
     m_CameraController->Update(frameTime);
     auto& aether = GetAetherManager();

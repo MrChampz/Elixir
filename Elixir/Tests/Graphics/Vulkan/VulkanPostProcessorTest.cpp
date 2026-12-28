@@ -11,6 +11,7 @@ using namespace testing;
 #include <glm/gtc/packing.hpp>
 
 #include "HostReadback.h"
+#include "RenderGraphFrame.h"
 #include "VulkanTestContext.h"
 
 using namespace Elixir::Vulkan;
@@ -135,7 +136,14 @@ TEST(VulkanPostProcessorTest, AppliesBloomAndToneMapping)
     // The second frame checks that nothing depends on the initial contents of the targets.
     for (int frame = 0; frame < 2; ++frame)
     {
-        context->RenderFrame([&] { postProcessor.Apply(scene, target); });
+        context->RenderFrame([&]
+        {
+            RecordRenderGraph(context, target, [&](auto& graphBuilder, const auto output)
+            {
+                const auto sceneColor = graphBuilder.RegisterExternalImage("Scene", scene);
+                postProcessor.AddPasses(graphBuilder, sceneColor, output);
+            });
+        });
         ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));
         context->WaitDeviceIdle();
 
@@ -167,9 +175,65 @@ TEST(VulkanPostProcessorTest, IgnoresMissingTargets)
 
     context->RenderFrame([&]
     {
-        postProcessor.Apply(nullptr, image);
-        postProcessor.Apply(image, nullptr);
+        // The errors must not fail the graph that other systems share.
+        RecordRenderGraph(context, image, [&](auto& graphBuilder, const auto target)
+        {
+            postProcessor.AddPasses(graphBuilder, {}, target);
+            postProcessor.AddPasses(graphBuilder, target, {});
+        });
     });
     EXPECT_TRUE(context->RunRenderTaskAndWait([] {}));
     context->WaitDeviceIdle();
+}
+
+TEST(VulkanPostProcessorTest, SeveralProcessorsShareOneGraph)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    const ShaderLoader loader(context);
+
+    const auto texels = CreateSceneTexels();
+    const auto scene = Image::Create(context, {
+        .Width = TargetSize,
+        .Height = TargetSize,
+        .Format = EImageFormat::R16G16B16A16_SFLOAT,
+        .Usage = EImageUsage::Sampled,
+        .InitialLayout = EImageLayout::General,
+        .InitialData = texels.data()
+    });
+    const auto createTarget = [context]
+    {
+        return Image::Create(context, {
+            .Width = TargetSize,
+            .Height = TargetSize,
+            .Format = EImageFormat::R8G8B8A8_SRGB,
+            .Usage = EImageUsage::RenderTarget | EImageUsage::TransferSrc,
+            .InitialLayout = EImageLayout::General
+        });
+    };
+    const auto normal = createTarget();
+    const auto dark = createTarget();
+    ASSERT_TRUE(scene && normal && dark);
+
+    PostProcessor normalProcessor(context, &loader, scene->GetExtent());
+    PostProcessor darkProcessor(context, &loader, scene->GetExtent());
+    darkProcessor.GetSettings().Exposure = -20.0f;
+
+    context->RenderFrame([&]
+    {
+        RecordRenderGraph(context, dark, [&](auto& graphBuilder, const auto darkOutput)
+        {
+            const auto sceneColor = graphBuilder.RegisterExternalImage("Scene", scene);
+            const auto normalOutput = graphBuilder.RegisterExternalImage("Normal", normal);
+            normalProcessor.AddPasses(graphBuilder, sceneColor, normalOutput);
+            graphBuilder.MarkOutput(normalOutput);
+            darkProcessor.AddPasses(graphBuilder, sceneColor, darkOutput);
+        });
+    });
+    ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));
+    context->WaitDeviceIdle();
+
+    // Passes execute after both processors added theirs, each with its own settings.
+    constexpr auto center = 7 * TargetSize + 7;
+    EXPECT_GT(ReadPixels(context, normal)[center][2], 200);
+    EXPECT_LT(ReadPixels(context, dark)[center][2], 10);
 }

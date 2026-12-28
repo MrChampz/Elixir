@@ -11,6 +11,8 @@ namespace Elixir
     class ShaderLoader;
 }
 
+namespace Elixir::Renderer { class RenderGraphBuilder; }
+
 namespace Elixir::Materials
 {
     using namespace Rendering;
@@ -72,11 +74,28 @@ namespace Elixir::Materials
         void Submit(MaterialRenderScene scene);
 
         /**
-         * @brief Records all scenes submitted for the current graphics frame.
-         * @return Counts of prepared materials, batches, and draws.
+         * @brief Adds the passes that draw all scenes submitted for the current frame.
+         *
+         * The passes draw over the contents of the color target. They are culled unless a
+         * later pass reads the color target or the caller marks it as an output.
+         * A handle of any other image logs an error and adds no passes.
+         *
+         * @param graphBuilder Builder of the frame graph that receives the passes.
+         * @param sceneColor Color target set at construction or by SetRenderTargets.
          * @pre BeginFrame was called for the current graphics frame.
+         * @pre The graph executes in this frame, before the next BeginFrame.
          */
-        SRenderResult RenderFrame();
+        void AddPasses(
+            Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+            Elixir::Renderer::SRGImageHandle sceneColor
+        );
+
+        /**
+         * @brief Returns the work recorded for the last frame.
+         * @return Counts of materials, batches, and draws. Batches and draws are counted while
+         * the graph executes.
+         */
+        const SRenderResult& GetLastRenderResult() const;
 
     private:
         /**
