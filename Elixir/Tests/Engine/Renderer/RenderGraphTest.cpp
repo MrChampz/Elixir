@@ -605,6 +605,27 @@ TEST(RenderGraphTest, BuilderReturnsTheImageOfItsHandles)
     EXPECT_TRUE(std::move(builder).Build());
 }
 
+TEST(RenderGraphTest, FindsRegisteredImagesWithoutRepeatingTheirContents)
+{
+    const auto image = CreateImage();
+
+    RenderGraphBuilder builder;
+    builder.RegisterExternalBuffer("Buffer", CreateBuffer());
+    EXPECT_FALSE(builder.FindImage(image).IsValid());
+    EXPECT_FALSE(builder.FindImage(nullptr).IsValid());
+
+    const auto handle = builder.RegisterExternalImage(
+        "Image",
+        image,
+        ERGInitialContents::None
+    );
+    const auto found = builder.FindImage(image);
+    ASSERT_TRUE(found.IsValid());
+    EXPECT_EQ(found.Index, handle.Index);
+    EXPECT_EQ(builder.GetImage(found), image);
+    EXPECT_FALSE(builder.FindImage(CreateImage()).IsValid());
+}
+
 TEST(RenderGraphTest, RejectsConflictingInitialContentsWithValidation)
 {
     const ScopedValidation validation(true);

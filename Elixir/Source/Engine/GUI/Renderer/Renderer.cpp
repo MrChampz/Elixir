@@ -107,7 +107,11 @@ namespace Elixir::GUI
             // Skip an image that lost its storage, so it does not fail the whole frame.
             if (!image->IsValid()) continue;
 
-            const auto handle = graphBuilder.RegisterExternalImage("GUI Image", image);
+            // The pass that produces the image declares whether it has initial contents.
+            auto handle = graphBuilder.FindImage(image);
+            if (!handle.IsValid())
+                handle = graphBuilder.RegisterExternalImage("GUI Image", image);
+
             parameters.Images.push_back({ handle, EResourceAccess::ShaderReadGraphics });
         }
 

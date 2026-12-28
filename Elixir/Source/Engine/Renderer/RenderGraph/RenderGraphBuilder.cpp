@@ -210,12 +210,10 @@ namespace Elixir::Renderer
 
         auto& entries = m_Resources.Entries;
 
-        for (uint32_t index = 0; index < entries.size(); ++index)
+        const auto handle = FindImage(image);
+        if (handle.IsValid())
         {
-            if (entries[index].Image != image)
-                continue;
-
-            const auto& entry = entries[index];
+            const auto& entry = entries[handle.Index];
             if (!RenderGraphValidator::ValidateInitialContents(
                 entry.Name,
                 entry.Contents,
@@ -226,7 +224,7 @@ namespace Elixir::Renderer
                 return {};
             }
 
-            return { index, m_Resources.Generation };
+            return handle;
         }
 
         if (entries.size() >= UINT32_MAX)
@@ -314,6 +312,21 @@ namespace Elixir::Renderer
     {
         const auto* resource = m_Resources.Find(handle);
         return resource ? resource->Image : nullptr;
+    }
+
+    SRGImageHandle RenderGraphBuilder::FindImage(const Ref<Image>& image) const
+    {
+        // Buffers also have an entry, whose image is null.
+        if (!image) return {};
+
+        const auto& entries = m_Resources.Entries;
+        for (uint32_t index = 0; index < entries.size(); ++index)
+        {
+            if (entries[index].Image == image)
+                return { index, m_Resources.Generation };
+        }
+
+        return {};
     }
 
     void RenderGraphBuilder::MarkOutput(const SRGImageHandle handle)

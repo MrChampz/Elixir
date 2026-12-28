@@ -124,7 +124,12 @@ TEST(VulkanGUIRendererTest, DrawsPreviewsOfTheSameGraphAndCullsUnusedOnes)
                     uint32_t& count
                 )
                 {
-                    const auto handle = graphBuilder.RegisterExternalImage("Target", image);
+                    // The GUI must accept contents that only exist after this pass.
+                    const auto handle = graphBuilder.RegisterExternalImage(
+                        "Target",
+                        image,
+                        ERGInitialContents::None
+                    );
                     graphBuilder.AddPass(
                         "Clear Target",
                         {
