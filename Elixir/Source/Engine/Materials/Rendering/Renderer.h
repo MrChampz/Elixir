@@ -100,6 +100,16 @@ namespace Elixir::Materials::Rendering
         const BufferLayout* VertexLayout = nullptr;
     };
 
+    /** @brief Describes the formats of the targets that a material pipeline draws to. */
+    struct STargetFormats
+    {
+        EImageFormat RenderTarget = EImageFormat::Undefined;
+        EDepthStencilImageFormat DepthStencil = EDepthStencilImageFormat::Undefined;
+
+        /** @brief Compares two sets of target formats. */
+        bool operator==(const STargetFormats&) const = default;
+    };
+
     /** @brief Associates a constant buffer with a shader binding name. */
     struct SConstantBufferBinding
     {
@@ -167,6 +177,9 @@ namespace Elixir::Materials::Rendering
         /** Pipeline requirements for the pass. */
         SPipelineRequest Pipeline;
 
+        /** Formats of the targets bound while the pass draws. */
+        STargetFormats Targets;
+
         /** External buffers required by the pass. */
         SExternalResources ExternalResources;
 
@@ -205,29 +218,9 @@ namespace Elixir::Materials::Rendering
          * @brief Creates a material renderer.
          * @param context Graphics context used to create pipelines.
          * @param materialCapacity Maximum unique materials supported by one frame.
-         * @param colorTarget Color target that receives material rendering.
-         * @param depthTarget Optional depth target that receives material rendering.
-         * @pre All arguments are valid for the renderer lifetime.
+         * @pre context remains valid for the renderer lifetime.
          */
-        Renderer(
-            const GraphicsContext* context,
-            uint32_t materialCapacity,
-            const Ref<Image>& colorTarget,
-            const Ref<Image>& depthTarget = nullptr
-        );
-
-        /**
-         * @brief Selects matching color and depth targets for subsequent frames.
-         *
-         * Materials that sample the scene color need a color target with TransferSrc usage and
-         * General layout. With any other target, their surfaces are skipped with an error.
-         *
-         * @param color Color target that receives material rendering.
-         * @param depth Depth target with the same size as the color target.
-         * @return False when the target pair is invalid.
-         * @pre Serialize changes with frame recording.
-         */
-        bool SetRenderTargets(const Ref<Image>& color, const Ref<Image>& depth);
+        Renderer(const GraphicsContext* context, uint32_t materialCapacity);
 
         /** @brief Selects resources for the current graphics frame. */
         void BeginFrame();
@@ -235,16 +228,21 @@ namespace Elixir::Materials::Rendering
         /**
          * @brief Adds the passes that draw all resolved material scenes, in order.
          *
-         * A handle of an image other than the color target logs an error and adds no passes.
+         * An invalid target handle logs an error and adds no passes. Materials that sample
+         * the scene color need a color target with TransferSrc usage and General layout. With
+         * any other target, their surfaces are skipped with an error.
          *
          * @param graphBuilder Builder of the frame graph that receives the passes.
-         * @param sceneColor Color target set at construction or by SetRenderTargets.
+         * @param sceneColor Render target that the materials draw over.
+         * @param sceneDepth Depth-stencil target cleared before the first draw. It has the
+         * same size as sceneColor.
          * @param scenes Scenes with material proxies resolved by MaterialSystem.
          * @pre The material render scenes stay valid until the graph executes in this frame.
          */
         void AddPasses(
             Elixir::Renderer::RenderGraphBuilder& graphBuilder,
             Elixir::Renderer::SRGImageHandle sceneColor,
+            Elixir::Renderer::SRGImageHandle sceneDepth,
             std::span<const SPreparedScene> scenes
         );
 
@@ -323,6 +321,7 @@ namespace Elixir::Materials::Rendering
             const Shader* Shader = nullptr;
             uint64_t VertexLayoutKey = 0;
             bool DoubleSided = false;
+            STargetFormats Targets;
 
             bool operator==(const SPipelineKey&) const = default;
         };
@@ -338,6 +337,11 @@ namespace Elixir::Materials::Rendering
                 Hash::HashCombine(hash, Hash::Hash<const Shader*>(key.Shader));
                 Hash::HashCombine(hash, Hash::Hash<uint64_t>(key.VertexLayoutKey));
                 Hash::HashCombine(hash, Hash::Hash<bool>(key.DoubleSided));
+
+                const auto& targets = key.Targets;
+                Hash::HashCombine(hash, Hash::Hash<uint32_t>((uint32_t)targets.RenderTarget));
+                Hash::HashCombine(hash, Hash::Hash<uint32_t>((uint32_t)targets.DepthStencil));
+
                 return hash;
             }
         };
@@ -388,10 +392,16 @@ namespace Elixir::Materials::Rendering
             FrameTable& materialTable
         );
 
-        /** Records draw commands for a scene with prepared material indices. */
+        /**
+         * @brief Records draw commands for a scene with prepared material indices.
+         * @param cmd Command buffer that is rendering to the targets.
+         * @param scene Scene with prepared material indices.
+         * @param targets Formats of the bound targets.
+         */
         SRenderResult RecordScene(
             const Ref<CommandBuffer>& cmd,
-            const SPreparedRenderScene& scene
+            const SPreparedRenderScene& scene,
+            const STargetFormats& targets
         );
 
         /**
@@ -402,19 +412,23 @@ namespace Elixir::Materials::Rendering
 
         /**
          * @brief Creates or reuses the scene color copy of the active frame slot.
+         * @param colorTarget Image that the graph copies.
          * @return False after logging an error when the color target cannot be copied.
          */
-        bool PrepareSceneColorCopy();
+        bool PrepareSceneColorCopy(const Image& colorTarget);
 
         /**
          * @brief Adds the passes that draw scenes with prepared material indices, in order.
          * @param graphBuilder Builder of the frame graph that receives the passes.
-         * @param sceneColor Color target of the passes.
+         * @param sceneColor Render target of the passes.
+         * @param sceneDepth Depth-stencil target of the passes.
          * @param scenes Scenes with prepared material indices.
+         * @pre Both handles belong to graphBuilder.
          */
         void AddScenePasses(
             Elixir::Renderer::RenderGraphBuilder& graphBuilder,
             Elixir::Renderer::SRGImageHandle sceneColor,
+            Elixir::Renderer::SRGImageHandle sceneDepth,
             std::span<const SPreparedRenderScene> scenes
         );
 
@@ -424,14 +438,24 @@ namespace Elixir::Materials::Rendering
         /** Returns the buffer for the active graphics frame slot. */
         const Ref<DynamicStorageBuffer>& GetActiveMaterialBuffer() const;
 
-        /** Returns a cached pipeline or creates one for the request. */
+        /**
+         * @brief Returns a cached pipeline or creates one for the request.
+         * @param pass Material pass that uses the pipeline.
+         * @param shadingModel Shading model of the material.
+         * @param blendMode Blend mode of the material.
+         * @param shader Shader compiled for the pass.
+         * @param doubleSided Whether the pipeline draws both faces.
+         * @param request Vertex layout of the geometry.
+         * @param targets Formats of the targets that the pipeline draws to.
+         */
         Ref<GraphicsPipeline> GetPipeline(
             EMaterialPass pass,
             EMaterialShadingModel shadingModel,
             EMaterialBlendMode blendMode,
             const Ref<Shader>& shader,
             bool doubleSided,
-            const SPipelineRequest& request
+            const SPipelineRequest& request,
+            const STargetFormats& targets
         );
 
         /** Binds and validates the descriptor resources for a shader. */
@@ -444,8 +468,6 @@ namespace Elixir::Materials::Rendering
         std::unordered_map<SPipelineKey, Ref<GraphicsPipeline>, SPipelineKeyHasher> m_Pipelines;
         std::unordered_map<const Shader*, SDescriptorBindingState> m_DescriptorBindings;
 
-        Ref<Image> m_ColorTarget;
-        Ref<Image> m_DepthTarget;
         FrameSlotState<SFrameSlot> m_FrameSlots;
         uint64_t m_CurrentFrameNumber = UINT64_MAX;
         SRenderResult m_LastResult;

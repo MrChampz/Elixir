@@ -57,8 +57,7 @@ namespace Elixir
         m_MaterialSystem = CreateScope<MaterialSystem>(
             m_GraphicsContext.get(),
             SMaterialSystemConfig{ .InitialFrameCapacity = 256 },
-            m_ShaderLoader.get(),
-            m_SceneTarget
+            m_ShaderLoader.get()
         );
 
         MeshLoaderRegistry::Initialize(*m_GraphicsContext);
@@ -246,6 +245,11 @@ namespace Elixir
             "Scene Color",
             m_SceneTarget
         );
+        const auto sceneDepth = graphBuilder.RegisterExternalImage(
+            "Scene Depth",
+            m_GraphicsContext->GetDepthStencilRenderTarget(),
+            ERGInitialContents::None
+        );
         const auto output = graphBuilder.RegisterExternalImage(
             "Output",
             m_GraphicsContext->GetRenderTarget()
@@ -256,7 +260,7 @@ namespace Elixir
 
         Render(frameTime, graphBuilder);
 
-        m_MaterialSystem->AddPasses(graphBuilder, sceneColor);
+        m_MaterialSystem->AddPasses(graphBuilder, sceneColor, sceneDepth);
         m_PostProcessor->AddPasses(graphBuilder, sceneColor, output);
         m_GUIManager->AddPasses(graphBuilder, output, guiFrame);
 

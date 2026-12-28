@@ -69,34 +69,6 @@ class VulkanImageTest : public testing::Test
 
 GraphicsContext* VulkanImageTest::Context = nullptr;
 
-TEST_F(VulkanImageTest, MaterialRendererAcceptsIndependentMatchingRenderTargets)
-{
-    const auto color = Image::Create(Context, {
-        .Width = 96, .Height = 48, .Format = EImageFormat::R16G16B16A16_SFLOAT,
-        .Usage = EImageUsage::RenderTarget | EImageUsage::Sampled,
-        .InitialLayout = EImageLayout::General,
-    });
-    const auto depth = Image::Create(Context, {
-        .Width = 96, .Height = 48, .Format = EImageFormat::D32_SFLOAT,
-        .Usage = EImageUsage::DepthStencil,
-        .InitialLayout = EImageLayout::DepthWrite,
-    });
-    const auto mismatchedDepth = Image::Create(Context, {
-        .Width = 48, .Height = 48, .Format = EImageFormat::D32_SFLOAT,
-        .Usage = EImageUsage::DepthStencil,
-        .InitialLayout = EImageLayout::DepthWrite,
-    });
-    ASSERT_TRUE(color && depth && mismatchedDepth);
-    Materials::Rendering::Renderer renderer(Context, 8, color);
-    EXPECT_TRUE(renderer.SetRenderTargets(color, depth));
-    EXPECT_FALSE(renderer.SetRenderTargets(color, mismatchedDepth));
-    EXPECT_FALSE(renderer.SetRenderTargets(color, color));
-    EXPECT_FALSE(renderer.SetRenderTargets(nullptr, depth));
-    EXPECT_TRUE(renderer.SetRenderTargets(color, depth));
-    // Publish the fallback texture as a frame would before releasing the renderer.
-    static_cast<VulkanGraphicsContext*>(Context)->GetBindlessDescriptorPool()->FlushDescriptors();
-}
-
 TEST_F(VulkanImageTest, VulkanImageCannotBeCopiedOrMoved)
 {
     EXPECT_FALSE(std::is_copy_constructible_v<VulkanImage>);

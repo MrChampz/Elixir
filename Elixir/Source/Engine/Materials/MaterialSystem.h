@@ -37,31 +37,14 @@ namespace Elixir::Materials
          * @param context Graphics context used by the material renderer.
          * @param config Initial frame-data storage configuration.
          * @param shaderLoader Loader used to obtain material shaders.
-         * @param colorTarget Color target that receives material rendering.
-         * @param depthTarget Optional depth target that receives material rendering.
          * @pre context and shaderLoader are valid.
          * @pre config.InitialFrameCapacity is greater than zero.
          */
         MaterialSystem(
             const GraphicsContext* context,
             SMaterialSystemConfig config,
-            const ShaderLoader* shaderLoader,
-            const Ref<Image>& colorTarget,
-            const Ref<Image>& depthTarget = nullptr
+            const ShaderLoader* shaderLoader
         );
-
-        /**
-         * @brief Selects matching color and depth targets for subsequent frames.
-         *
-         * Materials that sample the scene color need a color target with TransferSrc usage and
-         * General layout. With any other target, their surfaces are skipped with an error.
-         *
-         * @param color Color target that receives material rendering.
-         * @param depth Depth target with the same size as the color target.
-         * @return False when the target pair is invalid.
-         * @pre Serialize changes with frame recording.
-         */
-        bool SetRenderTargets(const Ref<Image>& color, const Ref<Image>& depth);
 
         /** @brief Starts material collection for the current graphics frame. */
         void BeginFrame();
@@ -78,16 +61,22 @@ namespace Elixir::Materials
          *
          * The passes draw over the contents of the color target. They are culled unless a
          * later pass reads the color target or the caller marks it as an output.
-         * A handle of any other image logs an error and adds no passes.
+         * An invalid target handle logs an error and adds no passes.
+         *
+         * Materials that sample the scene color need a color target with TransferSrc usage and
+         * General layout. With any other target, their surfaces are skipped with an error.
          *
          * @param graphBuilder Builder of the frame graph that receives the passes.
-         * @param sceneColor Color target set at construction or by SetRenderTargets.
+         * @param sceneColor Render target that the materials draw over.
+         * @param sceneDepth Depth-stencil target cleared before the first draw. It has the
+         * same size as sceneColor.
          * @pre BeginFrame was called for the current graphics frame.
          * @pre The graph executes in this frame, before the next BeginFrame.
          */
         void AddPasses(
             Elixir::Renderer::RenderGraphBuilder& graphBuilder,
-            Elixir::Renderer::SRGImageHandle sceneColor
+            Elixir::Renderer::SRGImageHandle sceneColor,
+            Elixir::Renderer::SRGImageHandle sceneDepth
         );
 
         /**

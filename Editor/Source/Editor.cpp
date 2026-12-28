@@ -223,14 +223,13 @@ bool Editor::ResizePreview(SPreview& document, const Extent3D& extent)
     }
     if (!document.Materials)
         document.Materials = CreateScope<Materials::MaterialSystem>(m_GraphicsContext.get(),
-            Materials::SMaterialSystemConfig{}, m_ShaderLoader.get(), hdr);
+            Materials::SMaterialSystemConfig{}, m_ShaderLoader.get());
     if (!document.PostProcess)
         document.PostProcess = CreateScope<PostProcessor>(m_GraphicsContext.get(), m_ShaderLoader.get(), extent);
     else
     {
         if (!m_GraphicsContext->RunRenderTaskAndWait([&document, extent] { document.PostProcess->Resize(extent); })) return false;
     }
-    if (!document.Materials->SetRenderTargets(hdr, depth)) return false;
     document.HDRTarget = std::move(hdr); document.DisplayTarget = std::move(display); document.DepthTarget = std::move(depth);
     return true;
 }
@@ -322,7 +321,12 @@ void Editor::Render(
             "Strand Scene Color",
             m_StrandScene.HDRTarget
         );
-        m_StrandScene.Materials->AddPasses(graphBuilder, sceneColor);
+        const auto sceneDepth = graphBuilder.RegisterExternalImage(
+            "Strand Scene Depth",
+            m_StrandScene.DepthTarget,
+            Elixir::Renderer::ERGInitialContents::None
+        );
+        m_StrandScene.Materials->AddPasses(graphBuilder, sceneColor, sceneDepth);
         if (active)
         {
             const auto output = graphBuilder.RegisterExternalImage(
@@ -341,7 +345,12 @@ void Editor::Render(
             "Document Scene Color",
             document.HDRTarget
         );
-        document.Materials->AddPasses(graphBuilder, sceneColor);
+        const auto sceneDepth = graphBuilder.RegisterExternalImage(
+            "Document Scene Depth",
+            document.DepthTarget,
+            Elixir::Renderer::ERGInitialContents::None
+        );
+        document.Materials->AddPasses(graphBuilder, sceneColor, sceneDepth);
         if (!document.Panel->IsActive()) continue;
         const auto output = graphBuilder.RegisterExternalImage(
             "Document Display",
@@ -364,7 +373,12 @@ void Editor::Render(
             "Mesh Scene Color",
             document.HDRTarget
         );
-        document.Materials->AddPasses(graphBuilder, sceneColor);
+        const auto sceneDepth = graphBuilder.RegisterExternalImage(
+            "Mesh Scene Depth",
+            document.DepthTarget,
+            Elixir::Renderer::ERGInitialContents::None
+        );
+        document.Materials->AddPasses(graphBuilder, sceneColor, sceneDepth);
         const auto output = graphBuilder.RegisterExternalImage(
             "Mesh Display",
             document.DisplayTarget

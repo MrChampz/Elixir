@@ -6,22 +6,10 @@ namespace Elixir::Materials
     MaterialSystem::MaterialSystem(
         const GraphicsContext* context,
         const SMaterialSystemConfig config,
-        const ShaderLoader* shaderLoader,
-        const Ref<Image>& colorTarget,
-        const Ref<Image>& depthTarget
+        const ShaderLoader* shaderLoader
     ) : m_ProxyResolver(shaderLoader),
         m_ProxyCache(m_ProxyResolver),
-        m_Renderer(CreateScope<Renderer>(
-            context,
-            config.InitialFrameCapacity,
-            colorTarget,
-            depthTarget
-        )) {}
-
-    bool MaterialSystem::SetRenderTargets(const Ref<Image>& color, const Ref<Image>& depth)
-    {
-        return m_Renderer->SetRenderTargets(color, depth);
-    }
+        m_Renderer(CreateScope<Renderer>(context, config.InitialFrameCapacity)) {}
 
     void MaterialSystem::BeginFrame()
     {
@@ -42,7 +30,8 @@ namespace Elixir::Materials
 
     void MaterialSystem::AddPasses(
         Elixir::Renderer::RenderGraphBuilder& graphBuilder,
-        const Elixir::Renderer::SRGImageHandle sceneColor
+        const Elixir::Renderer::SRGImageHandle sceneColor,
+        const Elixir::Renderer::SRGImageHandle sceneDepth
     )
     {
         EE_CORE_ASSERT(m_IsCollectingFrame, "Material rendering requires BeginFrame.")
@@ -54,7 +43,7 @@ namespace Elixir::Materials
             scenes.push_back(PrepareScene(scene));
 
         m_IsCollectingFrame = false;
-        m_Renderer->AddPasses(graphBuilder, sceneColor, scenes);
+        m_Renderer->AddPasses(graphBuilder, sceneColor, sceneDepth, scenes);
     }
 
     const SRenderResult& MaterialSystem::GetLastRenderResult() const
