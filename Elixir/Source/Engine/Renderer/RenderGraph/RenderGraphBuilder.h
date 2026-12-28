@@ -50,6 +50,24 @@ namespace Elixir::Renderer
         );
 
         /**
+         * @brief Returns the image behind a handle, for example to read its extent or format.
+         * @param handle Image handle belonging to this builder.
+         * @return The image, or null for an invalid or foreign handle.
+         */
+        Ref<Image> GetImage(SRGImageHandle handle) const;
+
+        /**
+         * @brief Finds the handle of an image that is already registered.
+         *
+         * Use it to read an image that another system may have registered, without repeating
+         * its initial contents.
+         *
+         * @param image Image to look for.
+         * @return The handle, or an invalid handle when the image is null or not registered.
+         */
+        SRGImageHandle FindImage(const Ref<Image>& image) const;
+
+        /**
          * @brief Preserves the final written version of an image.
          * @param handle Image whose final contents are observable after execution.
          */

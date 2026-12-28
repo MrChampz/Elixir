@@ -14,9 +14,12 @@ using namespace testing;
 
 #include "HostReadback.h"
 #include "ValidationErrors.h"
+#include "RenderGraphFrame.h"
 #include "VulkanTestContext.h"
 
 using namespace Elixir::Vulkan;
+using Elixir::Renderer::ERGInitialContents;
+using Elixir::Renderer::SRGImageHandle;
 
 namespace
 {
@@ -244,11 +247,13 @@ namespace
      * @param context Graphics context that owns the image.
      * @param blue Blue channel of every pixel.
      * @param layout Layout of the image.
+     * @param format Format with four 8-bit channels.
      */
     Ref<Image> CreateColorTarget(
         const VulkanGraphicsContext* context,
         const uint8_t blue = 102,
-        const EImageLayout layout = EImageLayout::General
+        const EImageLayout layout = EImageLayout::General,
+        const EImageFormat format = EImageFormat::R8G8B8A8_UNORM
     )
     {
         const std::vector<uint32_t> texels(
@@ -259,7 +264,7 @@ namespace
             .Width = TargetSize,
             .Height = TargetSize,
             .Type = EImageType::_2D,
-            .Format = EImageFormat::R8G8B8A8_UNORM,
+            .Format = format,
             .Usage = EImageUsage::RenderTarget | EImageUsage::TransferSrc,
             .InitialLayout = layout,
             .InitialData = texels.data()
@@ -344,13 +349,7 @@ namespace
         explicit LayerScene(VulkanGraphicsContext* context)
           : m_Context(context),
             m_Loader(context),
-            m_Materials(
-                context,
-                {},
-                &m_Loader,
-                CreateColorTarget(context),
-                CreateDepthTarget(context)
-            ),
+            m_Materials(context, {}, &m_Loader),
             m_Pool(*context, { .VertexCapacity = 64, .IndexCapacity = 64 }),
             m_Renderer(*context, m_Materials, m_Pool),
             m_Mesh(CreateMesh(m_Pool, CreateLayers())),
@@ -359,11 +358,10 @@ namespace
         /**
          * @brief Renders one frame and waits for the GPU.
          * @param color Color target of the frame.
+         * @param depth Depth target of the frame, or null to pass an invalid handle.
          */
-        SRenderResult Render(const Ref<Image>& color)
+        SRenderResult Render(const Ref<Image>& color, const Ref<Image>& depth)
         {
-            EXPECT_TRUE(m_Materials.SetRenderTargets(color, CreateDepthTarget(m_Context)));
-
             SRenderResult result;
             m_Context->RenderFrame([&]
             {
@@ -371,11 +369,38 @@ namespace
                 m_Renderer.BeginFrame(PixelCamera(), m_Lighting);
                 EXPECT_TRUE(m_Renderer.Render(m_Mesh));
                 m_Renderer.EndFrame();
-                result = m_Materials.RenderFrame();
+                RecordRenderGraph(
+                    m_Context,
+                    color,
+                    [&](auto& graphBuilder, const auto target)
+                    {
+                        SRGImageHandle sceneDepth;
+                        if (depth)
+                        {
+                            sceneDepth = graphBuilder.RegisterExternalImage(
+                                "Scene Depth",
+                                depth,
+                                ERGInitialContents::None
+                            );
+                        }
+
+                        m_Materials.AddPasses(graphBuilder, target, sceneDepth);
+                    }
+                );
+                result = m_Materials.GetLastRenderResult();
             });
             EXPECT_TRUE(m_Context->RunRenderTaskAndWait([] {}));
             m_Context->WaitDeviceIdle();
             return result;
+        }
+
+        /**
+         * @brief Renders one frame with a new depth target and waits for the GPU.
+         * @param color Color target of the frame.
+         */
+        SRenderResult Render(const Ref<Image>& color)
+        {
+            return Render(color, CreateDepthTarget(m_Context));
         }
 
     private:
@@ -486,5 +511,37 @@ TEST(VulkanMaterialRendererTest, SkipsTransmissionWhenTheTargetCannotBeCopied)
         SExpectedPixel{ "Only transmission", 15, 8, { 0, 0, 102, 255 } }
     };
     ExpectPixels(ReadPixels(context, color), expectedPixels);
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
+TEST(VulkanMaterialRendererTest, SkipsPassesWhenATargetHandleIsInvalid)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+    LayerScene scene(context);
+
+    const auto color = CreateColorTarget(context);
+    const auto skipped = scene.Render(color, nullptr);
+    EXPECT_EQ(skipped.MaterialCount, 0u);
+    EXPECT_EQ(skipped.DrawCount, 0u);
+
+    // The skipped frame does not affect the next one.
+    EXPECT_GT(scene.Render(color).DrawCount, 0u);
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
+TEST(VulkanMaterialRendererTest, DrawsToTargetsWithDifferentFormats)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+    LayerScene scene(context);
+
+    // Pipelines depend on the target format, so a frame cannot reuse those of another format.
+    using enum EImageFormat;
+    for (const auto format : { R8G8B8A8_UNORM, R8G8B8A8_SRGB, R8G8B8A8_UNORM })
+    {
+        const auto color = CreateColorTarget(context, 102, EImageLayout::General, format);
+        EXPECT_EQ(scene.Render(color).DrawCount, 5u);
+    }
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
 }

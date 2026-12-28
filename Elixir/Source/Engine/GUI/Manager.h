@@ -44,14 +44,17 @@ namespace Elixir::GUI
         Ref<const RenderBatch> CaptureFrame();
 
         /**
-         * @brief Render captured draw commands without accessing the widget tree.
-         * @param frame Immutable commands retained for this render task.
-         * @pre Call from the rendering thread.
+         * @brief Add the pass that draws captured commands without accessing the widget tree.
+         * @param graphBuilder Builder of the frame graph that receives the pass.
+         * @param output Render target that the GUI blends over.
+         * @param frame Immutable commands retained for this render task. Null adds no pass.
+         * @pre Call from the rendering thread, at most once per graph.
          */
-        void Render(const Ref<const RenderBatch>& frame);
-
-        /** @brief Capture and render immediately when both phases use the same thread. */
-        void Render();
+        void AddPasses(
+            Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+            Elixir::Renderer::SRGImageHandle output,
+            const Ref<const RenderBatch>& frame
+        );
 
         void ProcessEvent(Event& event);
 

@@ -28,8 +28,12 @@ public:
     /**
      * @brief Render document previews into their own targets on the rendering thread.
      * @param frameTime Elapsed application frame time.
+     * @param graphBuilder Builder of the frame graph that receives the preview passes.
      */
-    void Render(Timestep frameTime) override;
+    void Render(
+        Timestep frameTime,
+        Elixir::Renderer::RenderGraphBuilder& graphBuilder
+    ) override;
 
     /** @brief Routes application events and VFX camera input. */
     void OnEvent(Event& event) override;

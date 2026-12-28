@@ -15,6 +15,7 @@
 #include <Engine/Graphics/Image.h>
 #include <Engine/Graphics/TextureLoader.h>
 #include <Engine/Graphics/PostProcessor.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
 #include <Engine/Materials/MaterialSystem.h>
 #include <Engine/Materials/MaterialRegistry.h>
 #include <Engine/Mesh/MeshLoaderRegistry.h>
@@ -56,8 +57,7 @@ namespace Elixir
         m_MaterialSystem = CreateScope<MaterialSystem>(
             m_GraphicsContext.get(),
             SMaterialSystemConfig{ .InitialFrameCapacity = 256 },
-            m_ShaderLoader.get(),
-            m_SceneTarget
+            m_ShaderLoader.get()
         );
 
         MeshLoaderRegistry::Initialize(*m_GraphicsContext);
@@ -222,12 +222,7 @@ namespace Elixir
 
             m_GraphicsContext->RenderFrame([this, frameTime, guiFrame]()
             {
-                m_MaterialSystem->BeginFrame();
-                m_GraphicsContext->Clear(m_SceneTarget);
-                Render(frameTime);
-                m_MaterialSystem->RenderFrame();
-                m_PostProcessor->Apply(m_SceneTarget, m_GraphicsContext->GetRenderTarget());
-                m_GUIManager->Render(guiFrame);
+                RenderFrame(frameTime, guiFrame);
             });
 
             EE_PROFILE_FRAME_MARK_NAMED(EE_PROFILE_MAIN_LOOP)
@@ -235,6 +230,59 @@ namespace Elixir
 
         m_GraphicsContext->DrainRenderQueue();
         EE_CORE_INFO("Finished running app!")
+    }
+
+    void Application::RenderFrame(
+        const Timestep frameTime,
+        const Ref<const GUI::RenderBatch>& guiFrame
+    )
+    {
+        EE_PROFILE_ZONE_SCOPED_NAMED("Application::RenderFrame")
+
+        RenderGraphBuilder graphBuilder;
+
+        const auto sceneColor = graphBuilder.RegisterExternalImage(
+            "Scene Color",
+            m_SceneTarget
+        );
+        const auto sceneDepth = graphBuilder.RegisterExternalImage(
+            "Scene Depth",
+            m_GraphicsContext->GetDepthStencilRenderTarget(),
+            ERGInitialContents::None
+        );
+        const auto output = graphBuilder.RegisterExternalImage(
+            "Output",
+            m_GraphicsContext->GetRenderTarget()
+        );
+
+        m_MaterialSystem->BeginFrame();
+        m_GraphicsContext->Clear(m_SceneTarget);
+
+        Render(frameTime, graphBuilder);
+
+        m_MaterialSystem->AddPasses(graphBuilder, sceneColor, sceneDepth);
+        m_PostProcessor->AddPasses(graphBuilder, sceneColor, output);
+        m_GUIManager->AddPasses(graphBuilder, output, guiFrame);
+
+        graphBuilder.MarkOutput(output);
+
+        // The builder already logged the reason when it cannot produce a graph.
+        const auto graph = std::move(graphBuilder).Build();
+        if (!graph)
+        {
+            EE_CORE_ERROR("Application skipped the passes of a frame without a render graph.")
+            return;
+        }
+
+        const auto cmd = m_GraphicsContext->GetSecondaryCommandBuffer("Render Graph");
+        if (!cmd) return;
+
+        cmd->Begin();
+
+        graph->Execute(cmd);
+
+        cmd->End();
+        m_GraphicsContext->EnqueueSecondaryCommandBuffer(cmd);
     }
 
     void Application::OnEvent(Event& event)

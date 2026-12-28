@@ -2,6 +2,7 @@
 
 #include <Engine/Graphics/FrameSlotState.h>
 #include <Engine/Graphics/Image.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphDefinitions.h>
 
 namespace Elixir
 {
@@ -11,6 +12,8 @@ namespace Elixir
     class Shader;
     class ShaderLoader;
     class UniformBuffer;
+
+    namespace Renderer { class RenderGraphBuilder; }
 
     /** @brief Configures HDR bloom, exposure, and tone mapping. */
     struct SPostProcessSettings
@@ -37,7 +40,7 @@ namespace Elixir
     public:
         /**
          * @brief Creates post-processing resources.
-         * @param context Graphics context used to create and submit GPU resources.
+         * @param context Graphics context used to create GPU resources.
          * @param shaderLoader Loader used to obtain post-process shaders.
          * @param extent Dimensions of the HDR scene target in texels.
          * @pre context and shaderLoader remain valid for this object's lifetime.
@@ -55,12 +58,22 @@ namespace Elixir
         void Resize(const Extent3D& extent);
 
         /**
-         * @brief Applies HDR bloom, exposure, and tone mapping to a scene.
-         * @param sceneTarget HDR scene image produced by world renderers.
-         * @param renderTarget LDR render target that receives the display-ready image.
-         * @pre sceneTarget and renderTarget have equal extents.
+         * @brief Adds the passes that apply HDR bloom, exposure, and tone mapping to a scene.
+         *
+         * The passes are culled unless a later pass reads the render target or the caller
+         * marks it as an output. An invalid handle logs an error and adds no passes.
+         *
+         * @param graphBuilder Builder of the frame graph that receives the passes.
+         * @param sceneColor HDR scene image produced by world renderers.
+         * @param output LDR render target that receives the display-ready image.
+         * @pre sceneColor and output have equal extents.
+         * @pre The graph executes in this frame, and this is the only call in the frame.
          */
-        void Apply(const Ref<Image>& sceneTarget, const Ref<Image>& renderTarget);
+        void AddPasses(
+            Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+            Elixir::Renderer::SRGImageHandle sceneColor,
+            Elixir::Renderer::SRGImageHandle output
+        );
 
         /** @brief Returns the settings used by future post-process passes. */
         SPostProcessSettings& GetSettings() { return m_Settings; }

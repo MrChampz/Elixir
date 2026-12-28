@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <Graphics/Vulkan/VulkanDescriptorPool.h>
 #include <Graphics/Vulkan/VulkanShader.h>
+#include "RenderGraphFrame.h"
 #include "VulkanTestContext.h"
 #include <cstring>
 #include <Engine/Graphics/CommandBuffer.h>
@@ -149,8 +150,7 @@ TEST(VulkanShaderTest, StrandEffectSimulatesAndRecordsTubeDrawsThroughAether)
     const auto context = VulkanTestContext::Get().GetGraphicsContext();
     ShaderLoader loader(context);
     Materials::MaterialRegistry registry;
-    Materials::MaterialSystem materials(context, {}, &loader,
-        context->GetRenderTarget(), context->GetDepthStencilRenderTarget());
+    Materials::MaterialSystem materials(context, {}, &loader);
     Aether::Manager manager(context, &loader, registry, materials);
     const auto assetRoot = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path().parent_path();
     const auto system = Aether::Manager::LoadEffect(assetRoot / "Assets/VFX/GPUStrands.json");
@@ -168,7 +168,20 @@ TEST(VulkanShaderTest, StrandEffectSimulatesAndRecordsTubeDrawsThroughAether)
             materials.BeginFrame();
             manager.BeginFrame(Timestep(1.0f / 30));
             manager.Render(camera, context->GetRenderTarget());
-            result = materials.RenderFrame();
+            RecordRenderGraph(
+                context,
+                context->GetRenderTarget(),
+                [&](auto& graphBuilder, const auto target)
+                {
+                    const auto depth = graphBuilder.RegisterExternalImage(
+                        "Scene Depth",
+                        context->GetDepthStencilRenderTarget(),
+                        Renderer::ERGInitialContents::None
+                    );
+                    materials.AddPasses(graphBuilder, target, depth);
+                }
+            );
+            result = materials.GetLastRenderResult();
         });
         ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));
     }
@@ -187,8 +200,7 @@ TEST(VulkanShaderTest, StrandSamplesCompileAndRenderWithMovingRoots)
         const auto context = VulkanTestContext::Get().GetGraphicsContext();
         ShaderLoader loader(context);
         Materials::MaterialRegistry registry;
-        Materials::MaterialSystem materials(context, {}, &loader,
-            context->GetRenderTarget(), context->GetDepthStencilRenderTarget());
+        Materials::MaterialSystem materials(context, {}, &loader);
         Aether::Manager manager(context, &loader, registry, materials);
         const auto assetRoot = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path().parent_path();
         const auto system = Aether::Manager::LoadEffect(assetRoot / std::filesystem::path("Assets/VFX") / filename);
@@ -206,7 +218,20 @@ TEST(VulkanShaderTest, StrandSamplesCompileAndRenderWithMovingRoots)
                 materials.BeginFrame();
                 manager.BeginFrame(Timestep(0.1f));
                 manager.Render(camera, context->GetRenderTarget());
-                result = materials.RenderFrame();
+                RecordRenderGraph(
+                    context,
+                    context->GetRenderTarget(),
+                    [&](auto& graphBuilder, const auto target)
+                    {
+                        const auto depth = graphBuilder.RegisterExternalImage(
+                            "Scene Depth",
+                            context->GetDepthStencilRenderTarget(),
+                            Renderer::ERGInitialContents::None
+                        );
+                        materials.AddPasses(graphBuilder, target, depth);
+                    }
+                );
+                result = materials.GetLastRenderResult();
             });
             ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));
         }
@@ -745,13 +770,7 @@ TEST(VulkanShaderTest, StrandRendererUsesDefaultsWithoutAuthoredRenderConfig)
     const auto context = VulkanTestContext::Get().GetGraphicsContext();
     ShaderLoader loader(context);
     Materials::MaterialRegistry registry;
-    Materials::MaterialSystem materials(
-        context,
-        {},
-        &loader,
-        context->GetRenderTarget(),
-        context->GetDepthStencilRenderTarget()
-    );
+    Materials::MaterialSystem materials(context, {}, &loader);
     Aether::Manager manager(context, &loader, registry, materials);
     const auto system = CreateRef<Aether::System>("Default strand configuration");
     auto& emitter = system->AddEmitter("Particles", 2, 0);
@@ -767,7 +786,20 @@ TEST(VulkanShaderTest, StrandRendererUsesDefaultsWithoutAuthoredRenderConfig)
         materials.BeginFrame();
         manager.BeginFrame(Timestep(1.0f / 60));
         manager.Render(camera, context->GetRenderTarget());
-        result = materials.RenderFrame();
+        RecordRenderGraph(
+            context,
+            context->GetRenderTarget(),
+            [&](auto& graphBuilder, const auto target)
+            {
+                const auto depth = graphBuilder.RegisterExternalImage(
+                    "Scene Depth",
+                    context->GetDepthStencilRenderTarget(),
+                    Renderer::ERGInitialContents::None
+                );
+                materials.AddPasses(graphBuilder, target, depth);
+            }
+        );
+        result = materials.GetLastRenderResult();
     });
     ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));
     context->WaitDeviceIdle();
@@ -946,13 +978,7 @@ TEST(VulkanShaderTest, MigratedEffectsRenderAdditiveAndRefractiveMaterialsThroug
     for (const auto* name : {"DistortionTest", "NS_Explosion_01", "CinematicFX_Showcase"})
     {
         Materials::MaterialRegistry registry;
-        Materials::MaterialSystem materials(
-            context,
-            {},
-            &loader,
-            context->GetRenderTarget(),
-            context->GetDepthStencilRenderTarget()
-        );
+        Materials::MaterialSystem materials(context, {}, &loader);
         Aether::Manager manager(context, &loader, registry, materials);
         const auto system = Aether::Manager::LoadEffect(
             root / "Assets/VFX" / (std::string(name) + ".json")
@@ -982,7 +1008,20 @@ TEST(VulkanShaderTest, MigratedEffectsRenderAdditiveAndRefractiveMaterialsThroug
                 materials.BeginFrame();
                 manager.BeginFrame(Timestep(1.0f / 30));
                 manager.Render(camera, context->GetRenderTarget());
-                result = materials.RenderFrame();
+                RecordRenderGraph(
+                    context,
+                    context->GetRenderTarget(),
+                    [&](auto& graphBuilder, const auto target)
+                    {
+                        const auto depth = graphBuilder.RegisterExternalImage(
+                            "Scene Depth",
+                            context->GetDepthStencilRenderTarget(),
+                            Renderer::ERGInitialContents::None
+                        );
+                        materials.AddPasses(graphBuilder, target, depth);
+                    }
+                );
+                result = materials.GetLastRenderResult();
             });
             ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));
         }

@@ -69,7 +69,11 @@ namespace Elixir::GUI
         return m_PublishedFrame;
     }
 
-    void Manager::Render(const Ref<const RenderBatch>& frame)
+    void Manager::AddPasses(
+        Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+        const Elixir::Renderer::SRGImageHandle output,
+        const Ref<const RenderBatch>& frame
+    )
     {
         if (!frame || !m_Renderer)
             return;
@@ -79,12 +83,8 @@ namespace Elixir::GUI
             m_Renderer->Rebuild(*frame);
             m_RenderedFrame = frame;
         }
-        m_Renderer->Draw();
-    }
 
-    void Manager::Render()
-    {
-        Render(CaptureFrame());
+        m_Renderer->AddPasses(graphBuilder, output);
     }
 
     void Manager::ProcessEvent(Event& event)

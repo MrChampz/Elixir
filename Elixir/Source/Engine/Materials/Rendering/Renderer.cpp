@@ -18,20 +18,13 @@ namespace Elixir::Materials::Rendering
     using Elixir::Renderer::SRGPassParameters;
     using Elixir::Renderer::SRGRenderTarget;
 
-    Renderer::Renderer(
-        const GraphicsContext* context,
-        const uint32_t materialCapacity,
-        const Ref<Image>& colorTarget,
-        const Ref<Image>& depthTarget
-    ) : m_MaterialCapacity(materialCapacity),
+    Renderer::Renderer(const GraphicsContext* context, const uint32_t materialCapacity)
+      : m_MaterialCapacity(materialCapacity),
         m_Textures(context),
-        m_ColorTarget(colorTarget),
-        m_DepthTarget(depthTarget ? depthTarget : context->GetDepthStencilRenderTarget()),
         m_FrameSlots(*context),
         m_Context(context)
     {
         EE_CORE_ASSERT(context, "Material renderer requires a graphics context.")
-        EE_CORE_ASSERT(m_ColorTarget, "Material renderer requires a color target.")
         EE_CORE_ASSERT(
             m_MaterialCapacity > 0,
             "Material renderer frame capacity must be greater than zero."
@@ -66,29 +59,6 @@ namespace Elixir::Materials::Rendering
         });
     }
 
-    bool Renderer::SetRenderTargets(const Ref<Image>& color, const Ref<Image>& depth)
-    {
-        if (!color || !depth || !color->IsValid() || !depth->IsValid() ||
-            !(color->GetUsage() & EImageUsage::RenderTarget) ||
-            !(depth->GetUsage() & EImageUsage::DepthStencil) ||
-            color->GetType() != EImageType::_2D || depth->GetType() != EImageType::_2D ||
-            color->GetExtent().Width != depth->GetExtent().Width ||
-            color->GetExtent().Height != depth->GetExtent().Height)
-        {
-            EE_CORE_ERROR("Material rendering requires matching two-dimensional color and depth targets.");
-            return false;
-        }
-
-        if (color->GetFormat() != m_ColorTarget->GetFormat() ||
-            depth->GetFormat() != m_DepthTarget->GetFormat())
-            m_Pipelines.clear();
-
-        m_ColorTarget = color;
-        m_DepthTarget = depth;
-
-        return true;
-    }
-
     void Renderer::BeginFrame()
     {
         EE_CORE_ASSERT(m_Context, "Material renderer graphics context is unavailable.")
@@ -97,29 +67,39 @@ namespace Elixir::Materials::Rendering
         m_Textures.BeginFrame(m_CurrentFrameNumber);
     }
 
-    SRenderResult Renderer::RenderFrame(const std::span<const SPreparedScene> scenes)
+    void Renderer::AddPasses(
+        RenderGraphBuilder& graphBuilder,
+        const SRGImageHandle sceneColor,
+        const SRGImageHandle sceneDepth,
+        const std::span<const SPreparedScene> scenes
+    )
     {
-        EE_PROFILE_ZONE_SCOPED_NAMED("Materials::Renderer::RenderFrame")
-        SRenderResult result{};
-
-        EE_CORE_ASSERT(m_ColorTarget, "Material rendering requires a color target.")
+        EE_PROFILE_ZONE_SCOPED_NAMED("Materials::Renderer::AddPasses")
+        m_LastResult = {};
 
         EE_CORE_ASSERT(
             m_CurrentFrameNumber == m_Context->GetFrameNumber(),
             "Material rendering requires BeginFrame for the current graphics frame."
         )
 
+        if (!graphBuilder.GetImage(sceneColor) || !graphBuilder.GetImage(sceneDepth))
+        {
+            EE_CORE_ERROR("Material rendering requires a color target and a depth target.")
+            m_Textures.EndFrame();
+            return;
+        }
+
         if (scenes.empty())
         {
             m_Textures.EndFrame();
-            return result;
+            return;
         }
 
         if (m_Textures.GetFallbackIndex() == UINT32_MAX)
         {
             EE_CORE_ERROR("Material fallback texture registration failed.")
             m_Textures.EndFrame();
-            return result;
+            return;
         }
 
         FrameTable materialTable{
@@ -147,30 +127,15 @@ namespace Elixir::Materials::Rendering
             );
         }
 
-        result.MaterialCount = materialTable.GetCount();
-
-        RenderGraphBuilder builder;
-        AddPasses(builder, preparedScenes, result);
-
-        const auto graph = std::move(builder).Build();
-        if (!graph)
-            return result;
-
-        const auto cmd = m_Context->GetSecondaryCommandBuffer("Materials");
-        cmd->Begin();
-
-        graph->Execute(cmd);
-
-        cmd->End();
-        m_Context->EnqueueSecondaryCommandBuffer(cmd);
-
-        return result;
+        m_LastResult.MaterialCount = materialTable.GetCount();
+        AddScenePasses(graphBuilder, sceneColor, sceneDepth, preparedScenes);
     }
 
-    void Renderer::AddPasses(
-        RenderGraphBuilder& builder,
-        const std::span<const SPreparedRenderScene> scenes,
-        SRenderResult& result
+    void Renderer::AddScenePasses(
+        RenderGraphBuilder& graphBuilder,
+        const SRGImageHandle sceneColor,
+        const SRGImageHandle sceneDepth,
+        const std::span<const SPreparedRenderScene> scenes
     )
     {
         // Sort background-dependent surfaces across all submissions, not just within one scene.
@@ -213,19 +178,20 @@ namespace Elixir::Materials::Rendering
             }
         );
 
-        const auto sceneColor = builder.RegisterExternalImage("Scene Color", m_ColorTarget);
-        const auto sceneDepth = builder.RegisterExternalImage(
-            "Scene Depth",
-            m_DepthTarget,
-            ERGInitialContents::None
-        );
-        builder.MarkOutput(sceneColor);
+        const auto colorTarget = graphBuilder.GetImage(sceneColor);
+        const auto depthTarget = graphBuilder.GetImage(sceneDepth);
+        const STargetFormats targets{
+            .RenderTarget = colorTarget->GetFormat(),
+            .DepthStencil = (EDepthStencilImageFormat)depthTarget->GetFormat()
+        };
 
         SRGImageHandle sceneColorCopy;
-        const bool hasSceneColorCopy = needsSceneColorCopy && PrepareSceneColorCopy();
+        const bool hasSceneColorCopy = needsSceneColorCopy &&
+            PrepareSceneColorCopy(*colorTarget);
+
         if (hasSceneColorCopy)
         {
-            sceneColorCopy = builder.RegisterExternalImage(
+            sceneColorCopy = graphBuilder.RegisterExternalImage(
                 "Scene Color Copy",
                 m_FrameSlots.GetCurrent().SceneColorCopy,
                 ERGInitialContents::None
@@ -241,18 +207,22 @@ namespace Elixir::Materials::Rendering
         // Adds the pass that records the draws collected so far.
         const auto addDrawPass = [&]
         {
-            auto execute = [this, &result, draws = std::move(draws)](
+            auto execute = [this, targets, draws = std::move(draws)](
                 const RenderGraphPassContext& context
             )
             {
                 for (const auto& scene : draws)
                 {
-                    const auto recorded = RecordScene(context.GetCommandBuffer(), scene);
-                    result.BatchCount += recorded.BatchCount;
-                    result.DrawCount += recorded.DrawCount;
+                    const auto recorded = RecordScene(
+                        context.GetCommandBuffer(),
+                        scene,
+                        targets
+                    );
+                    m_LastResult.BatchCount += recorded.BatchCount;
+                    m_LastResult.DrawCount += recorded.DrawCount;
                 }
             };
-            builder.AddPass(name, parameters, std::move(execute));
+            graphBuilder.AddPass(name, parameters, std::move(execute));
             draws.clear();
         };
 
@@ -265,7 +235,7 @@ namespace Elixir::Materials::Rendering
                 addDrawPass();
 
                 // Each layer sees opaque geometry and all transparent layers already behind it.
-                builder.AddPass(
+                graphBuilder.AddPass(
                     "Copy Scene Color",
                     {
                         .Images = {
@@ -308,10 +278,10 @@ namespace Elixir::Materials::Rendering
         return shader && shader->HasBinding("sceneColorTexture");
     }
 
-    bool Renderer::PrepareSceneColorCopy()
+    bool Renderer::PrepareSceneColorCopy(const Image& colorTarget)
     {
-        if (!(m_ColorTarget->GetUsage() & EImageUsage::TransferSrc) ||
-            m_ColorTarget->GetLayout() != EImageLayout::General)
+        if (!(colorTarget.GetUsage() & EImageUsage::TransferSrc) ||
+            colorTarget.GetLayout() != EImageLayout::General)
         {
             EE_CORE_ERROR(
                 "Scene-color sampling requires a color target with TransferSrc usage and "
@@ -321,12 +291,12 @@ namespace Elixir::Materials::Rendering
         }
 
         auto& image = m_FrameSlots.GetCurrent().SceneColorCopy;
-        const auto extent = m_ColorTarget->GetExtent();
+        const auto extent = colorTarget.GetExtent();
 
         if (!image ||
             image->GetExtent().Width != extent.Width ||
             image->GetExtent().Height != extent.Height ||
-            image->GetFormat() != m_ColorTarget->GetFormat())
+            image->GetFormat() != colorTarget.GetFormat())
         {
             auto replacement = Image::Create(
                 m_Context,
@@ -335,7 +305,7 @@ namespace Elixir::Materials::Rendering
                     .Height = extent.Height,
                     .Depth = 1,
                     .Type = EImageType::_2D,
-                    .Format = m_ColorTarget->GetFormat(),
+                    .Format = colorTarget.GetFormat(),
                     .Usage = EImageUsage::Sampled | EImageUsage::TransferDst,
                     .InitialLayout = EImageLayout::General,
                 }
@@ -453,7 +423,8 @@ namespace Elixir::Materials::Rendering
 
     SRenderResult Renderer::RecordScene(
         const Ref<CommandBuffer>& cmd,
-        const SPreparedRenderScene& scene
+        const SPreparedRenderScene& scene,
+        const STargetFormats& targets
     )
     {
         SRenderResult result{};
@@ -574,6 +545,7 @@ namespace Elixir::Materials::Rendering
                 .Pass = batch.Key.Pass,
                 .Material = first.Proxy.get(),
                 .Pipeline = geometry->Pipeline,
+                .Targets = targets,
                 .ExternalResources = {
                     .ConstantBuffers = geometry->ConstantBuffers,
                     .StorageBuffers = geometry->StorageBuffers,
@@ -678,7 +650,8 @@ namespace Elixir::Materials::Rendering
                 request.Material->GetBlendMode(),
                 shader,
                 request.Material->IsDoubleSided(),
-                request.Pipeline
+                request.Pipeline,
+                request.Targets
             ),
         };
     }
@@ -695,7 +668,8 @@ namespace Elixir::Materials::Rendering
         const EMaterialBlendMode blendMode,
         const Ref<Shader>& shader,
         const bool doubleSided,
-        const SPipelineRequest& request
+        const SPipelineRequest& request,
+        const STargetFormats& targets
     )
     {
         const SPipelineKey key{
@@ -705,22 +679,18 @@ namespace Elixir::Materials::Rendering
             .Shader = shader.get(),
             .VertexLayoutKey = request.VertexLayoutKey,
             .DoubleSided = doubleSided,
+            .Targets = targets,
         };
 
         if (const auto found = m_Pipelines.find(key); found != m_Pipelines.end())
             return found->second;
 
-        const auto depthTarget = m_DepthTarget;
-
-        const auto colorFormat = m_ColorTarget->GetFormat();
-        const auto depthFormat = (EDepthStencilImageFormat)depthTarget->GetFormat();
-
         PipelineBuilder builder;
         builder.SetShader(shader);
         builder.SetInputTopology(EPrimitiveTopology::TriangleList);
         builder.SetPolygonMode(EPolygonMode::Fill);
-        builder.SetRenderTargetFormat(colorFormat);
-        builder.SetDepthStencilFormat(depthFormat);
+        builder.SetRenderTargetFormat(targets.RenderTarget);
+        builder.SetDepthStencilFormat(targets.DepthStencil);
         builder.SetBufferLayout(*request.VertexLayout);
         builder.DisableBlending();
 
