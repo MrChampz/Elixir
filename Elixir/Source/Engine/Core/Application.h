@@ -56,10 +56,7 @@ namespace Elixir
          * stay valid until the graph executes, after this method returns.
          * @pre Consume retained animation results instead of reading mutable playback state.
          */
-        virtual void Render(
-            Timestep frameTime,
-            RenderGraphBuilder& graphBuilder
-        ) {}
+        virtual void Render(Timestep frameTime, RenderGraphBuilder& graphBuilder) {}
 
         virtual void OnEvent(Event& event);
 
