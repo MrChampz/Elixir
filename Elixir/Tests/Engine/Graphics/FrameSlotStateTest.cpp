@@ -40,6 +40,8 @@ namespace Elixir
             return nullptr;
         }
         void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>&) const override {}
+        void ExecuteSecondaryCommandBuffers() const override {}
+        Ref<CommandBuffer> GetFrameCommandBuffer() const override { return nullptr; }
         Extent3D GetSwapchainExtent() const override { return {}; }
         uint64_t GetMaxStorageBufferRange() const override { return 0; }
         glm::uvec3 GetMaxComputeWorkGroupCount() const override { return {0, 0, 0}; }

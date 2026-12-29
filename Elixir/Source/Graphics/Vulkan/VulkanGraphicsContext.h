@@ -101,6 +101,16 @@ namespace Elixir::Vulkan
 
         void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd) const override;
 
+        void ExecuteSecondaryCommandBuffers() const override;
+        Ref<CommandBuffer> GetFrameCommandBuffer() const override;
+
+        /**
+         * @brief Checks whether a command buffer is the primary one of the current frame.
+         * @param cmd Command buffer to check.
+         * @return False on any thread other than the rendering thread.
+         */
+        bool IsFrameCommandBuffer(const VulkanCommandBuffer* cmd) const;
+
         void WaitDeviceIdle() const override;
 
         Extent3D GetSwapchainExtent() const override { return m_SwapchainExtent;}
@@ -296,7 +306,7 @@ namespace Elixir::Vulkan
         Scope<VulkanCommandPoolManager> m_CommandPoolManager;
         Scope<VulkanProfiler> m_Profiler;
         Scope<VulkanUploadQueue> m_UploadQueue;
-        Ref<VulkanCommandBuffer> m_MainCommandBuffer;
+        Ref<VulkanCommandBuffer> m_FrameCommandBuffer;
         bool m_IsFrameRecording = false;
 
         std::vector<SFrameData> m_Frames;

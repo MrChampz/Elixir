@@ -274,15 +274,13 @@ namespace Elixir
             return;
         }
 
-        const auto cmd = m_GraphicsContext->GetSecondaryCommandBuffer("Render Graph");
+        // The passes read the results of the skinning and simulation commands.
+        m_GraphicsContext->ExecuteSecondaryCommandBuffers();
+
+        const auto cmd = m_GraphicsContext->GetFrameCommandBuffer();
         if (!cmd) return;
 
-        cmd->Begin();
-
         graph->Execute(cmd);
-
-        cmd->End();
-        m_GraphicsContext->EnqueueSecondaryCommandBuffer(cmd);
     }
 
     void Application::OnEvent(Event& event)

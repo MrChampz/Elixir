@@ -470,6 +470,30 @@ namespace Elixir
         m_CommandPoolManager->EnqueueSecondaryCommandBuffer(cmd);
     }
 
+    void VulkanGraphicsContext::ExecuteSecondaryCommandBuffers() const
+    {
+        const auto cmd = GetFrameCommandBuffer();
+        if (!cmd) return;
+
+        m_CommandPoolManager->FlushSecondaryCommandBuffers(cmd);
+    }
+
+    Ref<CommandBuffer> VulkanGraphicsContext::GetFrameCommandBuffer() const
+    {
+        if (!IsRenderThread() || !m_IsFrameRecording)
+        {
+            EE_CORE_ERROR("The frame command buffer is only available while a frame records.")
+            return nullptr;
+        }
+
+        return m_FrameCommandBuffer;
+    }
+
+    bool VulkanGraphicsContext::IsFrameCommandBuffer(const VulkanCommandBuffer* cmd) const
+    {
+        return IsRenderThread() && m_IsFrameRecording && m_FrameCommandBuffer.get() == cmd;
+    }
+
     void VulkanGraphicsContext::WaitDeviceIdle() const
     {
         EE_PROFILE_ZONE_SCOPED()
@@ -975,11 +999,11 @@ namespace Elixir
         EE_CORE_ASSERT(image, "An target image is required for clearing.")
 
         // The previous frame can still be using the image.
-        image->Barrier(m_MainCommandBuffer.get());
+        image->Barrier(m_FrameCommandBuffer.get());
 
         const auto range = Initializers::ImageSubresourceRange(EImageAspect::Color);
         vkCmdClearColorImage(
-            m_MainCommandBuffer->GetVulkanCommandBuffer(),
+            m_FrameCommandBuffer->GetVulkanCommandBuffer(),
             TryToGetVulkanImage(image.get())->GetVulkanImage(),
             VK_IMAGE_LAYOUT_GENERAL,
             &m_ClearColor,
@@ -1055,7 +1079,7 @@ namespace Elixir
         m_CommandPoolManager->Recycle();
 
         const auto cmd = m_CommandPoolManager->GetPrimaryCommandBuffer();
-        m_MainCommandBuffer = std::static_pointer_cast<VulkanCommandBuffer>(cmd);
+        m_FrameCommandBuffer = std::static_pointer_cast<VulkanCommandBuffer>(cmd);
 
         VkResult result;
         {
@@ -1081,11 +1105,11 @@ namespace Elixir
 
         m_DeferredReleases.MarkFramePending(frameIndex);
 
-        m_MainCommandBuffer->Begin();
-        m_Profiler->BeginFrame(m_MainCommandBuffer->GetVulkanCommandBuffer());
+        m_FrameCommandBuffer->Begin();
+        m_Profiler->BeginFrame(m_FrameCommandBuffer->GetVulkanCommandBuffer());
         m_IsFrameRecording = true;
 
-        m_RenderTarget->Transition(m_MainCommandBuffer, EImageLayout::General);
+        m_RenderTarget->Transition(m_FrameCommandBuffer, EImageLayout::General);
 
         return true;
     }
@@ -1096,18 +1120,18 @@ namespace Elixir
 
         const auto& swapchain = GetCurrentSwapchainImage();
 
-        m_CommandPoolManager->FlushSecondaryCommandBuffers(m_MainCommandBuffer);
+        m_CommandPoolManager->FlushSecondaryCommandBuffers(m_FrameCommandBuffer);
 
         VulkanProfilerZone zone(
             m_Profiler.get(),
-            m_MainCommandBuffer->GetVulkanCommandBuffer(),
+            m_FrameCommandBuffer->GetVulkanCommandBuffer(),
             "Present Copy"
         );
 
-        m_RenderTarget->Transition(m_MainCommandBuffer, EImageLayout::TransferSrc);
+        m_RenderTarget->Transition(m_FrameCommandBuffer, EImageLayout::TransferSrc);
 
         CommandUtils::TransitionImage(
-            m_MainCommandBuffer->GetVulkanCommandBuffer(),
+            m_FrameCommandBuffer->GetVulkanCommandBuffer(),
             swapchain.Image,
             VK_IMAGE_LAYOUT_UNDEFINED,
             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -1115,7 +1139,7 @@ namespace Elixir
         );
 
         CommandUtils::CopyImageToImage(
-            m_MainCommandBuffer->GetVulkanCommandBuffer(),
+            m_FrameCommandBuffer->GetVulkanCommandBuffer(),
             TryToGetVulkanImage(m_RenderTarget.get())->GetVulkanImage(),
             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
             swapchain.Image,
@@ -1135,7 +1159,7 @@ namespace Elixir
         const auto& swapchain = GetCurrentSwapchainImage();
 
         CommandUtils::TransitionImage(
-            m_MainCommandBuffer->GetVulkanCommandBuffer(),
+            m_FrameCommandBuffer->GetVulkanCommandBuffer(),
             swapchain.Image,
             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
@@ -1143,10 +1167,10 @@ namespace Elixir
         );
 
         m_Profiler->EndFrame();
-        m_MainCommandBuffer->End();
+        m_FrameCommandBuffer->End();
 
         const auto prefix = m_UploadQueue->PrepareGraphicsSubmit();
-        m_MainCommandBuffer->Submit(
+        m_FrameCommandBuffer->Submit(
             prefix,
             frame.SwapchainSemaphore,
             swapchain.RenderSemaphore,
@@ -1155,7 +1179,7 @@ namespace Elixir
         m_IsFrameRecording = false;
 
         m_CommandPoolManager->RecycleCommandBuffer(prefix.Acquires);
-        m_CommandPoolManager->RecycleCommandBuffer(m_MainCommandBuffer);
+        m_CommandPoolManager->RecycleCommandBuffer(m_FrameCommandBuffer);
 
         VkPresentInfoKHR presentInfo = {};
         presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;

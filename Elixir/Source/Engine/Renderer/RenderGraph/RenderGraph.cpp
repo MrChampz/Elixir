@@ -4,6 +4,7 @@
 #include <Engine/Graphics/Buffer.h>
 #include <Engine/Graphics/Image.h>
 #include <Engine/Graphics/CommandBuffer.h>
+#include <Engine/Instrumentation/GPUProfilerZone.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphValidator.h>
 
 namespace Elixir::Renderer
@@ -66,28 +67,37 @@ namespace Elixir::Renderer
             return;
         }
 
+        const GPUProfilerZone zone(*cmd, "Render Graph");
+
         for (const auto& pass : m_Passes)
         {
             if (pass.Culled)
                 continue;
 
-            EE_PROFILE_ZONE_SCOPED_TRANSIENT(pass.Name.c_str())
-            RecordBarriers(*cmd, pass);
-
-            const auto hasRenderTarget = pass.Parameters.RenderTarget.has_value();
-            if (hasRenderTarget && !BeginRendering(*cmd, pass))
-                continue;
-
-            pass.Execute(RenderGraphPassContext(*this, pass, cmd));
-
-            if (hasRenderTarget)
-                cmd->EndRendering();
+            ExecutePass(cmd, pass);
         }
     }
 
     RenderGraph::RenderGraph(SResourceTable resources, std::vector<SRGPass> passes)
       : m_Resources(std::move(resources)),
         m_Passes(std::move(passes)) {}
+
+    void RenderGraph::ExecutePass(const Ref<CommandBuffer>& cmd, const SRGPass& pass) const
+    {
+        EE_PROFILE_ZONE_SCOPED_TRANSIENT(pass.Name.c_str())
+        const GPUProfilerZone zone(*cmd, pass.Name);
+
+        RecordBarriers(*cmd, pass);
+
+        const auto hasRenderTarget = pass.Parameters.RenderTarget.has_value();
+        if (hasRenderTarget && !BeginRendering(*cmd, pass))
+            return;
+
+        pass.Execute(RenderGraphPassContext(*this, pass, cmd));
+
+        if (hasRenderTarget)
+            cmd->EndRendering();
+    }
 
     void RenderGraph::RecordBarriers(CommandBuffer& cmd, const SRGPass& pass) const
     {

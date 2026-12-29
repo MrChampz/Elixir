@@ -29,9 +29,9 @@ inline void RecordRenderGraph(
     const auto graph = std::move(graphBuilder).Build();
     ASSERT_TRUE(graph);
 
-    const auto cmd = context->GetSecondaryCommandBuffer("Render Graph");
-    cmd->Begin();
+    context->ExecuteSecondaryCommandBuffers();
+
+    const auto cmd = context->GetFrameCommandBuffer();
+    ASSERT_TRUE(cmd);
     graph->Execute(cmd);
-    cmd->End();
-    context->EnqueueSecondaryCommandBuffer(cmd);
 }

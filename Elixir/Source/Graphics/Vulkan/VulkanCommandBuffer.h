@@ -146,6 +146,13 @@ namespace Elixir::Vulkan
         );
 
       private:
+        /**
+         * @brief Opens a GPU timing zone when this is the command buffer of the frame.
+         * @param name Name shown by the profiler, which copies it.
+         */
+        void BeginZone(std::string_view name) override;
+        void EndZone() override;
+
         bool m_Ended;
 
         VkCommandPool m_CommandPool;
