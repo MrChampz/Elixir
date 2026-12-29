@@ -248,12 +248,25 @@ namespace
         /** Names of the commands that the graph records, in recording order. */
         std::vector<std::string> Commands;
 
+        /** Names of the opened zones, and "End" for each closed one, in recording order. */
+        std::vector<std::string> Zones;
+
         /** Arguments of each BeginRendering call, in recording order. */
         std::vector<SRenderingInfo> Renderings;
 
         /** Arguments of the last SetViewports and SetScissors calls. */
         std::vector<Viewport> Viewports;
         std::vector<Rect2D> Scissors;
+
+    private:
+        /**
+         * @brief Keeps the name of an opened zone.
+         * @param name Name to keep.
+         */
+        void BeginZone(const std::string_view name) override { Zones.emplace_back(name); }
+
+        /** @brief Keeps the end of one zone. */
+        void EndZone() override { Zones.emplace_back("End"); }
     };
 
     /** @brief Creates a command buffer that needs no graphics context. */
@@ -388,6 +401,34 @@ TEST(RenderGraphTest, ExecutesOnlyPassesContributingToTheFinalOutput)
 
     graph->Execute(CreateCommandBuffer());
     EXPECT_THAT(calls, ElementsAre("Bloom", "ToneMap"));
+}
+
+TEST(RenderGraphTest, OpensOneZoneForEachExecutedPass)
+{
+    const auto image = CreateImage();
+
+    RenderGraphBuilder builder;
+    const auto lost = builder.RegisterExternalImage("Lost", image);
+    const auto output = builder.RegisterExternalImage("Output", CreateImage());
+    const auto unused = builder.RegisterExternalImage("Unused", CreateImage());
+
+    builder.AddPass("Unused", { .Images = {{ unused, Write }} }, Skip);
+    builder.AddPass("Draw", { .RenderTarget = SRGRenderTarget{ lost } }, Skip);
+    builder.AddPass("ToneMap", { .Images = {{ lost, Read }, { output, Write }} }, Skip);
+    builder.MarkOutput(output);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+
+    // The zone must also close when a pass cannot begin rendering.
+    ON_CALL(*image, IsValid()).WillByDefault(Return(false));
+
+    const auto cmd = CreateCommandBuffer();
+    graph->Execute(cmd);
+    EXPECT_THAT(
+        cmd->Zones,
+        ElementsAre("Render Graph", "Draw", "End", "ToneMap", "End", "End")
+    );
 }
 
 TEST(RenderGraphTest, KeepsEarlierWritersAndTheirInputs)

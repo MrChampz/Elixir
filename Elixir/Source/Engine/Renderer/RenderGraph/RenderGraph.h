@@ -117,6 +117,9 @@ namespace Elixir::Renderer
          * target lost its storage logs an error and does not execute. A null command buffer
          * logs an error and records nothing. The caller submits the command buffer.
          *
+         * Each retained pass has its own GPU timing zone, which includes its barriers. The
+         * profiler only shows them for the command buffer of the frame.
+         *
          * @param cmd Command buffer that records every pass.
          * @pre The command buffer is recording, outside BeginRendering and EndRendering.
          */
@@ -185,6 +188,13 @@ namespace Elixir::Renderer
          * @param passes Passes in declaration order with culling resolved.
          */
         RenderGraph(SResourceTable resources, std::vector<SRGPass> passes);
+
+        /**
+         * @brief Records the barriers, rendering scope and callback of a pass.
+         * @param cmd Command buffer that records the pass.
+         * @param pass Retained pass to record.
+         */
+        void ExecutePass(const Ref<CommandBuffer>& cmd, const SRGPass& pass) const;
 
         /**
          * @brief Records the planned barriers of a pass.

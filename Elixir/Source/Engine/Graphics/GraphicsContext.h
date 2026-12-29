@@ -199,6 +199,29 @@ namespace Elixir
         virtual void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd) const = 0;
 
         /**
+         * @brief Executes the enqueued secondary command buffers in the frame command buffer.
+         *
+         * Call it before recording commands that depend on them. The context executes any
+         * remaining ones at the end of the frame. Logs an error when no frame is recording.
+         *
+         * @pre Call on the rendering thread, outside BeginRendering and EndRendering.
+         */
+        virtual void ExecuteSecondaryCommandBuffers() const = 0;
+
+        /**
+         * @brief Returns the primary command buffer of the frame.
+         *
+         * Secondary command buffers that are still enqueued run after its commands. Use
+         * ExecuteSecondaryCommandBuffers to run them first. The context begins, ends and
+         * submits the command buffer.
+         *
+         * @return The primary command buffer, or null after logging an error when no frame
+         * is recording.
+         * @pre Call on the rendering thread.
+         */
+        virtual Ref<CommandBuffer> GetFrameCommandBuffer() const = 0;
+
+        /**
          * Block until the GPU has finished all submitted work.
          */
         virtual void WaitDeviceIdle() const {}

@@ -404,6 +404,73 @@ TEST_F(VulkanBufferTest, BufferReleasedWhileRecordingOutlivesTheSubmittedFrame)
         ADD_FAILURE() << error;
 }
 
+TEST_F(VulkanBufferTest, FrameCommandsRunAfterTheExecutedSecondaryCommandBuffers)
+{
+    SBufferCreateInfo info{};
+    info.Buffer = SBuffer(sizeof(uint32_t));
+    info.Usage = EBufferUsage::TransferSrc | EBufferUsage::TransferDst;
+    const auto buffer = Buffer::Create(Context, info);
+
+    auto readbackInfo = StagingBuffer::CreateBufferInfo(sizeof(uint32_t), nullptr);
+    readbackInfo.Usage = EBufferUsage::TransferDst;
+    const Ref<StagingBuffer> readback = CreateRef<VulkanStagingBuffer>(Context, readbackInfo);
+
+    // The swapchain can skip a frame, so record more than one. Each frame fills its own
+    // value, so a copy that runs too early cannot read the expected one.
+    constexpr uint32_t firstValue = 100;
+    uint32_t recorded = 0;
+    for (uint32_t frame = 0; frame < GraphicsContext::FRAMES + 1; ++frame)
+    {
+        Context->RenderFrame([&]()
+        {
+            const auto fill = Context->GetSecondaryCommandBuffer("Fill");
+            fill->Begin();
+            buffer->Barrier(
+                fill.get(),
+                EPipelineStage::Transfer,
+                EPipelineAccess::TransferWrite
+            );
+            buffer->Fill(fill, firstValue + recorded);
+            fill->End();
+            Context->EnqueueSecondaryCommandBuffer(fill);
+            Context->ExecuteSecondaryCommandBuffers();
+
+            const auto cmd = Context->GetFrameCommandBuffer();
+            ASSERT_TRUE(cmd);
+            EXPECT_TRUE(cmd->IsPrimary());
+
+            // The copy reads the value of this frame only when the fill already ran.
+            buffer->Barrier(
+                cmd.get(),
+                EPipelineStage::Transfer,
+                EPipelineAccess::TransferRead
+            );
+            buffer->Copy(cmd, readback);
+            MakeCopiesVisibleToHost(cmd);
+            buffer->Barrier(
+                cmd.get(),
+                EPipelineStage::Transfer,
+                EPipelineAccess::TransferWrite
+            );
+            buffer->Fill(cmd, 9);
+            ++recorded;
+        });
+    }
+
+    const auto completed = Context->RunRenderTaskAndWait([]()
+    {
+        Context->WaitForSubmittedFrames();
+        EXPECT_FALSE(Context->GetFrameCommandBuffer());
+    });
+    ASSERT_TRUE(completed);
+    ASSERT_GT(recorded, 0u);
+
+    const auto* value = static_cast<const uint32_t*>(readback->Map());
+    ASSERT_NE(value, nullptr);
+    EXPECT_EQ(*value, firstValue + recorded - 1);
+    readback->Unmap();
+}
+
 TEST_F(VulkanBufferTest, ReleasesRequestedDuringShutdownWaitForTheRenderingThread)
 {
     // Shutdown is permanent, so run it in a separate process.

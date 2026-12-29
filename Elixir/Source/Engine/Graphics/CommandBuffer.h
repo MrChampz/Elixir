@@ -23,6 +23,8 @@ namespace Elixir
 
     class ELIXIR_API CommandBuffer
     {
+        friend class GPUProfilerZone;
+
     public:
         virtual ~CommandBuffer() = default;
 
@@ -261,6 +263,16 @@ namespace Elixir
 
         /** Name shown by the profiler. It refers to a string that outlives the execution. */
         std::string_view m_Name;
+
+      private:
+        /**
+         * @brief Opens a GPU timing zone. Only GPUProfilerZone calls it.
+         * @param name Name shown by the profiler, which copies it.
+         */
+        virtual void BeginZone(std::string_view name) {} // TODO: remove this method
+
+        /** @brief Closes the most recent zone. Only GPUProfilerZone calls it. */
+        virtual void EndZone() {} // TODO: remove this method
     };
 
     template <typename T, typename... Args>

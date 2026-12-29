@@ -7,6 +7,7 @@
 #include "VulkanBuffer.h"
 #include "VulkanImage.h"
 #include "VulkanPipeline.h"
+#include "VulkanProfiler.h"
 #include "VulkanShader.h"
 #include "VulkanUploadQueue.h"
 
@@ -589,6 +590,20 @@ namespace Elixir::Vulkan
                 renderFence
             )
         );
+
         GraphicsStats::RecordFrameSubmit();
+    }
+
+    void VulkanCommandBuffer::BeginZone(const std::string_view name)
+    {
+        // The profiler stops collecting when a command buffer with zones is never executed.
+        if (m_GraphicsContext->IsFrameCommandBuffer(this))
+            m_GraphicsContext->GetProfiler()->BeginZone(m_CommandBuffer, name);
+    }
+
+    void VulkanCommandBuffer::EndZone()
+    {
+        if (m_GraphicsContext->IsFrameCommandBuffer(this))
+            m_GraphicsContext->GetProfiler()->EndZone();
     }
 }
