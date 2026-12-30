@@ -1,6 +1,9 @@
 #include "epch.h"
 #include "VulkanGraphicsContext.h"
 
+#include <Engine/Graphics/ImagePool.h>
+#include <Engine/Instrumentation/GraphicsStats.h>
+
 #include <Graphics/SpirV/SpirVShaderBackend.h>
 #include <Graphics/Vulkan/VulkanCommandBuffer.h>
 #include <Graphics/Vulkan/VulkanCommandPool.h>
@@ -16,8 +19,6 @@
 #include <vk_mem_alloc.h>
 
 #include <GLFW/glfw3.h>
-
-#include <Engine/Instrumentation/GraphicsStats.h>
 
 #include <chrono>
 #include <fstream>
@@ -116,6 +117,8 @@ namespace Elixir
         InitProfiler();
         CreateRenderTargets();
 
+        m_ImagePool = CreateScope<ImagePool>(*this);
+
         SetClearColor({ 0.0f, 0.0f, 0.0f, 1.0f });
 
         EE_CORE_INFO("Vulkan Renderer:")
@@ -140,6 +143,7 @@ namespace Elixir
             m_UploadQueue.reset();
             m_CommandPoolManager.reset();
 
+            m_ImagePool.reset();
             m_RenderTarget.reset();
             m_DepthStencilRenderTarget.reset();
 
@@ -1107,9 +1111,10 @@ namespace Elixir
 
         m_FrameCommandBuffer->Begin();
         m_Profiler->BeginFrame(m_FrameCommandBuffer->GetVulkanCommandBuffer());
-        m_IsFrameRecording = true;
+        m_ImagePool->BeginFrame();
 
         m_RenderTarget->Transition(m_FrameCommandBuffer, EImageLayout::General);
+        m_IsFrameRecording = true;
 
         return true;
     }

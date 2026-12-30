@@ -105,7 +105,7 @@ namespace Elixir
 
         Scope<Aether::Manager> m_AetherManager;
 
-        Ref<PostProcessor> m_PostProcessor;
+        Scope<PostProcessor> m_PostProcessor;
 
         Timer m_Timer;
         FrameProfiler m_Profiler;

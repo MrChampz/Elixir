@@ -1,10 +1,20 @@
 #include "epch.h"
 #include "GraphicsContext.h"
 
+#include <Engine/Graphics/ImagePool.h>
 #include <Graphics/Vulkan/VulkanGraphicsContext.h>
 
 namespace Elixir
 {
+    GraphicsContext::GraphicsContext(const EGraphicsAPI api, const Window* window)
+      : m_API(api),
+        m_Window(window)
+    {
+        EE_PROFILE_ZONE_SCOPED()
+    }
+
+    GraphicsContext::~GraphicsContext() = default;
+
     void GraphicsContext::Clear()
     {
         ClearImage(m_RenderTarget);

@@ -2,6 +2,7 @@
 using namespace testing;
 
 #include <Engine/Graphics/CommandBuffer.h>
+#include <Engine/Graphics/ImagePool.h>
 #include <Engine/Graphics/PostProcessor.h>
 #include <Engine/Graphics/Shader/ShaderLoader.h>
 #include <Graphics/Vulkan/VulkanBuffer.h>
@@ -12,6 +13,7 @@ using namespace testing;
 
 #include "HostReadback.h"
 #include "RenderGraphFrame.h"
+#include "ValidationErrors.h"
 #include "VulkanTestContext.h"
 
 using namespace Elixir::Vulkan;
@@ -114,7 +116,7 @@ TEST(VulkanPostProcessorTest, AppliesBloomAndToneMapping)
     });
     ASSERT_TRUE(scene && target);
 
-    PostProcessor postProcessor(context, &loader, scene->GetExtent());
+    PostProcessor postProcessor(*context, &loader);
     postProcessor.GetSettings().BloomIntensity = 0.5f;
 
     struct SExpectedPixel
@@ -171,7 +173,7 @@ TEST(VulkanPostProcessorTest, IgnoresMissingTargets)
     });
     ASSERT_TRUE(image);
 
-    PostProcessor postProcessor(context, &loader, image->GetExtent());
+    PostProcessor postProcessor(*context, &loader);
 
     context->RenderFrame([&]
     {
@@ -214,8 +216,8 @@ TEST(VulkanPostProcessorTest, SeveralProcessorsShareOneGraph)
     const auto dark = createTarget();
     ASSERT_TRUE(scene && normal && dark);
 
-    PostProcessor normalProcessor(context, &loader, scene->GetExtent());
-    PostProcessor darkProcessor(context, &loader, scene->GetExtent());
+    PostProcessor normalProcessor(*context, &loader);
+    PostProcessor darkProcessor(*context, &loader);
     darkProcessor.GetSettings().Exposure = -20.0f;
 
     context->RenderFrame([&]
@@ -236,4 +238,60 @@ TEST(VulkanPostProcessorTest, SeveralProcessorsShareOneGraph)
     constexpr auto center = 7 * TargetSize + 7;
     EXPECT_GT(ReadPixels(context, normal)[center][2], 200);
     EXPECT_LT(ReadPixels(context, dark)[center][2], 10);
+}
+
+TEST(VulkanPostProcessorTest, FollowsTheSceneSizeWhileFramesAreInFlight)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+    const ShaderLoader loader(context);
+
+    const auto createImage = [context](const uint32_t size, const EImageFormat format)
+    {
+        return Image::Create(context, {
+            .Width = size,
+            .Height = size,
+            .Format = format,
+            .Usage = EImageUsage::RenderTarget | EImageUsage::Sampled,
+            .InitialLayout = EImageLayout::General
+        });
+    };
+
+    PostProcessor postProcessor(*context, &loader);
+
+    // Frames without graphs release the images that other tests left in the pool.
+    for (uint64_t frame = 0; frame <= ImagePool::UNUSED_FRAMES; ++frame)
+        context->RenderFrame([] {});
+
+    std::vector<size_t> imageCounts;
+
+    // Frames overlap on the GPU, because the test does not wait between them.
+    constexpr std::array<uint32_t, 8> sizes{ 16, 16, 32, 16, 16, 16, 16, 16 };
+    for (const auto size : sizes)
+    {
+        const auto scene = createImage(size, EImageFormat::R16G16B16A16_SFLOAT);
+        const auto target = createImage(size, EImageFormat::R8G8B8A8_SRGB);
+        ASSERT_TRUE(scene && target);
+
+        context->RenderFrame([&, scene, target]
+        {
+            Elixir::Renderer::RenderGraphBuilder graphBuilder(*context);
+            const auto sceneColor = graphBuilder.RegisterExternalImage("Scene", scene);
+            const auto output = graphBuilder.RegisterExternalImage("Output", target);
+            postProcessor.AddPasses(graphBuilder, sceneColor, output);
+            graphBuilder.MarkOutput(output);
+
+            const auto graph = std::move(graphBuilder).Build();
+            if (graph)
+                graph->Execute(context->GetFrameCommandBuffer());
+            imageCounts.push_back(context->GetImagePool()->GetImageCount());
+        });
+    }
+    ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));
+    context->WaitDeviceIdle();
+
+    // Each size has one bloom image, and the pool releases the one that is no longer used.
+    const std::vector<size_t> expectedCounts{ 1, 1, 2, 2, 2, 2, 1, 1 };
+    EXPECT_EQ(imageCounts, expectedCounts);
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
 }

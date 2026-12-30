@@ -225,8 +225,7 @@ namespace Elixir::Renderer
     bool RenderGraphValidator::ValidateDepthStencil(
         const std::string_view pass,
         const std::string_view name,
-        const Image& image,
-        const Image& renderTarget
+        const Image& image
     )
     {
         if (!IsEnabled())
@@ -235,20 +234,29 @@ namespace Elixir::Renderer
         if (!ValidateImageAccess(pass, name, image, EResourceAccess::DepthStencilWrite))
             return false;
 
-        if (!HasSingleSubresource(image))
-        {
-            EE_CORE_ERROR(
-                "Render graph: Pass '{}' tests depth in image '{}', which has several mip "
-                "levels, array layers, or depth slices.",
-                pass,
-                name
-            )
-            return false;
-        }
+        if (HasSingleSubresource(image))
+            return true;
 
-        const auto extent = image.GetExtent();
-        const auto targetExtent = renderTarget.GetExtent();
-        if (extent.Width == targetExtent.Width && extent.Height == targetExtent.Height)
+        EE_CORE_ERROR(
+            "Render graph: Pass '{}' tests depth in image '{}', which has several mip "
+            "levels, array layers, or depth slices.",
+            pass,
+            name
+        )
+        return false;
+    }
+
+    bool RenderGraphValidator::ValidateDepthStencilExtent(
+        const std::string_view pass,
+        const std::string_view name,
+        const Extent2D& extent,
+        const Extent2D& targetExtent
+    )
+    {
+        if (!IsEnabled())
+            return true;
+
+        if (extent == targetExtent)
             return true;
 
         EE_CORE_ERROR(

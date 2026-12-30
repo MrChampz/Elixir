@@ -3,6 +3,7 @@
 
 #include <Engine/Graphics/Buffer.h>
 #include <Engine/Graphics/Image.h>
+#include <Engine/Graphics/ImagePool.h>
 #include <Engine/Graphics/Utils.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphValidator.h>
 
@@ -168,6 +169,29 @@ namespace Elixir::Renderer
         }
 
         /**
+         * @brief Returns the usages that an image needs for an access.
+         * @param access Access declared by a pass.
+         */
+        EImageUsage GetRequiredUsage(const EResourceAccess access)
+        {
+            constexpr auto shaderReads = EResourceAccess::ShaderReadGraphics |
+                EResourceAccess::ShaderReadCompute;
+            constexpr auto shaderWrites = EResourceAccess::ShaderWriteGraphics |
+                EResourceAccess::ShaderWriteCompute;
+
+            auto usage = (EImageUsage)0;
+            if (HasAnyFlags(access, shaderReads))
+                usage |= EImageUsage::Sampled;
+            if (HasAnyFlags(access, shaderWrites))
+                usage |= EImageUsage::Storage;
+            if (HasAnyFlags(access, EResourceAccess::TransferSrc))
+                usage |= EImageUsage::TransferSrc;
+            if (HasAnyFlags(access, EResourceAccess::TransferDst))
+                usage |= EImageUsage::TransferDst;
+            return usage;
+        }
+
+        /**
          * @brief Sorts passes in declaration order and removes repeated ones.
          * @param passes Passes of one graph.
          */
@@ -179,7 +203,8 @@ namespace Elixir::Renderer
         }
     }
 
-    RenderGraphBuilder::RenderGraphBuilder()
+    RenderGraphBuilder::RenderGraphBuilder(const GraphicsContext& context)
+      : m_Context(context)
     {
         const auto generation = NextGraphGeneration.fetch_add(1);
         if (generation > UINT32_MAX)
@@ -236,10 +261,13 @@ namespace Elixir::Renderer
 
         const auto index = (uint32_t)entries.size();
 
+        const SRGImageInfo info{ .Extent = image->GetExtent(), .Format = image->GetFormat() };
+
         entries.push_back({
             .Name = std::move(name),
-            .Image = std::move(image),
             .Buffer = {},
+            .ImageInfo = info,
+            .Image = std::move(image),
             .Contents = contents
         });
 
@@ -300,12 +328,74 @@ namespace Elixir::Renderer
 
         entries.push_back({
             .Name = std::move(name),
-            .Image = {},
             .Buffer = std::move(buffer),
+            .Image = {},
             .Contents = contents
         });
 
         return { index, m_Resources.Generation };
+    }
+
+    SRGImageHandle RenderGraphBuilder::CreateImage(
+        std::string name,
+        const SRGImageInfo& info
+    )
+    {
+        if (m_Failed)
+            return {};
+
+        if (!m_Context.GetImagePool())
+        {
+            EE_CORE_ERROR(
+                "Render graph: Creating image '{}' requires an initialized graphics context.",
+                name
+            )
+            m_Failed = true;
+            return {};
+        }
+
+        const auto& extent = info.Extent;
+        if (!extent.Width || !extent.Height || info.Format == EImageFormat::Undefined)
+        {
+            EE_CORE_ERROR("Render graph: Image '{}' requires an extent and a format.", name)
+            m_Failed = true;
+            return {};
+        }
+
+        if (extent.Depth != 1)
+        {
+            EE_CORE_ERROR("Render graph: Image '{}' requires a depth of one.", name)
+            m_Failed = true;
+            return {};
+        }
+
+        auto& entries = m_Resources.Entries;
+        if (entries.size() >= UINT32_MAX)
+        {
+            EE_CORE_ERROR("Render graph: Too many resources to create '{}'.", name)
+            m_Failed = true;
+            return {};
+        }
+
+        const auto index = (uint32_t)entries.size();
+
+        entries.push_back({
+            .Name = std::move(name),
+            .Buffer = {},
+            .ImageInfo = info,
+            .Image = {},
+            .Contents = ERGInitialContents::None
+        });
+
+        return { index, m_Resources.Generation };
+    }
+
+    std::optional<SRGImageInfo> RenderGraphBuilder::GetImageInfo(
+        const SRGImageHandle handle
+    ) const
+    {
+        const auto* resource = m_Resources.Find(handle);
+        return resource ? resource->ImageInfo : std::nullopt;
     }
 
     Ref<Image> RenderGraphBuilder::GetImage(const SRGImageHandle handle) const
@@ -316,7 +406,7 @@ namespace Elixir::Renderer
 
     SRGImageHandle RenderGraphBuilder::FindImage(const Ref<Image>& image) const
     {
-        // Buffers also have an entry, whose image is null.
+        // The entries of buffers and created images have no image.
         if (!image) return {};
 
         const auto& entries = m_Resources.Entries;
@@ -433,6 +523,9 @@ namespace Elixir::Renderer
         for (const auto& access : parameters.Images)
         {
             const auto& resource = m_Resources.Entries[access.Image.Index];
+            if (!resource.Image)
+                continue;
+
             if (!RenderGraphValidator::ValidateImageAccess(
                 name,
                 resource.Name,
@@ -463,7 +556,7 @@ namespace Elixir::Renderer
         if (parameters.RenderTarget)
         {
             const auto& resource = m_Resources.Entries[parameters.RenderTarget->Image.Index];
-            if (!RenderGraphValidator::ValidateRenderTarget(
+            if (resource.Image && !RenderGraphValidator::ValidateRenderTarget(
                 name,
                 resource.Name,
                 *resource.Image
@@ -476,14 +569,22 @@ namespace Elixir::Renderer
 
         if (parameters.DepthStencil)
         {
-            const auto& target = m_Resources.Entries[parameters.RenderTarget->Image.Index];
-            const auto& depth =
-                m_Resources.Entries[parameters.DepthStencil->Image.Index];
-            if (!RenderGraphValidator::ValidateDepthStencil(
+            const auto& depth = m_Resources.Entries[parameters.DepthStencil->Image.Index];
+            if (depth.Image && !RenderGraphValidator::ValidateDepthStencil(
                 name,
                 depth.Name,
-                *depth.Image,
-                *target.Image
+                *depth.Image
+            ))
+            {
+                m_Failed = true;
+                return {};
+            }
+
+            if (!RenderGraphValidator::ValidateDepthStencilExtent(
+                name,
+                depth.Name,
+                GetImageInfo(parameters.DepthStencil->Image)->Extent,
+                GetImageInfo(parameters.RenderTarget->Image)->Extent
             ))
             {
                 m_Failed = true;
@@ -634,6 +735,10 @@ namespace Elixir::Renderer
         }
 
         RetainPasses(std::move(roots));
+
+        if (!AcquireImages())
+            return std::nullopt;
+
         PlanBarriers();
 
         std::vector<SRGPass> passes;
@@ -669,6 +774,58 @@ namespace Elixir::Renderer
             for (const auto producer : pass.Producers)
                 pending.push_back(producer);
         }
+    }
+
+    bool RenderGraphBuilder::AcquireImages()
+    {
+        auto& entries = m_Resources.Entries;
+
+        std::vector usages(entries.size(), (EImageUsage)0);
+        for (const auto& pass : m_Passes)
+        {
+            if (!pass.Retained)
+                continue;
+
+            for (const auto& access : pass.Parameters.Images)
+            {
+                usages[access.Image.Index] |= GetRequiredUsage(access.Access);
+            }
+
+            if (const auto& target = pass.Parameters.RenderTarget)
+                usages[target->Image.Index] |= EImageUsage::RenderTarget;
+
+            if (const auto& target = pass.Parameters.DepthStencil)
+                usages[target->Image.Index] |= EImageUsage::DepthStencil;
+        }
+
+        for (size_t index = 0; index < entries.size(); ++index)
+        {
+            auto& entry = entries[index];
+
+            // External images already have storage. Buffers and unused images have no usages.
+            if (entry.Image || usages[index] == (EImageUsage)0)
+                continue;
+
+            const auto& info = *entry.ImageInfo;
+            entry.PooledImage = m_Context.GetImagePool()->Acquire({
+                .Width = info.Extent.Width,
+                .Height = info.Extent.Height,
+                .Depth = info.Extent.Depth,
+                .Format = info.Format,
+                .Usage = usages[index],
+                .InitialLayout = EImageLayout::General
+            });
+
+            if (!entry.PooledImage)
+            {
+                EE_CORE_ERROR("Render graph: Image '{}' could not be created.", entry.Name)
+                return false;
+            }
+
+            entry.Image = entry.PooledImage->Image;
+        }
+
+        return true;
     }
 
     void RenderGraphBuilder::PlanBarriers()
@@ -740,6 +897,17 @@ namespace Elixir::Renderer
         {
             EE_CORE_ERROR(
                 "Render graph: MarkOutput requires a resource handle from this graph."
+            )
+            m_Failed = true;
+            return;
+        }
+
+        if (resource->ImageInfo && !resource->Image)
+        {
+            EE_CORE_ERROR(
+                "Render graph: Created image '{}' cannot be an output, because its contents "
+                "are lost after the graph executes.",
+                resource->Name
             )
             m_Failed = true;
             return;

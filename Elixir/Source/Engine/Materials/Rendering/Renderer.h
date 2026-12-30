@@ -103,7 +103,10 @@ namespace Elixir::Materials::Rendering
     /** @brief Describes the formats of the targets that a material pipeline draws to. */
     struct STargetFormats
     {
+        /** Format of the image that receives the color output. */
         EImageFormat RenderTarget = EImageFormat::Undefined;
+
+        /** Format of the depth-stencil image, or Undefined without one. */
         EDepthStencilImageFormat DepthStencil = EDepthStencilImageFormat::Undefined;
 
         /** @brief Compares two sets of target formats. */
@@ -113,28 +116,40 @@ namespace Elixir::Materials::Rendering
     /** @brief Associates a constant buffer with a shader binding name. */
     struct SConstantBufferBinding
     {
+        /** Name of the binding in the shader. */
         std::string Name;
+
+        /** Constant buffer to bind. */
         Ref<UniformBuffer> Buffer;
     };
 
     /** @brief Associates a storage buffer with a shader binding name. */
     struct SStorageBufferBinding
     {
+        /** Name of the binding in the shader. */
         std::string Name;
+
+        /** Storage buffer to bind. */
         Ref<Buffer> Buffer;
     };
 
     /** @brief Associates a texture with a shader binding name. */
     struct STextureBinding
     {
+        /** Name of the binding in the shader. */
         std::string Name;
+
+        /** Texture to bind. */
         Ref<Texture> Texture;
     };
 
     /** @brief Associates a sampler with a shader binding name. */
     struct SSamplerBinding
     {
+        /** Name of the binding in the shader. */
         std::string Name;
+
+        /** Sampler to bind. */
         Ref<Sampler> Sampler;
     };
 
@@ -143,9 +158,16 @@ namespace Elixir::Materials::Rendering
      */
     struct SExternalResources
     {
+        /** Constant buffers to bind. The caller keeps the array alive. */
         std::span<const SConstantBufferBinding> ConstantBuffers;
+
+        /** Storage buffers to bind. The caller keeps the array alive. */
         std::span<const SStorageBufferBinding> StorageBuffers;
+
+        /** Textures to bind. The caller keeps the array alive. */
         std::span<const STextureBinding> Textures;
+
+        /** Samplers to bind. The caller keeps the array alive. */
         std::span<const SSamplerBinding> Samplers;
 
         /**
@@ -185,6 +207,9 @@ namespace Elixir::Materials::Rendering
 
         /** Per-frame buffer that stores resolved material data. */
         Ref<DynamicStorageBuffer> MaterialBuffer;
+
+        /** Copy of the scene behind the draws, or null when the pass does not sample it. */
+        Ref<Image> SceneColorCopy;
 
         /** Push constants applied before the first draw. */
         std::span<const std::byte> InitialPushConstants;
@@ -232,7 +257,8 @@ namespace Elixir::Materials::Rendering
          * the scene color need a color target with TransferSrc usage and General layout. With
          * any other target, their surfaces are skipped with an error.
          *
-         * @param graphBuilder Builder of the frame graph that receives the passes.
+         * @param graphBuilder Builder of the frame graph that receives the passes. It needs an
+         * image pool when a material samples the scene color.
          * @param sceneColor Render target that the materials draw over.
          * @param sceneDepth Depth-stencil target cleared before the first draw. It has the
          * same size as sceneColor.
@@ -297,7 +323,10 @@ namespace Elixir::Materials::Rendering
         /** Describes one descriptor binding used by a shader. */
         struct SDescriptorBinding
         {
+            /** Name of the binding in the shader. */
             std::string Name;
+
+            /** Kind of resource that the binding holds. */
             EDescriptorBindingType Type = EDescriptorBindingType::ConstantBuffer;
 
             bool operator==(const SDescriptorBinding&) const = default;
@@ -306,7 +335,10 @@ namespace Elixir::Materials::Rendering
         /** Stores the descriptor bindings established for a shader. */
         struct SDescriptorBindingState
         {
+            /** Material pass that uses the shader. */
             EMaterialPass Pass = EMaterialPass::ParticleSprite;
+
+            /** Bindings supplied from outside the material. */
             std::vector<SDescriptorBinding> ExternalResources;
 
             bool operator==(const SDescriptorBindingState&) const = default;
@@ -315,12 +347,25 @@ namespace Elixir::Materials::Rendering
         /** Identifies a cached graphics pipeline. */
         struct SPipelineKey
         {
+            /** Material pass that draws. */
             EMaterialPass Pass = EMaterialPass::ParticleSprite;
+
+            /** Shading model of the material. */
             EMaterialShadingModel ShadingModel = EMaterialShadingModel::Lit;
+
+            /** Blend mode of the material. */
             EMaterialBlendMode BlendMode = EMaterialBlendMode::Opaque;
+
+            /** Shader that the pipeline runs. */
             const Shader* Shader = nullptr;
+
+            /** Stable key that identifies the vertex layout. */
             uint64_t VertexLayoutKey = 0;
+
+            /** Whether the material draws both sides of each face. */
             bool DoubleSided = false;
+
+            /** Formats of the targets that the pipeline draws to. */
             STargetFormats Targets;
 
             bool operator==(const SPipelineKey&) const = default;
@@ -349,32 +394,51 @@ namespace Elixir::Materials::Rendering
         /** Stores data needed to record one material draw. */
         struct SPreparedRenderItem
         {
+            /** Source draw item owned by the render scene. */
             const SRenderItem* Item = nullptr;
+
+            /** Resolved data of the material. */
             Ref<const MaterialRenderProxy> Proxy;
+
+            /** Index of the material in the frame material table. */
             uint32_t MaterialIndex = UINT32_MAX;
         };
 
         /** Stores frame-table indices assigned to one render scene. */
         struct SPreparedRenderScene
         {
+            /** Scene that owns geometry and source draw items. */
             const MaterialRenderScene* Scene = nullptr;
+
+            /** Draw items with their material indices. */
             std::vector<SPreparedRenderItem> Items;
         };
 
         /** Stores resources that are safe to reuse for one graphics frame slot. */
         struct SFrameSlot
         {
+            /** Buffer that stores the material data of the frame. */
             Ref<DynamicStorageBuffer> MaterialBuffer;
-            Ref<Image> SceneColorCopy;
         };
 
         struct SBatchKey
         {
+            /** Material pass that draws. */
             EMaterialPass Pass = EMaterialPass::ParticleSprite;
+
+            /** Blend mode of the material. */
             EMaterialBlendMode BlendMode = EMaterialBlendMode::Opaque;
+
+            /** Whether the material draws both sides of each face. */
             bool DoubleSided = false;
+
+            /** Index of the geometry in the render scene. */
             uint32_t GeometryIndex = UINT32_MAX;
+
+            /** Whether the draws use an index buffer. */
             bool Indexed = false;
+
+            /** Compiled program of the material. */
             SProgramKey Program;
 
             bool operator==(const SBatchKey&) const = default;
@@ -382,7 +446,10 @@ namespace Elixir::Materials::Rendering
 
         struct SBatch
         {
+            /** State shared by every draw of the batch. */
             SBatchKey Key;
+
+            /** Draws in recording order. */
             std::vector<const SPreparedRenderItem*> Items;
         };
 
@@ -397,11 +464,13 @@ namespace Elixir::Materials::Rendering
          * @param cmd Command buffer that is rendering to the targets.
          * @param scene Scene with prepared material indices.
          * @param targets Formats of the bound targets.
+         * @param sceneColorCopy Copy that the draws can sample, or null without one.
          */
         SRenderResult RecordScene(
             const Ref<CommandBuffer>& cmd,
             const SPreparedRenderScene& scene,
-            const STargetFormats& targets
+            const STargetFormats& targets,
+            const Ref<Image>& sceneColorCopy
         );
 
         /**
@@ -411,11 +480,11 @@ namespace Elixir::Materials::Rendering
         static bool RequiresSceneColorCopy(const SPreparedRenderItem& item);
 
         /**
-         * @brief Creates or reuses the scene color copy of the active frame slot.
-         * @param colorTarget Image that the graph copies.
+         * @brief Checks whether the graph can copy a color target.
+         * @param colorTarget External color target, or null for one that the graph creates.
          * @return False after logging an error when the color target cannot be copied.
          */
-        bool PrepareSceneColorCopy(const Image& colorTarget);
+        static bool CanCopySceneColor(const Ref<Image>& colorTarget);
 
         /**
          * @brief Adds the passes that draw scenes with prepared material indices, in order.

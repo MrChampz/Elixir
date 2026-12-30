@@ -14,6 +14,8 @@ namespace Elixir
 
     namespace
     {
+        constexpr auto BloomFormat = EImageFormat::R16G16B16A16_SFLOAT;
+
         struct alignas(16) SPostProcessFrameData
         {
             glm::vec2 InverseSceneSize{};
@@ -26,7 +28,7 @@ namespace Elixir
         };
 
         Ref<GraphicsPipeline> CreateFullscreenPipeline(
-            const GraphicsContext* context,
+            const GraphicsContext& context,
             const Ref<Shader>& shader,
             const EImageFormat colorFormat
         )
@@ -39,23 +41,16 @@ namespace Elixir
             builder.DisableDepthTest();
             builder.SetRenderTargetFormat(colorFormat);
             builder.SetBufferLayout({});
-            return builder.Build(context);
-        }
-
-        bool HasEqualExtent(const Extent3D& lhs, const Extent3D& rhs)
-        {
-            return lhs.Width == rhs.Width && lhs.Height == rhs.Height && lhs.Depth == rhs.Depth;
+            return builder.Build(&context);
         }
     }
 
     PostProcessor::PostProcessor(
-        const GraphicsContext* context,
-        const ShaderLoader* shaderLoader,
-        const Extent3D& extent
+        const GraphicsContext& context,
+        const ShaderLoader* shaderLoader
     ) : m_Context(context),
-        m_FrameBuffers(*context)
+        m_FrameBuffers(context)
     {
-        EE_CORE_ASSERT(m_Context, "PostProcessor requires a graphics context.")
         EE_CORE_ASSERT(shaderLoader, "PostProcessor requires a shader loader.")
 
         m_BloomShader = shaderLoader->LoadShader("./Shaders/", "PostProcessBloom");
@@ -67,7 +62,7 @@ namespace Elixir
         m_BloomPipeline = CreateFullscreenPipeline(
             m_Context,
             m_BloomShader,
-            EImageFormat::R16G16B16A16_SFLOAT
+            BloomFormat
         );
         m_ToneMapPipeline = CreateFullscreenPipeline(
             m_Context,
@@ -78,46 +73,16 @@ namespace Elixir
         constexpr SPostProcessFrameData frameData{};
         m_FrameBuffers.ForEach([this, &frameData](Ref<UniformBuffer>& frameBuffer)
         {
-            frameBuffer = UniformBuffer::Create(m_Context, sizeof(frameData), &frameData);
+            frameBuffer = UniformBuffer::Create(&m_Context, sizeof(frameData), &frameData);
         });
         m_Sampler = SamplerBuilder()
             .SetAddressModeU(ESamplerAddressMode::ClampToEdge)
             .SetAddressModeV(ESamplerAddressMode::ClampToEdge)
             .SetAddressModeW(ESamplerAddressMode::ClampToEdge)
-            .Build(m_Context);
+            .Build(&m_Context);
 
         m_BloomShader->BindSampler("postProcessSampler", m_Sampler);
         m_ToneMapShader->BindSampler("postProcessSampler", m_Sampler);
-
-        EE_CORE_ASSERT(
-            extent.Width > 0 && extent.Height > 0 && extent.Depth > 0,
-            "Post-process targets require a non-zero extent."
-        )
-        m_BloomTarget = Image::Create(m_Context, {
-            .Width = extent.Width,
-            .Height = extent.Height,
-            .Depth = extent.Depth,
-            .Type = EImageType::_2D,
-            .Format = EImageFormat::R16G16B16A16_SFLOAT,
-            .Usage = EImageUsage::RenderTarget | EImageUsage::Sampled |
-                EImageUsage::TransferSrc | EImageUsage::TransferDst,
-            .InitialLayout = EImageLayout::General,
-        });
-        EE_CORE_ASSERT(m_BloomTarget, "PostProcessor could not create its bloom target.")
-    }
-
-    void PostProcessor::Resize(const Extent3D& extent)
-    {
-        EE_CORE_ASSERT(
-            m_Context->IsRenderThread() && !m_Context->IsFrameRecording(),
-            "Post-process targets must be resized on the rendering thread before frame recording."
-        )
-        EE_CORE_ASSERT(
-            extent.Width > 0 && extent.Height > 0 && extent.Depth > 0,
-            "Post-process targets require a non-zero extent."
-        )
-        if (!HasEqualExtent(m_BloomTarget->GetExtent(), extent))
-            m_BloomTarget->Resize(extent);
     }
 
     void PostProcessor::AddPasses(
@@ -128,23 +93,18 @@ namespace Elixir
     {
         EE_PROFILE_ZONE_SCOPED_NAMED("PostProcessor::AddPasses")
 
-        const auto sceneTarget = graphBuilder.GetImage(sceneColor);
-        const auto renderTarget = graphBuilder.GetImage(output);
-        if (!sceneTarget || !renderTarget)
+        const auto sceneInfo = graphBuilder.GetImageInfo(sceneColor);
+        const auto outputInfo = graphBuilder.GetImageInfo(output);
+        if (!sceneInfo || !outputInfo)
         {
             EE_CORE_ERROR("Post processing requires a scene target and a render target.")
             return;
         }
 
+        const auto& extent = sceneInfo->Extent;
         EE_CORE_ASSERT(
-            HasEqualExtent(sceneTarget->GetExtent(), renderTarget->GetExtent()),
+            extent == outputInfo->Extent,
             "Post-process targets must have equal extents."
-        )
-
-        const auto extent = sceneTarget->GetExtent();
-        EE_CORE_ASSERT(
-            m_BloomTarget && HasEqualExtent(m_BloomTarget->GetExtent(), extent),
-            "Post-process targets must be resized before AddPasses."
         )
 
         const SPostProcessFrameData frameData{
@@ -163,10 +123,12 @@ namespace Elixir
         m_BloomShader->BindConstantBuffer("cbPostProcess", frameBuffer);
         m_ToneMapShader->BindConstantBuffer("cbPostProcess", frameBuffer);
 
-        const auto bloom = graphBuilder.RegisterExternalImage(
+        const auto bloom = graphBuilder.CreateImage(
             "Bloom",
-            m_BloomTarget,
-            ERGInitialContents::None
+            {
+                .Extent = extent,
+                .Format = BloomFormat
+            }
         );
 
         constexpr auto shaderRead = EResourceAccess::ShaderReadGraphics;

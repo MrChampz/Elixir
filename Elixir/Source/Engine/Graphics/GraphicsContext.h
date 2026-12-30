@@ -12,6 +12,7 @@ namespace Elixir
     class Executor;
     class Window;
     class Image;
+    class ImagePool;
     class CommandBuffer;
     class Pipeline;
     struct SBufferUpload;
@@ -28,7 +29,7 @@ namespace Elixir
       public:
         static constexpr uint32_t FRAMES = 2;
 
-        virtual ~GraphicsContext() = default;
+        virtual ~GraphicsContext();
 
         virtual void Init() = 0;
         virtual void Shutdown() = 0;
@@ -260,6 +261,13 @@ namespace Elixir
         /** Returns the frame's depth-stencil target as an image resource. */
         Ref<Image> GetDepthStencilRenderTarget() const { return m_DepthStencilRenderTarget; }
 
+        /**
+         * @brief Returns the pool of images that are needed only for a short time.
+         * @return The pool, or null before Init() and after Shutdown().
+         * @pre Use the pool on the rendering thread.
+         */
+        ImagePool* GetImagePool() const { return m_ImagePool.get(); }
+
         virtual Extent3D GetSwapchainExtent() const = 0;
 
         /** @brief Get the largest byte range that can be bound as one storage buffer. */
@@ -271,11 +279,12 @@ namespace Elixir
         static Scope<GraphicsContext> Create(EGraphicsAPI api, Executor* executor, const Window* window);
 
       protected:
-        explicit GraphicsContext(const EGraphicsAPI api, const Window* window)
-            : m_API(api), m_Window(window)
-        {
-            EE_PROFILE_ZONE_SCOPED()
-        }
+        /**
+         * @brief Stores the API and the window of the context.
+         * @param api Graphics API that the context implements.
+         * @param window Window that receives the frames.
+         */
+        explicit GraphicsContext(EGraphicsAPI api, const Window* window);
 
       private:
         virtual void ClearImage(const Ref<Image>& image) = 0;
@@ -290,6 +299,7 @@ namespace Elixir
         Ref<Image> m_RenderTarget;
         Ref<Image> m_DepthStencilRenderTarget;
         Scope<ShaderBackend> m_ShaderBackend = nullptr;
+        Scope<ImagePool> m_ImagePool;
 
         bool m_VSyncEnabled = false;
     };

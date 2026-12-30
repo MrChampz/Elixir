@@ -82,7 +82,7 @@ namespace Elixir::Materials::Rendering
             "Material rendering requires BeginFrame for the current graphics frame."
         )
 
-        if (!graphBuilder.GetImage(sceneColor) || !graphBuilder.GetImage(sceneDepth))
+        if (!graphBuilder.GetImageInfo(sceneColor) || !graphBuilder.GetImageInfo(sceneDepth))
         {
             EE_CORE_ERROR("Material rendering requires a color target and a depth target.")
             m_Textures.EndFrame();
@@ -178,25 +178,19 @@ namespace Elixir::Materials::Rendering
             }
         );
 
-        const auto colorTarget = graphBuilder.GetImage(sceneColor);
-        const auto depthTarget = graphBuilder.GetImage(sceneDepth);
+        const auto colorInfo = graphBuilder.GetImageInfo(sceneColor);
+        const auto depthInfo = graphBuilder.GetImageInfo(sceneDepth);
         const STargetFormats targets{
-            .RenderTarget = colorTarget->GetFormat(),
-            .DepthStencil = (EDepthStencilImageFormat)depthTarget->GetFormat()
+            .RenderTarget = colorInfo->Format,
+            .DepthStencil = (EDepthStencilImageFormat)depthInfo->Format
         };
 
         SRGImageHandle sceneColorCopy;
         const bool hasSceneColorCopy = needsSceneColorCopy &&
-            PrepareSceneColorCopy(*colorTarget);
+            CanCopySceneColor(graphBuilder.GetImage(sceneColor));
 
         if (hasSceneColorCopy)
-        {
-            sceneColorCopy = graphBuilder.RegisterExternalImage(
-                "Scene Color Copy",
-                m_FrameSlots.GetCurrent().SceneColorCopy,
-                ERGInitialContents::None
-            );
-        }
+            sceneColorCopy = graphBuilder.CreateImage("Scene Color Copy", *colorInfo);
 
         std::string name = "Opaque";
         SRGPassParameters parameters{
@@ -207,16 +201,25 @@ namespace Elixir::Materials::Rendering
         // Adds the pass that records the draws collected so far.
         const auto addDrawPass = [&]
         {
-            auto execute = [this, targets, draws = std::move(draws)](
+            const auto background = parameters.Images.empty()
+                ? SRGImageHandle{}
+                : sceneColorCopy;
+
+            auto execute = [this, targets, background, draws = std::move(draws)](
                 const RenderGraphPassContext& context
             )
             {
+                const auto backgroundImage = background.IsValid()
+                    ? context.GetImage(background)
+                    : nullptr;
+
                 for (const auto& scene : draws)
                 {
                     const auto recorded = RecordScene(
                         context.GetCommandBuffer(),
                         scene,
-                        targets
+                        targets,
+                        backgroundImage
                     );
                     m_LastResult.BatchCount += recorded.BatchCount;
                     m_LastResult.DrawCount += recorded.DrawCount;
@@ -278,49 +281,21 @@ namespace Elixir::Materials::Rendering
         return shader && shader->HasBinding("sceneColorTexture");
     }
 
-    bool Renderer::PrepareSceneColorCopy(const Image& colorTarget)
+    bool Renderer::CanCopySceneColor(const Ref<Image>& colorTarget)
     {
-        if (!(colorTarget.GetUsage() & EImageUsage::TransferSrc) ||
-            colorTarget.GetLayout() != EImageLayout::General)
-        {
-            EE_CORE_ERROR(
-                "Scene-color sampling requires a color target with TransferSrc usage and "
-                "General layout."
-            )
-            return false;
-        }
+        // The graph creates its images with the usage and layout that the copy needs.
+        if (!colorTarget)
+            return true;
 
-        auto& image = m_FrameSlots.GetCurrent().SceneColorCopy;
-        const auto extent = colorTarget.GetExtent();
+        if ((colorTarget->GetUsage() & EImageUsage::TransferSrc) &&
+            colorTarget->GetLayout() == EImageLayout::General)
+            return true;
 
-        if (!image ||
-            image->GetExtent().Width != extent.Width ||
-            image->GetExtent().Height != extent.Height ||
-            image->GetFormat() != colorTarget.GetFormat())
-        {
-            auto replacement = Image::Create(
-                m_Context,
-                {
-                    .Width = extent.Width,
-                    .Height = extent.Height,
-                    .Depth = 1,
-                    .Type = EImageType::_2D,
-                    .Format = colorTarget.GetFormat(),
-                    .Usage = EImageUsage::Sampled | EImageUsage::TransferDst,
-                    .InitialLayout = EImageLayout::General,
-                }
-            );
-
-            if (!replacement || !replacement->IsValid())
-            {
-                EE_CORE_ERROR("Could not allocate transmission scene color.")
-                return false;
-            }
-
-            image = std::move(replacement);
-        }
-
-        return true;
+        EE_CORE_ERROR(
+            "Scene-color sampling requires a color target with TransferSrc usage and "
+            "General layout."
+        )
+        return false;
     }
 
     std::optional<SProgramKey> Renderer::GetProgramKey(
@@ -424,7 +399,8 @@ namespace Elixir::Materials::Rendering
     SRenderResult Renderer::RecordScene(
         const Ref<CommandBuffer>& cmd,
         const SPreparedRenderScene& scene,
-        const STargetFormats& targets
+        const STargetFormats& targets,
+        const Ref<Image>& sceneColorCopy
     )
     {
         SRenderResult result{};
@@ -553,6 +529,7 @@ namespace Elixir::Materials::Rendering
                     .Samplers = geometry->Samplers,
                 },
                 .MaterialBuffer = GetActiveMaterialBuffer(),
+                .SceneColorCopy = sceneColorCopy,
                 .InitialPushConstants = std::span{
                     first.Item->PushConstants.Data.data(),
                     first.Item->PushConstants.Size
@@ -807,10 +784,9 @@ namespace Elixir::Materials::Rendering
 
         if (shader->HasBinding("sceneColorTexture"))
         {
-            const auto& sceneColorCopy = m_FrameSlots.GetCurrent().SceneColorCopy;
-            if (!sceneColorCopy) return false;
+            if (!request.SceneColorCopy) return false;
 
-            shader->BindImage("sceneColorTexture", sceneColorCopy);
+            shader->BindImage("sceneColorTexture", request.SceneColorCopy);
             shader->BindSampler("sceneColorSampler", m_Textures.GetSampler());
         }
 

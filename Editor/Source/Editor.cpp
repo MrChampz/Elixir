@@ -225,11 +225,10 @@ bool Editor::ResizePreview(SPreview& document, const Extent3D& extent)
         document.Materials = CreateScope<Materials::MaterialSystem>(m_GraphicsContext.get(),
             Materials::SMaterialSystemConfig{}, m_ShaderLoader.get());
     if (!document.PostProcess)
-        document.PostProcess = CreateScope<PostProcessor>(m_GraphicsContext.get(), m_ShaderLoader.get(), extent);
-    else
-    {
-        if (!m_GraphicsContext->RunRenderTaskAndWait([&document, extent] { document.PostProcess->Resize(extent); })) return false;
-    }
+        document.PostProcess = CreateScope<PostProcessor>(
+            *m_GraphicsContext,
+            m_ShaderLoader.get()
+        );
     document.HDRTarget = std::move(hdr); document.DisplayTarget = std::move(display); document.DepthTarget = std::move(depth);
     return true;
 }
