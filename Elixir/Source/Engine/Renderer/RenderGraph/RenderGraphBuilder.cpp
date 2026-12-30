@@ -336,10 +336,7 @@ namespace Elixir::Renderer
         return { index, m_Resources.Generation };
     }
 
-    SRGImageHandle RenderGraphBuilder::CreateImage(
-        std::string name,
-        const SRGImageInfo& info
-    )
+    SRGImageHandle RenderGraphBuilder::CreateImage(std::string name, const SRGImageInfo& info)
     {
         if (m_Failed)
             return {};

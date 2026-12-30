@@ -282,8 +282,8 @@ TEST(VulkanPostProcessorTest, FollowsTheSceneSizeWhileFramesAreInFlight)
             graphBuilder.MarkOutput(output);
 
             const auto graph = std::move(graphBuilder).Build();
-            if (graph)
-                graph->Execute(context->GetFrameCommandBuffer());
+            ASSERT_TRUE(graph);
+            graph->Execute(context->GetFrameCommandBuffer());
             imageCounts.push_back(context->GetImagePool()->GetImageCount());
         });
     }
