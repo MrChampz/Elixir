@@ -11,6 +11,7 @@
 #include <Engine/Mesh/GeometryPool.h>
 #include <Engine/Mesh/SkinningPass.h>
 #include <Engine/Graphics/Shader/ShaderLoader.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
 #include <Graphics/Vulkan/VulkanBuffer.h>
 #include "VulkanTestContext.h"
 #include "../../Engine/Mesh/SkinningTestData.h"
@@ -20,6 +21,59 @@
 #include <thread>
 
 using namespace Elixir;
+
+namespace
+{
+    /**
+     * @brief Skins a batch through a render graph, copies the result, and waits for the GPU.
+     * @param context Graphics context that owns the buffers.
+     * @param pass Skinning pass to test.
+     * @param batch Instances to skin.
+     * @param source Source vertices.
+     * @param output Buffer that receives the skinned vertices.
+     * @param readback Buffer with TransferDst usage that receives a copy of output.
+     */
+    void SkinAndReadBack(
+        const Vulkan::VulkanGraphicsContext* context,
+        SkinningPass& pass,
+        const SkinningBatch& batch,
+        const Ref<VertexBuffer>& source,
+        const Ref<VertexBuffer>& output,
+        const Ref<StagingBuffer>& readback
+    )
+    {
+        Elixir::Renderer::RenderGraphBuilder graphBuilder(*context);
+        const auto skinned = pass.AddPass(graphBuilder, batch, source, output);
+        ASSERT_TRUE(skinned.IsValid());
+        const auto copy = graphBuilder.RegisterExternalBuffer(
+            "Readback",
+            readback,
+            Elixir::Renderer::ERGInitialContents::None
+        );
+        graphBuilder.AddPass(
+            "Copy",
+            {
+                .Buffers = {
+                    { skinned, EResourceAccess::TransferSrc },
+                    { copy, EResourceAccess::TransferDst }
+                }
+            },
+            [&](const Elixir::Renderer::RenderGraphPassContext& passContext)
+            {
+                output->Copy(passContext.GetCommandBuffer(), readback);
+            }
+        );
+        graphBuilder.MarkOutput(copy);
+
+        const auto graph = std::move(graphBuilder).Build();
+        ASSERT_TRUE(graph);
+
+        const auto cmd = context->GetPrimaryCommandBuffer();
+        cmd->Begin();
+        graph->Execute(cmd);
+        cmd->Flush();
+    }
+}
 
 TEST(VulkanSkinningTest, BatchedComputeMatchesCpuWithSharedSourceAndIndependentPoses)
 {
@@ -139,18 +193,15 @@ TEST(VulkanSkinningTest, BatchedComputeMatchesCpuWithSharedSourceAndIndependentP
                 first.Get()->VertexOffset, 4));
             ASSERT_TRUE(batch.Append(*mesh, secondInstance.GetModelPose(), geometry.Get()->VertexOffset,
                 second.Get()->VertexOffset, 4));
-            auto compute = context->GetSecondaryCommandBuffer();
-            compute->Begin();
-            ASSERT_TRUE(pass.Record(compute, batch,
+            SkinAndReadBack(
+                context,
+                pass,
+                batch,
                 source.GetVertexBuffer(),
                 output.GetVertexBuffer(),
-                EPipelineStage::Transfer, EPipelineAccess::TransferRead));
-            compute->End();
-            const auto cmd = context->GetPrimaryCommandBuffer();
-            cmd->Begin();
-            cmd->ExecuteCommands(std::span{&compute, 1});
-            output.GetVertexBuffer()->Copy(cmd, readback);
-            cmd->Flush();
+                readback
+            );
+            if (HasFatalFailure()) return;
 
             const auto* vertices = static_cast<const SStaticMeshVertex*>(readback->Map());
             for (int instance = 0; instance < 2; ++instance)
@@ -346,10 +397,14 @@ TEST(VulkanSkinningTest, RejectsVertexBuffersWithoutStorageUsage)
         ShaderLoader loader(context);
         SkinningPass pass(*context, loader);
         ASSERT_TRUE(pass.IsValid());
-        const auto cmd = context->GetPrimaryCommandBuffer();
-        cmd->Begin();
-        EXPECT_FALSE(pass.Record(cmd, batch, source.GetVertexBuffer(), output.GetVertexBuffer()));
-        cmd->End();
+        Elixir::Renderer::RenderGraphBuilder graphBuilder(*context);
+        const auto skinned = pass.AddPass(
+            graphBuilder,
+            batch,
+            source.GetVertexBuffer(),
+            output.GetVertexBuffer()
+        );
+        EXPECT_FALSE(skinned.IsValid());
     }));
 }
 
@@ -393,14 +448,15 @@ TEST(VulkanSkinningTest, ProcessesOneThousandIndependentCharactersInOneBatch)
         auto info = StagingBuffer::CreateBufferInfo(output.GetVertexBuffer()->GetSize(), nullptr);
         info.Usage = EBufferUsage::TransferDst;
         Ref<StagingBuffer> readback = CreateRef<Vulkan::VulkanStagingBuffer>(context, info);
-        const auto cmd = context->GetPrimaryCommandBuffer();
-        cmd->Begin();
-        ASSERT_TRUE(pass.Record(cmd, batch,
+        SkinAndReadBack(
+            context,
+            pass,
+            batch,
             source.GetVertexBuffer(),
             output.GetVertexBuffer(),
-            EPipelineStage::Transfer, EPipelineAccess::TransferRead));
-        output.GetVertexBuffer()->Copy(cmd, readback);
-        cmd->Flush();
+            readback
+        );
+        if (HasFatalFailure()) return;
         const auto* vertices = static_cast<const SStaticMeshVertex*>(readback->Map());
         for (uint32_t i = 0; i < instanceCount; ++i)
         {
@@ -487,12 +543,15 @@ TEST(VulkanSkinningTest, TwoBoneIKPoseReachesComputeSkinning)
         auto info = StagingBuffer::CreateBufferInfo(output.GetVertexBuffer()->GetSize(), nullptr);
         info.Usage = EBufferUsage::TransferDst;
         Ref<StagingBuffer> readback = CreateRef<Vulkan::VulkanStagingBuffer>(context, info);
-        const auto cmd = context->GetPrimaryCommandBuffer();
-        cmd->Begin();
-        ASSERT_TRUE(pass.Record(cmd, batch, source.GetVertexBuffer(), output.GetVertexBuffer(),
-            EPipelineStage::Transfer, EPipelineAccess::TransferRead));
-        output.GetVertexBuffer()->Copy(cmd, readback);
-        cmd->Flush();
+        SkinAndReadBack(
+            context,
+            pass,
+            batch,
+            source.GetVertexBuffer(),
+            output.GetVertexBuffer(),
+            readback
+        );
+        if (HasFatalFailure()) return;
         const auto* actual = static_cast<const SStaticMeshVertex*>(readback->Map());
         for (size_t i = 0; i < expected.size(); ++i)
             for (int axis = 0; axis < 3; ++axis)

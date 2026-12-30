@@ -484,7 +484,7 @@ void Dissolve::Render(
     if (m_AttachmentRenderer)
         m_AttachmentRenderer->BeginFrame(m_CameraController->GetCamera(), s_LightingSetup);
     DrawGeometry();
-    m_SkeletalMeshRenderer->EndFrame();
+    m_SkeletalMeshRenderer->AddPasses(graphBuilder);
     if (m_AttachmentRenderer)
         m_AttachmentRenderer->EndFrame();
 

@@ -291,6 +291,25 @@ namespace Elixir::Renderer
         return false;
     }
 
+    bool RenderGraphValidator::ValidateExternalAccess(
+        const std::string_view name,
+        const Buffer& buffer,
+        const EResourceAccess access
+    )
+    {
+        if (!IsEnabled())
+            return true;
+
+        if (AllowsAccess<EBufferUsage>(BufferRequirements, access, buffer.GetUsage()))
+            return true;
+
+        EE_CORE_ERROR(
+            "Render graph: The usage of buffer '{}' does not allow its external access.",
+            name
+        )
+        return false;
+    }
+
     bool RenderGraphValidator::ValidateDeclaredImage(
         const SRGPass& pass,
         const SRGImageHandle handle

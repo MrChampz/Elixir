@@ -8,6 +8,8 @@
 #include <Engine/Mesh/Sorter.h>
 #include <Engine/Materials/Rendering/MaterialRenderScene.h>
 
+namespace Elixir::Renderer { class RenderGraphBuilder; }
+
 namespace Elixir
 {
     namespace Materials { class MaterialSystem; }
@@ -54,7 +56,7 @@ namespace Elixir
      *
      * Owns a shared source geometry pool and separate output pools for frame slots in flight.
      * Instances supply poses computed on the CPU; this renderer does not advance animation.
-     * BeginFrame opens a batch, Render captures instances, and EndFrame records the GPU work.
+     * BeginFrame opens a batch, Render captures instances, and AddPasses adds the GPU work.
      */
     class ELIXIR_API SkeletalMeshRenderer final
     {
@@ -62,7 +64,7 @@ namespace Elixir
         /**
          * @brief Create a renderer that owns its source and per-frame geometry pools.
          * @param context Graphics context used to allocate buffers and record GPU commands.
-         * @param materialSystem Receives the collected surface draws at EndFrame.
+         * @param materialSystem Receives the collected surface draws at AddPasses.
          * @param shaderLoader Loads the compute shader used by the skinning pass.
          * @param config Source, output, and bone capacities copied into this renderer.
          * @pre The context and material system outlive this renderer.
@@ -123,7 +125,7 @@ namespace Elixir
          * @param transform Model-to-world matrix used by the draw and depth strategy.
          * @return True if the instance was added to the batch. Returns false if the frame is
          * closed, the mesh or pose is invalid, or geometry or bone capacity is insufficient.
-         * @pre BeginFrame opened the frame and EndFrame has not closed it.
+         * @pre BeginFrame opened the frame and AddPasses has not closed it.
          */
         bool Render(
             const SkeletalMeshInstance& instance,
@@ -132,15 +134,17 @@ namespace Elixir
         );
 
         /**
-         * @brief Close the frame, record compute skinning, and submit the surface draws.
+         * @brief Closes the frame, adds the skinning pass, and submits the surface draws.
          *
-         * Enqueues the compute commands before submitting the material scene. The skinning
-         * pass makes its output available to vertex input without copying it back to the CPU.
-         * If compute recording fails, the collected surface draws are not submitted.
+         * Every pass added later can read the skinned vertices. If the skinning pass cannot
+         * be added, the collected surface draws are not submitted.
          *
-         * @pre BeginFrame opened the frame and EndFrame has not closed it.
+         * @param graphBuilder Builder of the frame graph that receives the skinning pass.
+         * @pre BeginFrame opened the frame and AddPasses has not closed it.
+         * @pre Call it before MaterialSystem::AddPasses, so the draws wait for the skinning.
+         * @pre The graph executes in this frame, while this renderer exists.
          */
-        void EndFrame();
+        void AddPasses(Elixir::Renderer::RenderGraphBuilder& graphBuilder);
 
         /**
          * @brief Select the depth strategy used by subsequent Render calls.

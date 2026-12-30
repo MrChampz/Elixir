@@ -137,6 +137,19 @@ namespace Elixir::Renderer
         );
 
         /**
+         * @brief Checks that a buffer was created with the usage that external reads need.
+         * @param name Diagnostic resource name.
+         * @param buffer Buffer that passes read without declaring it.
+         * @param access Reads that the passes can make.
+         * @return False when validation finds an error.
+         */
+        static bool ValidateExternalAccess(
+            std::string_view name,
+            const Buffer& buffer,
+            EResourceAccess access
+        );
+
+        /**
          * @brief Checks that a pass declared the image it is resolving.
          * @param pass Executing pass.
          * @param handle Image handle belonging to the same graph.

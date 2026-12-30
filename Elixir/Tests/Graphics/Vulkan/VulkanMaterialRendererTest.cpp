@@ -7,6 +7,7 @@ using namespace testing;
 #include <Engine/Materials/MaterialSystem.h>
 #include <Engine/Materials/Nodes/Constant.h>
 #include <Engine/Mesh/GeometryPool.h>
+#include <Engine/Mesh/SkeletalMeshRenderer.h>
 #include <Engine/Mesh/StaticMeshRenderer.h>
 #include <Graphics/Vulkan/VulkanBuffer.h>
 #include <Graphics/Vulkan/VulkanCommandBuffer.h>
@@ -19,6 +20,8 @@ using namespace testing;
 
 using namespace Elixir::Vulkan;
 using Elixir::Renderer::ERGInitialContents;
+using Elixir::Renderer::RenderGraphBuilder;
+using Elixir::Renderer::SRGBufferHandle;
 using Elixir::Renderer::SRGImageHandle;
 
 namespace
@@ -414,6 +417,43 @@ namespace
     };
 
     /**
+     * @brief Creates an opaque green rectangle that follows its only bone.
+     *
+     * In the reference pose, it covers the pixels from (0, 0) to (3, 3).
+     */
+    Ref<SkeletalMesh> CreateSkeletalMesh()
+    {
+        SSkeletalMeshData data;
+        data.Name = "Rectangle";
+        data.Skeleton = Skeleton::Create("Rig", {{ .Name = "Root" }});
+        data.BoneMap = { 0 };
+        data.InverseBindMatrices = { glm::mat4(1.0f) };
+        data.Indices = { 0, 1, 2, 2, 1, 3 };
+        data.Sections = {{ .IndexCount = 6 }};
+        data.Materials = { CreateMaterial(
+            EMaterialShadingModel::Unlit,
+            EMaterialBlendMode::Opaque,
+            { 0.0f, 1.0f, 0.0f, 1.0f }
+        ) };
+
+        constexpr std::array corners{
+            glm::vec2(0.0f, 0.0f),
+            glm::vec2(4.0f, 0.0f),
+            glm::vec2(0.0f, 4.0f),
+            glm::vec2(4.0f, 4.0f)
+        };
+        for (const auto& corner : corners)
+        {
+            data.Vertices.push_back({
+                .Position = glm::vec3(corner, -0.5f),
+                .Normal = glm::vec3(0.0f, 0.0f, 1.0f),
+                .Weights = { 1.0f, 0.0f, 0.0f, 0.0f }
+            });
+        }
+        return SkeletalMesh::Create(std::move(data));
+    }
+
+    /**
      * @brief Compares some pixels, with a tolerance for rounding on different GPUs.
      * @param pixels Every pixel of the target.
      * @param expectedPixels Pixels to compare.
@@ -544,4 +584,128 @@ TEST(VulkanMaterialRendererTest, DrawsToTargetsWithDifferentFormats)
         EXPECT_EQ(scene.Render(color).DrawCount, 5u);
     }
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
+TEST(VulkanMaterialRendererTest, DrawsVerticesThatTheGraphSkins)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+
+    const ShaderLoader loader(context);
+    MaterialSystem materials(context, {}, &loader);
+    SSkeletalMeshRendererConfig config;
+    config.SourceGeometry.VertexCapacity = 64;
+    config.SourceGeometry.IndexCapacity = 64;
+    config.FrameGeometry.VertexCapacity = 64;
+    SkeletalMeshRenderer renderer(*context, materials, loader, config);
+
+    const auto mesh = CreateSkeletalMesh();
+    ASSERT_TRUE(mesh);
+    const auto instance = SkeletalMeshInstance::Create(mesh);
+    ASSERT_TRUE(instance);
+    const auto lighting = CreateBlackLighting(context);
+
+    // Each frame moves the bone, so drawing the vertices of another frame changes the pixels.
+    for (const uint32_t offset : { 0u, 4u, 8u, 12u })
+    {
+        SCOPED_TRACE(std::format("Offset {}", offset));
+        const auto color = CreateColorTarget(context);
+        const auto depth = CreateDepthTarget(context);
+
+        auto pose = instance->GetReferenceModelPose();
+        pose.Matrices[0] = glm::translate(glm::mat4(1.0f), glm::vec3(offset, 0.0f, 0.0f));
+
+        context->RenderFrame([&]
+        {
+            materials.BeginFrame();
+            renderer.BeginFrame(PixelCamera(), lighting);
+            EXPECT_TRUE(renderer.Render(*instance, pose));
+
+            const auto addPasses = [&](auto& graphBuilder, const auto target)
+            {
+                renderer.AddPasses(graphBuilder);
+                const auto sceneDepth = graphBuilder.RegisterExternalImage(
+                    "Scene Depth",
+                    depth,
+                    ERGInitialContents::None
+                );
+                materials.AddPasses(graphBuilder, target, sceneDepth);
+            };
+            RecordRenderGraph(context, color, addPasses);
+        });
+        ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));
+        context->WaitDeviceIdle();
+
+        const std::array expectedPixels{
+            SExpectedPixel{ "Skinned rectangle", offset + 1, 1, { 0, 255, 0, 255 } },
+            SExpectedPixel{ "Other column", (offset + 5) % 16, 1, { 0, 0, 102, 255 } },
+            SExpectedPixel{ "Other row", offset + 1, 6, { 0, 0, 102, 255 } }
+        };
+        ExpectPixels(ReadPixels(context, color), expectedPixels);
+        EXPECT_EQ(materials.GetLastRenderResult().DrawCount, 1u);
+    }
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
+TEST(VulkanMaterialRendererTest, SkinsVerticesBeforeThePassesThatDrawThem)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+
+    const ShaderLoader loader(context);
+    MaterialSystem materials(context, {}, &loader);
+    SSkeletalMeshRendererConfig config;
+    config.SourceGeometry.VertexCapacity = 64;
+    config.SourceGeometry.IndexCapacity = 64;
+    config.FrameGeometry.VertexCapacity = 64;
+    SkeletalMeshRenderer renderer(*context, materials, loader, config);
+
+    const auto mesh = CreateSkeletalMesh();
+    ASSERT_TRUE(mesh);
+    const auto instance = SkeletalMeshInstance::Create(mesh);
+    ASSERT_TRUE(instance);
+    const auto lighting = CreateBlackLighting(context);
+    const auto color = CreateColorTarget(context);
+    const auto depth = CreateDepthTarget(context);
+
+    for (const bool draws : { false, true })
+    {
+        SCOPED_TRACE(draws ? "Drawn" : "Not drawn");
+        context->RenderFrame([&]
+        {
+            materials.BeginFrame();
+            renderer.BeginFrame(PixelCamera(), lighting);
+            EXPECT_TRUE(renderer.Render(*instance));
+
+            RenderGraphBuilder graphBuilder(*context);
+            renderer.AddPasses(graphBuilder);
+            const auto target = graphBuilder.RegisterExternalImage("Color", color);
+            const auto sceneDepth = graphBuilder.RegisterExternalImage(
+                "Scene Depth",
+                depth,
+                ERGInitialContents::None
+            );
+            if (draws)
+                materials.AddPasses(graphBuilder, target, sceneDepth);
+            graphBuilder.MarkOutput(target);
+
+            const auto graph = std::move(graphBuilder).Build();
+            ASSERT_TRUE(graph);
+            const auto passes = graph->GetPasses();
+            ASSERT_EQ(passes.size(), draws ? 2u : 1u);
+            EXPECT_EQ(passes[0].Culled, !draws);
+            if (!draws) return;
+
+            const auto waitsForSkinning = [](const auto& barrier)
+            {
+                return std::holds_alternative<SRGBufferHandle>(barrier.Resource) &&
+                    barrier.Before == EResourceAccess::ShaderWriteCompute &&
+                    barrier.After == EResourceAccess::VertexBuffer;
+            };
+            const auto barrierCount =
+                std::ranges::count_if(passes[1].Barriers, waitsForSkinning);
+            EXPECT_EQ(barrierCount, 1);
+        });
+        ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));
+        context->WaitDeviceIdle();
+    }
 }

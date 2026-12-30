@@ -191,6 +191,9 @@ namespace Elixir::Renderer
             /** Whether the final contents are observable after the graph executes. */
             bool Output = false;
 
+            /** Reads that every later pass can make undeclared. None by default. */
+            EResourceAccess ExternalAccess = EResourceAccess::None;
+
             /** @brief Checks whether the resource has GPU storage. */
             bool IsValid() const;
         };

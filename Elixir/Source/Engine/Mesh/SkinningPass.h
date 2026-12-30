@@ -3,19 +3,23 @@
 #include <Engine/Graphics/FrameSlotState.h>
 #include <Engine/Graphics/Buffer.h>
 #include <Engine/Mesh/SkinningBatch.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphDefinitions.h>
+
+namespace Elixir::Renderer { class RenderGraphBuilder; }
 
 namespace Elixir
 {
+    class CommandBuffer;
     class ShaderLoader;
     class ComputePipeline;
     class Shader;
 
     /**
-     * @brief Record batched compute skinning into a shared GPU output buffer.
+     * @brief Adds batched compute skinning to a render graph.
      *
      * Owns the compute shader, pipeline, and per-slot uploads for matrices, jobs, and blocks.
      * Reads persistent source vertices and writes output in SStaticMeshVertex layout.
-     * The caller owns the geometry buffers and submits the recorded commands.
+     * The caller owns the geometry buffers.
      */
     class ELIXIR_API SkinningPass final
     {
@@ -32,33 +36,31 @@ namespace Elixir
         bool IsValid() const;
 
         /**
-         * @brief Upload the batch and record skinning dispatches and buffer barriers.
+         * @brief Uploads the batch and adds the pass that skins its vertices.
          *
-         * Binds source vertices, skin matrices, jobs, blocks, and output to the shader.
-         * Splits dispatches by the context's X workgroup limit. The final barrier makes output
-         * writes available to the requested consumer; no vertices are copied back to the CPU.
+         * The graph culls the pass unless a later pass reads its output. Declare those reads,
+         * or call RenderGraphBuilder::UseExternalAccess for draws that get the buffer from
+         * outside the graph. No vertices are copied back to the CPU.
          *
-         * @param cmd Recording command buffer for bindings, barriers, and dispatches.
-         * @param batch Captured instance palettes, vertex ranges, and workgroup assignments.
-         * @param source Readable source buffer with the SSkeletalMeshVertex byte layout.
-         * @param output Writable destination buffer with the SStaticMeshVertex byte layout.
-         * @param dstStage First GPU stage that reads the output after the dispatches.
-         * @param dstAccess Access performed by that consumer, such as vertex attribute reads.
-         * @return True if recording succeeded or a valid call had no work blocks.
-         * Returns false for invalid resources, limits, job ranges, or upload allocations.
-         * @pre cmd records outside a render pass on a graphics queue that supports compute.
-         * @pre Source and output buffers have storage usage, are distinct, and outlive GPU
-         * work.
-         * @pre The current frame slot's GPU work completed before its uploads are reused.
-         * @pre Call at most once per slot use, before submitting that slot's commands.
+         * @param graphBuilder Builder of the frame graph that receives the pass.
+         * @param batch Instance palettes, vertex ranges, and workgroup assignments. The pass
+         * does not use it after this call.
+         * @param source Source buffer with the SSkeletalMeshVertex byte layout.
+         * @param output Destination buffer with the SStaticMeshVertex byte layout. Its earlier
+         * contents are not preserved.
+         * @return The handle of the output, or an invalid handle when no pass was added. That
+         * happens for a batch without work, and after logging an error for invalid resources,
+         * limits, job ranges, or upload allocations.
+         * @pre Source and output have storage usage, are distinct, and outlive the GPU work.
+         * @pre The GPU finished the earlier work of the current frame slot.
+         * @pre Call at most once per frame. The graph executes in this frame, while this
+         * object exists.
          */
-        bool Record(
-            const Ref<CommandBuffer>& cmd,
+        Elixir::Renderer::SRGBufferHandle AddPass(
+            Elixir::Renderer::RenderGraphBuilder& graphBuilder,
             const SkinningBatch& batch,
             const Ref<VertexBuffer>& source,
-            const Ref<VertexBuffer>& output,
-            EPipelineStage dstStage = EPipelineStage::VertexInput,
-            EPipelineAccess dstAccess = EPipelineAccess::VertexAttributeRead
+            const Ref<VertexBuffer>& output
         );
 
     private:
@@ -83,6 +85,22 @@ namespace Elixir
          * the requested allocation size is unsupported.
          */
         bool EnsureBuffer(Ref<DynamicStorageBuffer>& buffer, size_t bytes);
+
+        /**
+         * @brief Records the dispatches, split by the X workgroup limit of the device.
+         * @param cmd Command buffer that records the pass.
+         * @param buffers Uploaded matrices, jobs, and blocks.
+         * @param source Source vertices.
+         * @param output Destination vertices.
+         * @param blockCount Number of workgroups to dispatch.
+         */
+        void Dispatch(
+            const Ref<CommandBuffer>& cmd,
+            const SFrameBuffers& buffers,
+            const Ref<Buffer>& source,
+            const Ref<Buffer>& output,
+            uint32_t blockCount
+        ) const;
 
         Ref<Shader> m_Shader;
         Ref<ComputePipeline> m_Pipeline;

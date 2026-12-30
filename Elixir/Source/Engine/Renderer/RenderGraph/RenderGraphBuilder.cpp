@@ -426,6 +426,57 @@ namespace Elixir::Renderer
         MarkResourceOutput(handle);
     }
 
+    void RenderGraphBuilder::UseExternalAccess(
+        const SRGBufferHandle handle,
+        const EResourceAccess access
+    )
+    {
+        if (m_Failed)
+            return;
+
+        const auto* resource = m_Resources.Find(handle);
+        if (!resource)
+        {
+            EE_CORE_ERROR(
+                "Render graph: UseExternalAccess requires a buffer handle from this graph."
+            )
+            m_Failed = true;
+            return;
+        }
+
+        if (access == EResourceAccess::None || Utils::IsWriteAccess(access))
+        {
+            EE_CORE_ERROR(
+                "Render graph: External access to '{}' must only read it.",
+                resource->Name
+            )
+            m_Failed = true;
+            return;
+        }
+
+        if (resource->ExternalAccess != EResourceAccess::None)
+        {
+            EE_CORE_ERROR(
+                "Render graph: Buffer '{}' already has external access.",
+                resource->Name
+            )
+            m_Failed = true;
+            return;
+        }
+
+        if (!RenderGraphValidator::ValidateExternalAccess(
+            resource->Name,
+            *resource->Buffer,
+            access
+        ))
+        {
+            m_Failed = true;
+            return;
+        }
+
+        m_Resources.Entries[handle.Index].ExternalAccess = access;
+    }
+
     SRGPassHandle RenderGraphBuilder::AddPass(
         std::string name,
         SRGPassParameters parameters,
@@ -464,11 +515,23 @@ namespace Elixir::Renderer
 
         for (const auto& access : parameters.Buffers)
         {
-            if (!m_Resources.Find(access.Buffer))
+            const auto* resource = m_Resources.Find(access.Buffer);
+            if (!resource)
             {
                 EE_CORE_ERROR(
                     "Render graph: Pass '{}' uses an invalid or foreign buffer handle.",
                     name
+                )
+                m_Failed = true;
+                return {};
+            }
+
+            if (resource->ExternalAccess != EResourceAccess::None)
+            {
+                EE_CORE_ERROR(
+                    "Render graph: Pass '{}' declares buffer '{}' after UseExternalAccess.",
+                    name,
+                    resource->Name
                 )
                 m_Failed = true;
                 return {};
@@ -597,6 +660,15 @@ namespace Elixir::Renderer
             EE_CORE_ERROR("Render graph: Too many passes to add '{}'.", name)
             m_Failed = true;
             return {};
+        }
+
+        // The pass can read these buffers without declaring them, so assume that it does.
+        const auto& entries = m_Resources.Entries;
+        for (uint32_t entry = 0; entry < entries.size(); ++entry)
+        {
+            const auto access = entries[entry].ExternalAccess;
+            if (access != EResourceAccess::None)
+                parameters.Buffers.push_back({{ entry, m_Resources.Generation }, access });
         }
 
         const auto index = (uint32_t)m_Passes.size();

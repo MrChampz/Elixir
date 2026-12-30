@@ -1170,6 +1170,107 @@ TEST(RenderGraphTest, ConsecutiveWritesWaitForEachOther)
     );
 }
 
+TEST(RenderGraphTest, SynchronizesExternalAccessWithLaterPasses)
+{
+    constexpr auto vertices = EResourceAccess::VertexBuffer;
+    constexpr auto usage = EBufferUsage::StorageBuffer | EBufferUsage::VertexBuffer;
+
+    RenderGraphBuilder builder(GetContext());
+    const auto buffer = builder.RegisterExternalBuffer(
+        "Buffer",
+        CreateRef<NiceMock<GraphBuffer>>(16, usage),
+        ERGInitialContents::None
+    );
+    builder.AddPass("Earlier", {}, Skip, ERGPassFlags::NeverCull);
+    builder.AddPass("Write", { .Buffers = {{ buffer, Write }} }, Skip);
+    builder.UseExternalAccess(buffer, vertices);
+    builder.AddPass("Culled", {}, Skip);
+    builder.AddPass("First", {}, Skip, ERGPassFlags::NeverCull);
+    builder.AddPass("Second", {}, Skip, ERGPassFlags::NeverCull);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+
+    const auto passes = graph->GetPasses();
+    ASSERT_EQ(passes.size(), 5u);
+    EXPECT_TRUE(passes[0].Barriers.empty());
+    EXPECT_FALSE(passes[1].Culled);
+    EXPECT_TRUE(passes[2].Culled);
+    EXPECT_THAT(passes[3].Barriers, ElementsAre(IsBarrier(buffer, Write, vertices)));
+    EXPECT_TRUE(passes[4].Barriers.empty());
+
+    ASSERT_EQ(passes[4].Dependencies.size(), 1u);
+    EXPECT_EQ(passes[4].Dependencies[0].Index, 1u);
+}
+
+TEST(RenderGraphTest, CullsWritersWhenNoLaterPassNeedsTheirExternalAccess)
+{
+    RenderGraphBuilder builder(GetContext());
+    const auto buffer = builder.RegisterExternalBuffer("Buffer", CreateBuffer());
+    builder.AddPass("Write", { .Buffers = {{ buffer, Write }} }, Skip);
+    builder.UseExternalAccess(buffer, EResourceAccess::ShaderReadGraphics);
+    builder.AddPass("Unused", {}, Skip);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+    EXPECT_TRUE(graph->GetPasses()[0].Culled);
+    EXPECT_TRUE(graph->GetPasses()[1].Culled);
+}
+
+TEST(RenderGraphTest, RejectsInvalidExternalAccesses)
+{
+    const auto accepts = [](const EResourceAccess access)
+    {
+        RenderGraphBuilder builder(GetContext());
+        const auto buffer = builder.RegisterExternalBuffer("Buffer", CreateBuffer());
+        builder.UseExternalAccess(buffer, access);
+        return std::move(builder).Build().has_value();
+    };
+    EXPECT_TRUE(accepts(EResourceAccess::ShaderReadGraphics));
+    EXPECT_FALSE(accepts(EResourceAccess::None));
+    EXPECT_FALSE(accepts(EResourceAccess::Unknown));
+    EXPECT_FALSE(accepts(EResourceAccess::ShaderWriteCompute));
+
+    RenderGraphBuilder invalid(GetContext());
+    invalid.UseExternalAccess({}, EResourceAccess::ShaderReadGraphics);
+    EXPECT_FALSE(std::move(invalid).Build());
+
+    RenderGraphBuilder repeated(GetContext());
+    const auto twice = repeated.RegisterExternalBuffer("Buffer", CreateBuffer());
+    repeated.UseExternalAccess(twice, EResourceAccess::ShaderReadGraphics);
+    repeated.UseExternalAccess(twice, EResourceAccess::ShaderReadGraphics);
+    EXPECT_FALSE(std::move(repeated).Build());
+
+    RenderGraphBuilder declared(GetContext());
+    const auto buffer = declared.RegisterExternalBuffer("Buffer", CreateBuffer());
+    declared.UseExternalAccess(buffer, EResourceAccess::ShaderReadGraphics);
+    const auto pass = declared.AddPass("Write", { .Buffers = {{ buffer, Write }} }, Skip);
+    EXPECT_FALSE(pass.IsValid());
+    EXPECT_FALSE(std::move(declared).Build());
+
+    RenderGraphBuilder unwritten(GetContext());
+    const auto empty = unwritten.RegisterExternalBuffer(
+        "Buffer",
+        CreateBuffer(),
+        ERGInitialContents::None
+    );
+    unwritten.UseExternalAccess(empty, EResourceAccess::ShaderReadGraphics);
+    unwritten.AddPass("Read", {}, Skip);
+    EXPECT_FALSE(std::move(unwritten).Build());
+}
+
+TEST(RenderGraphTest, RejectsExternalAccessThatTheUsageDoesNotAllowWithValidation)
+{
+    const ScopedValidation validation(true);
+    if (!RenderGraphValidator::IsEnabled())
+        GTEST_SKIP() << "Dist builds have no validation.";
+
+    RenderGraphBuilder builder(GetContext());
+    const auto buffer = builder.RegisterExternalBuffer("Buffer", CreateBuffer());
+    builder.UseExternalAccess(buffer, EResourceAccess::VertexBuffer);
+    EXPECT_FALSE(std::move(builder).Build());
+}
+
 TEST(RenderGraphTest, BarriersSkipCulledPasses)
 {
     RenderGraphBuilder builder(GetContext());
