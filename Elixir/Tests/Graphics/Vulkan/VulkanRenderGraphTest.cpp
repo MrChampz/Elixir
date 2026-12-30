@@ -203,7 +203,7 @@ TEST(VulkanRenderGraphTest, SynchronizesBufferPassesAndLaterManualBarriers)
         shader->BindStorageBuffer("inputValues", input);
         shader->BindStorageBuffer("outputValues", output);
 
-        RenderGraphBuilder builder;
+        RenderGraphBuilder builder(*context);
         const auto inputHandle = builder.RegisterExternalBuffer("Input", input);
         const auto outputHandle = builder.RegisterExternalBuffer("Output", output);
 
@@ -304,7 +304,7 @@ TEST(VulkanRenderGraphTest, KeepsPlannedReadsAfterABarrierInsideAPass)
         shader->BindStorageBuffer("inputValues", input);
         shader->BindStorageBuffer("outputValues", output);
 
-        RenderGraphBuilder builder;
+        RenderGraphBuilder builder(*context);
         const auto inputHandle = builder.RegisterExternalBuffer("Input", input);
         const auto outputHandle = builder.RegisterExternalBuffer("Output", output);
         const Ref<Buffer> copy = inputReadback;
@@ -399,7 +399,7 @@ TEST(VulkanRenderGraphTest, SynchronizesARenderTargetWithACopy)
         const Ref<Buffer> readback = CreateReadback(context, sizeof(uint32_t));
         ASSERT_TRUE(vertices && image);
 
-        RenderGraphBuilder builder;
+        RenderGraphBuilder builder(*context);
         const auto vertexHandle = builder.RegisterExternalBuffer("Vertices", vertices);
         const auto imageHandle = builder.RegisterExternalImage("Image", image);
         const auto readbackHandle = builder.RegisterExternalBuffer("Readback", readback);
@@ -457,7 +457,7 @@ TEST(VulkanRenderGraphTest, ClearsAndLoadsARenderTarget)
         const auto readback = CreateReadback(context, sizeof(uint32_t));
         ASSERT_TRUE(image);
 
-        RenderGraphBuilder builder;
+        RenderGraphBuilder builder(*context);
         const auto imageHandle = builder.RegisterExternalImage(
             "Image",
             image,
@@ -558,7 +558,7 @@ TEST(VulkanRenderGraphTest, ClearsDepthAndStencilTogether)
             &range
         );
 
-        RenderGraphBuilder builder;
+        RenderGraphBuilder builder(*context);
         const auto vertexHandle = builder.RegisterExternalBuffer("Vertices", vertices);
         const auto colorHandle = builder.RegisterExternalImage("Color", color);
         const auto depthHandle = builder.RegisterExternalImage("Depth", depth);
@@ -606,4 +606,75 @@ TEST(VulkanRenderGraphTest, ClearsDepthAndStencilTogether)
     };
     ASSERT_TRUE(context->RunRenderTaskAndWait(run));
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
+TEST(VulkanRenderGraphTest, SynchronizesGraphsThatShareACreatedImage)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+    const auto run = [context]
+    {
+        std::array<Ref<Image>, 2> images;
+        const std::array readbacks{
+            CreateReadback(context, sizeof(uint32_t)),
+            CreateReadback(context, sizeof(uint32_t))
+        };
+        const std::array colors{ glm::vec4(1, 0, 0, 1), glm::vec4(0, 1, 0, 1) };
+
+        const auto cmd = context->GetPrimaryCommandBuffer();
+        cmd->Begin();
+
+        for (size_t index = 0; index < readbacks.size(); ++index)
+        {
+            RenderGraphBuilder builder(*context);
+            const auto readback = builder.RegisterExternalBuffer("Readback", readbacks[index]);
+            const auto color = builder.CreateImage("Color", {
+                .Extent = { 1, 1, 1 },
+                .Format = EImageFormat::R8G8B8A8_UNORM
+            });
+            const auto depth = builder.CreateImage("Depth", {
+                .Extent = { 1, 1, 1 },
+                .Format = EImageFormat::D32_SFLOAT
+            });
+
+            builder.AddPass(
+                "Clear",
+                {
+                    .RenderTarget = SRGRenderTarget{
+                        color,
+                        ELoadAction::Clear,
+                        colors[index]
+                    },
+                    .DepthStencil = SRGDepthStencil{ depth, ELoadAction::Clear }
+                },
+                [&images, index, color, depth](const RenderGraphPassContext& pass)
+                {
+                    images[index] = pass.GetImage(color);
+                    EXPECT_EQ(pass.GetImage(color)->GetLayout(), EImageLayout::General);
+                    EXPECT_EQ(pass.GetImage(depth)->GetLayout(), EImageLayout::General);
+                }
+            );
+            AddCopyPass(builder, color, readback);
+            builder.MarkOutput(readback);
+
+            const auto graph = std::move(builder).Build();
+            ASSERT_TRUE(graph);
+            graph->Execute(cmd);
+        }
+
+        // The second graph uses the images of the first one in the same command buffer.
+        ASSERT_TRUE(images[0]);
+        EXPECT_EQ(images[0], images[1]);
+
+        MakeCopiesVisibleToHost(cmd);
+        cmd->Flush();
+
+        EXPECT_EQ(ReadFirstValue(readbacks[0]), 0xff0000ffu);
+        EXPECT_EQ(ReadFirstValue(readbacks[1]), 0xff00ff00u);
+    };
+    ASSERT_TRUE(context->RunRenderTaskAndWait(run));
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+
+    if (!ReportsMissingBarriers(context))
+        GTEST_SKIP() << "Requires Vulkan synchronization validation to check the barriers.";
 }

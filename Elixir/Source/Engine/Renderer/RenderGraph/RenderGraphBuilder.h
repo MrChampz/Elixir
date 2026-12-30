@@ -20,8 +20,12 @@ namespace Elixir::Renderer
     class ELIXIR_API RenderGraphBuilder final
     {
     public:
-        /** @brief Creates an empty builder with its own handle generation. */
-        RenderGraphBuilder();
+        /**
+         * @brief Creates an empty builder with its own handle generation.
+         * @param context Initialized graphics context that supplies the images of
+         * CreateImage.
+         */
+        explicit RenderGraphBuilder(const GraphicsContext& context);
 
         /**
          * @brief Registers an existing image without allocating GPU storage.
@@ -50,9 +54,31 @@ namespace Elixir::Renderer
         );
 
         /**
-         * @brief Returns the image behind a handle, for example to read its extent or format.
+         * @brief Declares an image that exists only while this graph uses it.
+         *
+         * Build() takes the image from the graphics context when a retained pass uses it. The
+         * declared accesses determine its usage, with shader reads as sampled reads. Its
+         * contents are undefined until a pass writes it, and are lost after the graph
+         * executes, so it cannot be an output.
+         *
+         * @param name Diagnostic resource name.
+         * @param info Description with a non-zero width and height, a depth of one, and a
+         * defined format.
+         * @return A graph-local handle, or an invalid handle on failure.
+         */
+        SRGImageHandle CreateImage(std::string name, const SRGImageInfo& info);
+
+        /**
+         * @brief Returns the extent and format of an external or created image.
          * @param handle Image handle belonging to this builder.
-         * @return The image, or null for an invalid or foreign handle.
+         * @return The description, or no value for an invalid or foreign handle.
+         */
+        std::optional<SRGImageInfo> GetImageInfo(SRGImageHandle handle) const;
+
+        /**
+         * @brief Returns the external image behind a handle.
+         * @param handle Image handle belonging to this builder.
+         * @return The image, or null for a created image and for an invalid or foreign handle.
          */
         Ref<Image> GetImage(SRGImageHandle handle) const;
 
@@ -68,8 +94,8 @@ namespace Elixir::Renderer
         SRGImageHandle FindImage(const Ref<Image>& image) const;
 
         /**
-         * @brief Preserves the final written version of an image.
-         * @param handle Image whose final contents are observable after execution.
+         * @brief Preserves the final written version of an external image.
+         * @param handle External image whose final contents are observable after execution.
          */
         void MarkOutput(SRGImageHandle handle);
 
@@ -113,9 +139,16 @@ namespace Elixir::Renderer
     private:
         struct SPass
         {
+            /** Name shown in error messages and in the profiler. */
             std::string Name;
+
+            /** Resources that the pass declared. */
             SRGPassParameters Parameters;
+
+            /** Callback that records the commands of the pass. */
             RGExecutionFunc Execute;
+
+            /** Whether the graph can cull the pass. */
             ERGPassFlags Flags = ERGPassFlags::None;
 
             /** Earlier passes that must run before this one. */
@@ -124,6 +157,7 @@ namespace Elixir::Renderer
             /** Dependencies whose contents this pass can need. Culling follows only these. */
             std::vector<SRGPassHandle> Producers;
 
+            /** Barriers to record before the pass. Empty until PlanBarriers(). */
             std::vector<SRGBarrier> Barriers;
 
             /** Whether an output or a NeverCull pass needs this pass. */
@@ -136,6 +170,12 @@ namespace Elixir::Renderer
          */
         void RetainPasses(std::vector<SRGPassHandle> pending);
 
+        /**
+         * @brief Takes the created images that retained passes use from the pool.
+         * @return False after logging an error when an image cannot be created.
+         */
+        bool AcquireImages();
+
         /** @brief Plans the barriers of retained passes. Culled passes have no effect. */
         void PlanBarriers();
 
@@ -146,6 +186,8 @@ namespace Elixir::Renderer
          */
         template <typename T>
         void MarkResourceOutput(SHandle<T> handle);
+
+        const GraphicsContext& m_Context;
 
         RenderGraph::SResourceTable m_Resources;
         std::vector<SPass> m_Passes;

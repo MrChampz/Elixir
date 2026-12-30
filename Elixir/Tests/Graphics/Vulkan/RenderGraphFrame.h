@@ -21,7 +21,7 @@ inline void RecordRenderGraph(
     )>& addPasses
 )
 {
-    Elixir::Renderer::RenderGraphBuilder graphBuilder;
+    Elixir::Renderer::RenderGraphBuilder graphBuilder(*context);
     const auto handle = graphBuilder.RegisterExternalImage("Test Output", output);
     addPasses(graphBuilder, handle);
     graphBuilder.MarkOutput(handle);

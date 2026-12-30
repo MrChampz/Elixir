@@ -43,10 +43,9 @@ namespace Elixir
         CreateSceneTarget(m_GraphicsContext->GetSwapchainExtent());
 
         m_ShaderLoader = CreateScope<ShaderLoader>(m_GraphicsContext.get());
-        m_PostProcessor = CreateRef<PostProcessor>(
-            m_GraphicsContext.get(),
-            m_ShaderLoader.get(),
-            m_SceneTarget->GetExtent()
+        m_PostProcessor = CreateScope<PostProcessor>(
+            *m_GraphicsContext,
+            m_ShaderLoader.get()
         );
 
         TextureLoader::Initialize(m_GraphicsContext.get());
@@ -239,7 +238,7 @@ namespace Elixir
     {
         EE_PROFILE_ZONE_SCOPED_NAMED("Application::RenderFrame")
 
-        RenderGraphBuilder graphBuilder;
+        RenderGraphBuilder graphBuilder(*m_GraphicsContext);
 
         const auto sceneColor = graphBuilder.RegisterExternalImage(
             "Scene Color",
@@ -361,13 +360,11 @@ namespace Elixir
         m_GraphicsContext->EnqueueRenderTask([
             context = m_GraphicsContext.get(),
             sceneTarget = m_SceneTarget,
-            postProcessor = m_PostProcessor,
             extent
         ]()
         {
             context->Resize(extent);
             sceneTarget->Resize({ extent.Width, extent.Height, 1 });
-            postProcessor->Resize({ extent.Width, extent.Height, 1 });
         });
 
         return false;

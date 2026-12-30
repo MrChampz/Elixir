@@ -62,17 +62,17 @@ namespace Elixir::Renderer
         );
 
         /**
-         * @brief Checks that an image was created with the usage that an access needs.
+         * @brief Checks that the usages of an image allow an access.
          * @param pass Diagnostic pass name.
          * @param name Diagnostic resource name.
-         * @param image Image accessed by the pass.
+         * @param usage Usages of the image, or those that the graph deduces from the access.
          * @param access Access declared by the pass.
          * @return False when validation finds an error.
          */
         static bool ValidateImageAccess(
             std::string_view pass,
             std::string_view name,
-            const Image& image,
+            EImageUsage usage,
             EResourceAccess access
         );
 
@@ -98,14 +98,27 @@ namespace Elixir::Renderer
          * @param pass Diagnostic pass name.
          * @param name Diagnostic resource name.
          * @param image Depth-stencil target of the pass.
-         * @param renderTarget Render target of the pass, which must have the same size.
          * @return False when validation finds an error.
          */
         static bool ValidateDepthStencil(
             std::string_view pass,
             std::string_view name,
-            const Image& image,
-            const Image& renderTarget
+            const Image& image
+        );
+
+        /**
+         * @brief Checks that both targets of a pass have the same size.
+         * @param pass Diagnostic pass name.
+         * @param name Diagnostic name of the depth-stencil target.
+         * @param extent Size of the depth-stencil target.
+         * @param targetExtent Size of the render target.
+         * @return False when validation finds an error.
+         */
+        static bool ValidateDepthStencilExtent(
+            std::string_view pass,
+            std::string_view name,
+            const Extent2D& extent,
+            const Extent2D& targetExtent
         );
 
         /**

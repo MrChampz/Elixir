@@ -4,8 +4,11 @@
 #include <Engine/Graphics/Buffer.h>
 #include <Engine/Graphics/CommandBuffer.h>
 #include <Engine/Graphics/Image.h>
+#include <Engine/Graphics/ImagePool.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphValidator.h>
+
+#include "../Graphics/TestGraphicsContext.h"
 
 using namespace Elixir;
 using namespace Elixir::Renderer;
@@ -306,6 +309,58 @@ namespace
         return CreateRef<NiceMock<GraphBuffer>>();
     }
 
+    /** @brief Creates pool images without a GPU. */
+    class GraphImagePool final : public ImagePool
+    {
+    public:
+        /**
+         * @brief Creates an empty pool.
+         * @param context Context that owns the pool.
+         */
+        explicit GraphImagePool(const GraphicsContext& context) : ImagePool(context) {}
+
+        /** Makes the next image creations fail. */
+        bool Fails = false;
+
+    private:
+        /**
+         * @brief Creates an image that needs no GPU storage.
+         * @param info Description reported by the image.
+         */
+        Ref<Image> CreateImage(const SImageCreateInfo& info) const override
+        {
+            return Fails ? nullptr : CreateRef<NiceMock<GraphImage>>(info);
+        }
+    };
+
+    /** @brief Supplies images to graphs without a GPU. */
+    class GraphContext final : public TestGraphicsContext
+    {
+    public:
+        GraphContext()
+        {
+            m_ImagePool = CreateScope<GraphImagePool>(*this);
+        }
+
+        /** @brief Returns the pool, whose image creations a test can make fail. */
+        GraphImagePool& GetPool() const { return static_cast<GraphImagePool&>(*m_ImagePool); }
+    };
+
+    /** @brief Returns a context for the graphs that create no images. */
+    const GraphicsContext& GetContext()
+    {
+        static const GraphContext context;
+        return context;
+    }
+
+    constexpr auto ColorFormat = EImageFormat::R8G8B8A8_UNORM;
+
+    /** @brief Describes a small color image that a graph creates. */
+    SRGImageInfo CreateColorInfo()
+    {
+        return { .Extent = { 4, 4, 1 }, .Format = ColorFormat };
+    }
+
     /**
      * @brief Records no commands.
      * @param context Context of the executing pass.
@@ -355,7 +410,7 @@ namespace
 
 TEST(RenderGraphTest, ExecutesOnlyPassesContributingToTheFinalOutput)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto scene = builder.RegisterExternalImage("Scene", CreateImage());
     const auto bloom = builder.RegisterExternalImage(
         "Bloom",
@@ -407,7 +462,7 @@ TEST(RenderGraphTest, OpensOneZoneForEachExecutedPass)
 {
     const auto image = CreateImage();
 
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto lost = builder.RegisterExternalImage("Lost", image);
     const auto output = builder.RegisterExternalImage("Output", CreateImage());
     const auto unused = builder.RegisterExternalImage("Unused", CreateImage());
@@ -433,7 +488,7 @@ TEST(RenderGraphTest, OpensOneZoneForEachExecutedPass)
 
 TEST(RenderGraphTest, KeepsEarlierWritersAndTheirInputs)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto scratch = builder.RegisterExternalImage("Scratch", CreateImage());
     const auto output = builder.RegisterExternalImage("Output", CreateImage());
 
@@ -470,7 +525,7 @@ TEST(RenderGraphTest, KeepsEarlierWritersAndTheirInputs)
 
 TEST(RenderGraphTest, AcceptsAFirstWriteWithoutInitialContents)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto output = builder.RegisterExternalImage(
         "Output",
         CreateImage(),
@@ -498,7 +553,7 @@ TEST(RenderGraphTest, AcceptsAFirstWriteWithoutInitialContents)
 
 TEST(RenderGraphTest, TracksReadAfterWriteWriteAfterReadAndWriteAfterWrite)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto buffer = builder.RegisterExternalBuffer("Buffer", CreateBuffer());
 
     std::vector<std::string> calls;
@@ -536,7 +591,7 @@ TEST(RenderGraphTest, TracksReadAfterWriteWriteAfterReadAndWriteAfterWrite)
 
 TEST(RenderGraphTest, RejectsReadsBeforeAProducerEvenWhenTheProducerIsDeclaredLater)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto image = builder.RegisterExternalImage(
         "Image",
         CreateImage(),
@@ -551,7 +606,7 @@ TEST(RenderGraphTest, RejectsReadsBeforeAProducerEvenWhenTheProducerIsDeclaredLa
 
 TEST(RenderGraphTest, RejectsOutputsWithoutContentsOrAProducer)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto output = builder.RegisterExternalImage(
         "Output",
         CreateImage(),
@@ -568,7 +623,7 @@ TEST(RenderGraphTest, DeduplicatesRegistrationsAndPreservesResourceOwnership)
     const WeakRef<Image> weak = image;
 
     {
-        RenderGraphBuilder builder;
+        RenderGraphBuilder builder(GetContext());
         const auto first = builder.RegisterExternalImage("First", image);
         const auto second = builder.RegisterExternalImage("Same", image);
         EXPECT_EQ(first.Index, second.Index);
@@ -596,16 +651,16 @@ TEST(RenderGraphTest, DeduplicatesRegistrationsAndPreservesResourceOwnership)
 
 TEST(RenderGraphTest, RejectsInvalidAndWrongTypeHandles)
 {
-    RenderGraphBuilder wrongType;
+    RenderGraphBuilder wrongType(GetContext());
     const auto image = wrongType.RegisterExternalImage("Image", CreateImage());
     wrongType.MarkOutput(SRGBufferHandle{ image.Index, image.Generation });
     EXPECT_FALSE(std::move(wrongType).Build());
 
-    RenderGraphBuilder invalid;
+    RenderGraphBuilder invalid(GetContext());
     invalid.MarkOutput(SRGImageHandle{});
     EXPECT_FALSE(std::move(invalid).Build());
 
-    RenderGraphBuilder access;
+    RenderGraphBuilder access(GetContext());
     const auto pass = access.AddPass(
         "Read",
         { .Images = {{ SRGImageHandle{}, Read }} },
@@ -619,10 +674,10 @@ TEST(RenderGraphTest, RejectsForeignHandlesWithoutValidation)
 {
     const ScopedValidation validation(false);
 
-    RenderGraphBuilder first;
+    RenderGraphBuilder first(GetContext());
     const auto foreign = first.RegisterExternalImage("First", CreateImage());
 
-    RenderGraphBuilder second;
+    RenderGraphBuilder second(GetContext());
     second.RegisterExternalImage("Second", CreateImage());
     second.MarkOutput(foreign);
     EXPECT_FALSE(std::move(second).Build());
@@ -632,11 +687,11 @@ TEST(RenderGraphTest, BuilderReturnsTheImageOfItsHandles)
 {
     const auto image = CreateImage();
 
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto handle = builder.RegisterExternalImage("Image", image);
     EXPECT_EQ(builder.GetImage(handle), image);
 
-    RenderGraphBuilder other;
+    RenderGraphBuilder other(GetContext());
     const auto foreign = other.RegisterExternalImage("Foreign", CreateImage());
     EXPECT_FALSE(builder.GetImage(foreign));
     EXPECT_FALSE(builder.GetImage({}));
@@ -650,7 +705,7 @@ TEST(RenderGraphTest, FindsRegisteredImagesWithoutRepeatingTheirContents)
 {
     const auto image = CreateImage();
 
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     builder.RegisterExternalBuffer("Buffer", CreateBuffer());
     EXPECT_FALSE(builder.FindImage(image).IsValid());
     EXPECT_FALSE(builder.FindImage(nullptr).IsValid());
@@ -673,7 +728,7 @@ TEST(RenderGraphTest, RejectsConflictingInitialContentsWithValidation)
     if (!RenderGraphValidator::IsEnabled())
         GTEST_SKIP() << "Dist builds have no validation.";
 
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto image = CreateImage();
     EXPECT_TRUE(builder.RegisterExternalImage("Image", image).IsValid());
 
@@ -686,7 +741,7 @@ TEST(RenderGraphTest, RejectsDuplicateAccessesWithoutValidation)
 {
     const ScopedValidation validation(false);
 
-    RenderGraphBuilder images;
+    RenderGraphBuilder images(GetContext());
     const auto image = images.RegisterExternalImage("Image", CreateImage());
     const auto imagePass = images.AddPass(
         "ReadThenWrite",
@@ -696,7 +751,7 @@ TEST(RenderGraphTest, RejectsDuplicateAccessesWithoutValidation)
     EXPECT_FALSE(imagePass.IsValid());
     EXPECT_FALSE(std::move(images).Build());
 
-    RenderGraphBuilder buffers;
+    RenderGraphBuilder buffers(GetContext());
     const auto buffer = buffers.RegisterExternalBuffer("Buffer", CreateBuffer());
     const auto bufferPass = buffers.AddPass(
         "WriteThenRead",
@@ -713,7 +768,7 @@ TEST(RenderGraphTest, RejectsUndeclaredResourcesWithValidation)
     if (!RenderGraphValidator::IsEnabled())
         GTEST_SKIP() << "Dist builds have no validation.";
 
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto buffer = builder.RegisterExternalBuffer("Buffer", CreateBuffer());
     const auto image = builder.RegisterExternalImage("NotDeclared", CreateImage());
 
@@ -742,7 +797,7 @@ TEST(RenderGraphTest, RejectsEmptyBuffersWithValidation)
     if (!RenderGraphValidator::IsEnabled())
         GTEST_SKIP() << "Dist builds have no validation.";
 
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto buffer = CreateRef<NiceMock<GraphBuffer>>(0);
     EXPECT_FALSE(builder.RegisterExternalBuffer("Empty", buffer).IsValid());
     EXPECT_FALSE(std::move(builder).Build());
@@ -752,7 +807,7 @@ TEST(RenderGraphTest, AcceptsMisuseThatCannotCrashWithoutValidation)
 {
     const ScopedValidation validation(false);
 
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto image = CreateImage();
     const auto handle = builder.RegisterExternalImage("Image", image);
     const auto alias = builder.RegisterExternalImage("Alias", image, ERGInitialContents::None);
@@ -795,7 +850,7 @@ TEST(RenderGraphTest, FindsItsValidationFlagByName)
 
 TEST(RenderGraphTest, ResolvesInvalidHandlesToNull)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     bool called = false;
     builder.AddPass(
         "InvalidHandle",
@@ -817,7 +872,7 @@ TEST(RenderGraphTest, ResolvesInvalidHandlesToNull)
 
 TEST(RenderGraphTest, ExecutesMoreThanOnce)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     std::vector<std::string> calls;
     builder.AddPass("Pass", {}, Record(calls, "Pass"), ERGPassFlags::NeverCull);
 
@@ -830,7 +885,7 @@ TEST(RenderGraphTest, ExecutesMoreThanOnce)
 
 TEST(RenderGraphTest, IgnoresDeclarationsAfterBuild)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     std::vector<std::string> calls;
     builder.AddPass("Once", {}, Record(calls, "Once"), ERGPassFlags::NeverCull);
 
@@ -848,7 +903,7 @@ TEST(RenderGraphTest, IgnoresDeclarationsAfterBuild)
 
 TEST(RenderGraphTest, ExecutesAfterBeingMoved)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto image = CreateImage();
     const auto handle = builder.RegisterExternalImage("Image", image);
     builder.AddPass(
@@ -871,7 +926,7 @@ TEST(RenderGraphTest, ExecutesAfterBeingMoved)
 
 TEST(RenderGraphTest, CullsAllPassesWithoutOutputsAndPreservesExplicitSideEffects)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     std::vector<std::string> calls;
     builder.AddPass("Unused", {}, Record(calls, "Unused"));
     builder.AddPass(
@@ -889,7 +944,7 @@ TEST(RenderGraphTest, CullsAllPassesWithoutOutputsAndPreservesExplicitSideEffect
 
 TEST(RenderGraphTest, BuildsAndExecutesAnEmptyGraph)
 {
-    const auto graph = RenderGraphBuilder().Build();
+    const auto graph = RenderGraphBuilder(GetContext()).Build();
     ASSERT_TRUE(graph);
     EXPECT_TRUE(graph->GetPasses().empty());
     graph->Execute(CreateCommandBuffer());
@@ -897,22 +952,22 @@ TEST(RenderGraphTest, BuildsAndExecutesAnEmptyGraph)
 
 TEST(RenderGraphTest, RejectsNullResourcesAndCallbacks)
 {
-    RenderGraphBuilder image;
+    RenderGraphBuilder image(GetContext());
     EXPECT_FALSE(image.RegisterExternalImage("Null", nullptr).IsValid());
     EXPECT_FALSE(std::move(image).Build());
 
-    RenderGraphBuilder buffer;
+    RenderGraphBuilder buffer(GetContext());
     EXPECT_FALSE(buffer.RegisterExternalBuffer("Null", nullptr).IsValid());
     EXPECT_FALSE(std::move(buffer).Build());
 
-    RenderGraphBuilder callback;
+    RenderGraphBuilder callback(GetContext());
     EXPECT_FALSE(callback.AddPass("Missing", {}, {}).IsValid());
     EXPECT_FALSE(std::move(callback).Build());
 }
 
 TEST(RenderGraphTest, IgnoresValidDeclarationsAfterAFailure)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     EXPECT_FALSE(builder.RegisterExternalImage("Null", nullptr).IsValid());
     EXPECT_FALSE(builder.RegisterExternalImage("Valid", CreateImage()).IsValid());
     EXPECT_FALSE(builder.AddPass("Valid", {}, Skip).IsValid());
@@ -923,13 +978,13 @@ TEST(RenderGraphTest, RejectsResourcesWithoutStorageAtRegistration)
 {
     const auto image = CreateImage();
     ON_CALL(*image, IsValid()).WillByDefault(Return(false));
-    RenderGraphBuilder imageBuilder;
+    RenderGraphBuilder imageBuilder(GetContext());
     EXPECT_FALSE(imageBuilder.RegisterExternalImage("Image", image).IsValid());
     EXPECT_FALSE(std::move(imageBuilder).Build());
 
     const auto buffer = CreateBuffer();
     ON_CALL(*buffer, IsValid()).WillByDefault(Return(false));
-    RenderGraphBuilder bufferBuilder;
+    RenderGraphBuilder bufferBuilder(GetContext());
     EXPECT_FALSE(bufferBuilder.RegisterExternalBuffer("Buffer", buffer).IsValid());
     EXPECT_FALSE(std::move(bufferBuilder).Build());
 }
@@ -939,7 +994,7 @@ TEST(RenderGraphTest, ResolvesResourcesThatLostTheirStorageToNull)
     const auto image = CreateImage();
     const auto buffer = CreateBuffer();
 
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto imageHandle = builder.RegisterExternalImage("Image", image);
     const auto bufferHandle = builder.RegisterExternalBuffer("Buffer", buffer);
 
@@ -973,7 +1028,7 @@ TEST(RenderGraphTest, BuildsAndExecutesTwentyThousandIndependentRoots)
 {
     constexpr uint32_t count = 20'000;
 
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     uint32_t executed = 0;
     for (uint32_t index = 0; index < count; ++index)
     {
@@ -999,7 +1054,7 @@ TEST(RenderGraphTest, DeduplicatesWideDependenciesInDeclarationOrder)
 {
     constexpr uint32_t readers = 2'048;
 
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto image = builder.RegisterExternalImage("Image", CreateImage());
     const auto buffer = builder.RegisterExternalBuffer("Buffer", CreateBuffer());
     const SRGPassParameters write{
@@ -1038,7 +1093,7 @@ TEST(RenderGraphTest, DeduplicatesWideDependenciesInDeclarationOrder)
 
 TEST(RenderGraphTest, FirstAccessWaitsForUnknownEarlierWork)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto image = CreateImage();
     const auto input = builder.RegisterExternalImage("Input", image);
     const auto output = builder.RegisterExternalBuffer(
@@ -1068,7 +1123,7 @@ TEST(RenderGraphTest, FirstAccessWaitsForUnknownEarlierWork)
 
 TEST(RenderGraphTest, ReadsSinceTheLastWriteShareOneBarrier)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto image = builder.RegisterExternalImage("Image", CreateImage());
     constexpr auto target = EResourceAccess::RenderTarget;
     constexpr auto computeRead = EResourceAccess::ShaderReadCompute;
@@ -1101,7 +1156,7 @@ TEST(RenderGraphTest, ReadsSinceTheLastWriteShareOneBarrier)
 
 TEST(RenderGraphTest, ConsecutiveWritesWaitForEachOther)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto buffer = builder.RegisterExternalBuffer("Buffer", CreateBuffer());
     builder.AddPass("First", { .Buffers = {{ buffer, Write }} }, Skip);
     builder.AddPass("Second", { .Buffers = {{ buffer, Write }} }, Skip);
@@ -1117,7 +1172,7 @@ TEST(RenderGraphTest, ConsecutiveWritesWaitForEachOther)
 
 TEST(RenderGraphTest, BarriersSkipCulledPasses)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto image = builder.RegisterExternalImage("Image", CreateImage());
     constexpr auto target = EResourceAccess::RenderTarget;
     constexpr auto computeRead = EResourceAccess::ShaderReadCompute;
@@ -1140,7 +1195,7 @@ TEST(RenderGraphTest, BarriersSkipCulledPasses)
 
 TEST(RenderGraphTest, WritesAfterReadsStillWaitForUnknownEarlierWork)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto image = builder.RegisterExternalImage("Image", CreateImage());
     builder.AddPass("Read", { .Images = {{ image, Read }} }, Skip, ERGPassFlags::NeverCull);
     builder.AddPass("Write", { .Images = {{ image, Write }} }, Skip);
@@ -1160,13 +1215,13 @@ TEST(RenderGraphTest, RejectsMissingAndUnknownAccessesWithoutValidation)
 
     for (const auto access : { EResourceAccess::None, EResourceAccess::Unknown })
     {
-        RenderGraphBuilder images;
+        RenderGraphBuilder images(GetContext());
         const auto image = images.RegisterExternalImage("Image", CreateImage());
         const auto imagePass = images.AddPass("Pass", { .Images = {{ image, access }} }, Skip);
         EXPECT_FALSE(imagePass.IsValid());
         EXPECT_FALSE(std::move(images).Build());
 
-        RenderGraphBuilder buffers;
+        RenderGraphBuilder buffers(GetContext());
         const auto buffer = buffers.RegisterExternalBuffer("Buffer", CreateBuffer());
         const auto bufferPass = buffers.AddPass(
             "Pass",
@@ -1184,7 +1239,7 @@ TEST(RenderGraphTest, RejectsWritesCombinedWithOtherAccessesWithValidation)
     if (!RenderGraphValidator::IsEnabled())
         GTEST_SKIP() << "Dist builds have no validation.";
 
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto image = builder.RegisterExternalImage("Image", CreateImage());
     const auto pass = builder.AddPass(
         "ReadAndWrite",
@@ -1202,7 +1257,7 @@ TEST(RenderGraphTest, RejectsAccessesThatTheResourceUsageDoesNotAllow)
 
     const auto acceptsImage = [](const EImageUsage usage, const EResourceAccess access)
     {
-        RenderGraphBuilder builder;
+        RenderGraphBuilder builder(GetContext());
         const auto image = CreateRef<NiceMock<GraphImage>>(usage);
         const auto handle = builder.RegisterExternalImage("Image", image);
         return builder.AddPass("Pass", { .Images = {{ handle, access }} }, Skip).IsValid();
@@ -1215,7 +1270,7 @@ TEST(RenderGraphTest, RejectsAccessesThatTheResourceUsageDoesNotAllow)
 
     const auto acceptsRenderTarget = [](const EImageUsage usage)
     {
-        RenderGraphBuilder builder;
+        RenderGraphBuilder builder(GetContext());
         const auto image = CreateRef<NiceMock<GraphImage>>(usage);
         const auto handle = builder.RegisterExternalImage("Image", image);
         const SRGPassParameters parameters{ .RenderTarget = SRGRenderTarget{ handle } };
@@ -1226,7 +1281,7 @@ TEST(RenderGraphTest, RejectsAccessesThatTheResourceUsageDoesNotAllow)
 
     const auto acceptsBuffer = [](const EBufferUsage usage, const EResourceAccess access)
     {
-        RenderGraphBuilder builder;
+        RenderGraphBuilder builder(GetContext());
         const auto buffer = CreateRef<NiceMock<GraphBuffer>>(16, usage);
         const auto handle = builder.RegisterExternalBuffer("Buffer", buffer);
         return builder.AddPass("Pass", { .Buffers = {{ handle, access }} }, Skip).IsValid();
@@ -1265,7 +1320,7 @@ TEST(RenderGraphTest, RejectsRenderTargetsWithSeveralSubresources)
             .ArrayLayers = arrayLayers,
             .Usage = EImageUsage::RenderTarget
         };
-        RenderGraphBuilder builder;
+        RenderGraphBuilder builder(GetContext());
         const auto image = CreateRef<NiceMock<GraphImage>>(info);
         const auto handle = builder.RegisterExternalImage("Image", image);
         const SRGPassParameters parameters{ .RenderTarget = SRGRenderTarget{ handle } };
@@ -1279,7 +1334,7 @@ TEST(RenderGraphTest, RejectsRenderTargetsWithSeveralSubresources)
 
 TEST(RenderGraphTest, RecordsTheBarriersOfEachPassBeforeItsCallback)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto image = CreateImage();
     const auto buffer = CreateBuffer();
     const auto imageHandle = builder.RegisterExternalImage("Image", image);
@@ -1333,7 +1388,7 @@ TEST(RenderGraphTest, RecordsTheBarriersOfEachPassBeforeItsCallback)
 
 TEST(RenderGraphTest, SkipsBarriersOfResourcesThatLostTheirStorage)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto image = CreateImage();
     const auto handle = builder.RegisterExternalImage("Image", image);
     builder.AddPass("Pass", { .Images = {{ handle, Write }} }, Skip);
@@ -1350,7 +1405,7 @@ TEST(RenderGraphTest, SkipsBarriersOfResourcesThatLostTheirStorage)
 
 TEST(RenderGraphTest, ExecutesNothingWithoutACommandBuffer)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     std::vector<std::string> calls;
     builder.AddPass("Pass", {}, Record(calls, "Pass"), ERGPassFlags::NeverCull);
 
@@ -1362,7 +1417,7 @@ TEST(RenderGraphTest, ExecutesNothingWithoutACommandBuffer)
 
 TEST(RenderGraphTest, RendersToTheWholeRenderTargetAroundTheCallback)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto image = CreateImage();
     const auto handle = builder.RegisterExternalImage("Image", image);
     const auto cmd = CreateCommandBuffer();
@@ -1419,7 +1474,7 @@ TEST(RenderGraphTest, OnlyLoadingKeepsTheEarlierWritersOfARenderTarget)
     {
         SCOPED_TRACE((int)action);
 
-        RenderGraphBuilder builder;
+        RenderGraphBuilder builder(GetContext());
         const auto image = builder.RegisterExternalImage("Image", CreateImage());
         builder.AddPass("Old", { .RenderTarget = SRGRenderTarget{ image } }, Skip);
         builder.AddPass("New", { .RenderTarget = SRGRenderTarget{ image, action } }, Skip);
@@ -1442,7 +1497,7 @@ TEST(RenderGraphTest, OnlyLoadingKeepsTheEarlierWritersOfARenderTarget)
 
 TEST(RenderGraphTest, DiscardingARenderTargetStillWaitsForItsReaders)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto image = builder.RegisterExternalImage("Image", CreateImage());
     const auto output = builder.RegisterExternalImage("Output", CreateImage());
     constexpr auto target = EResourceAccess::RenderTarget;
@@ -1473,7 +1528,7 @@ TEST(RenderGraphTest, OnlyLoadingARenderTargetNeedsInitialContents)
     {
         SCOPED_TRACE((int)action);
 
-        RenderGraphBuilder builder;
+        RenderGraphBuilder builder(GetContext());
         const auto image = builder.RegisterExternalImage(
             "Image",
             CreateImage(),
@@ -1492,7 +1547,7 @@ TEST(RenderGraphTest, RejectsMisdeclaredRenderTargetsWithoutValidation)
     const ScopedValidation validation(false);
     const auto isAccepted = [](const EResourceAccess access, const bool isRenderTarget)
     {
-        RenderGraphBuilder builder;
+        RenderGraphBuilder builder(GetContext());
         const auto image = builder.RegisterExternalImage("Image", CreateImage());
         SRGPassParameters parameters{ .Images = {{ image, access }} };
         if (isRenderTarget)
@@ -1503,11 +1558,11 @@ TEST(RenderGraphTest, RejectsMisdeclaredRenderTargetsWithoutValidation)
     EXPECT_FALSE(isAccepted(Read, true));
     EXPECT_FALSE(isAccepted(EResourceAccess::RenderTarget, false));
 
-    RenderGraphBuilder other;
+    RenderGraphBuilder other(GetContext());
     const auto foreign = other.RegisterExternalImage("Foreign", CreateImage());
     for (const auto handle : { SRGImageHandle{}, foreign })
     {
-        RenderGraphBuilder builder;
+        RenderGraphBuilder builder(GetContext());
         const auto pass = builder.AddPass(
             "Pass",
             { .RenderTarget = SRGRenderTarget{ handle } },
@@ -1520,7 +1575,7 @@ TEST(RenderGraphTest, RejectsMisdeclaredRenderTargetsWithoutValidation)
 
 TEST(RenderGraphTest, SkipsPassesWhoseRenderTargetLostItsStorage)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto image = CreateImage();
     const auto handle = builder.RegisterExternalImage("Image", image);
 
@@ -1545,7 +1600,7 @@ TEST(RenderGraphTest, SkipsPassesWhoseRenderTargetLostItsStorage)
 
 TEST(RenderGraphTest, RendersWithADepthStencilTarget)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto image = CreateImage();
     const auto depthImage = CreateDepthImage();
     const auto color = builder.RegisterExternalImage("Color", image);
@@ -1595,7 +1650,7 @@ TEST(RenderGraphTest, OnlyLoadingKeepsTheEarlierWritersOfADepthStencilTarget)
     {
         SCOPED_TRACE((int)action);
 
-        RenderGraphBuilder builder;
+        RenderGraphBuilder builder(GetContext());
         const auto first = builder.RegisterExternalImage("First", CreateImage());
         const auto second = builder.RegisterExternalImage("Second", CreateImage());
         const auto depth = builder.RegisterExternalImage(
@@ -1639,7 +1694,7 @@ TEST(RenderGraphTest, OnlyLoadingKeepsTheEarlierWritersOfADepthStencilTarget)
 
 TEST(RenderGraphTest, LoadingADepthStencilTargetNeedsInitialContents)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto color = builder.RegisterExternalImage("Color", CreateImage());
     const auto depth = builder.RegisterExternalImage(
         "Depth",
@@ -1704,7 +1759,7 @@ TEST(RenderGraphTest, RejectsMisdeclaredDepthStencilTargetsWithoutValidation)
     {
         SCOPED_TRACE(name);
 
-        RenderGraphBuilder builder;
+        RenderGraphBuilder builder(GetContext());
         const auto color = builder.RegisterExternalImage("Color", CreateImage());
         const auto depth = builder.RegisterExternalImage("Depth", CreateDepthImage());
         SRGPassParameters parameters{
@@ -1726,7 +1781,7 @@ TEST(RenderGraphTest, RejectsUnsuitableDepthStencilTargetsWithValidation)
 
     const auto accepts = [](const Ref<Image>& image)
     {
-        RenderGraphBuilder builder;
+        RenderGraphBuilder builder(GetContext());
         const auto color = builder.RegisterExternalImage("Color", CreateImage());
         const auto depth = builder.RegisterExternalImage("Depth", image);
         const SRGPassParameters parameters{
@@ -1751,7 +1806,7 @@ TEST(RenderGraphTest, RejectsUnsuitableDepthStencilTargetsWithValidation)
 
 TEST(RenderGraphTest, SkipsPassesWhoseDepthStencilTargetLostItsStorage)
 {
-    RenderGraphBuilder builder;
+    RenderGraphBuilder builder(GetContext());
     const auto depthImage = CreateDepthImage();
     const auto color = builder.RegisterExternalImage("Color", CreateImage());
     const auto depth = builder.RegisterExternalImage("Depth", depthImage);
@@ -1775,4 +1830,189 @@ TEST(RenderGraphTest, SkipsPassesWhoseDepthStencilTargetLostItsStorage)
     graph->Execute(cmd);
     EXPECT_TRUE(calls.empty());
     EXPECT_TRUE(cmd->Renderings.empty());
+}
+
+TEST(RenderGraphTest, CreatesOnlyTheImagesOfRetainedPasses)
+{
+    GraphContext context;
+    RenderGraphBuilder builder(context);
+    const auto output = builder.RegisterExternalImage("Output", CreateImage());
+    const auto used = builder.CreateImage("Used", CreateColorInfo());
+    const auto culled = builder.CreateImage("Culled", CreateColorInfo());
+    builder.CreateImage("Undeclared", CreateColorInfo());
+
+    Ref<Image> written;
+    Ref<Image> read;
+    builder.AddPass(
+        "Draw",
+        { .RenderTarget = SRGRenderTarget{ used, ELoadAction::Clear } },
+        [&, used](const RenderGraphPassContext& pass) { written = pass.GetImage(used); }
+    );
+    builder.AddPass(
+        "Culled",
+        { .Images = {{ culled, Write }} },
+        Skip
+    );
+    builder.AddPass(
+        "Read",
+        { .Images = {{ used, Read }, { output, Write }} },
+        [&, used](const RenderGraphPassContext& pass) { read = pass.GetImage(used); }
+    );
+    builder.MarkOutput(output);
+    EXPECT_EQ(context.GetPool().GetImageCount(), 0u);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+    EXPECT_EQ(context.GetPool().GetImageCount(), 1u);
+
+    graph->Execute(CreateCommandBuffer());
+    ASSERT_TRUE(written);
+    EXPECT_EQ(written, read);
+    EXPECT_EQ(written->GetUsage(), EImageUsage::RenderTarget | EImageUsage::Sampled);
+    EXPECT_EQ(written->GetExtent().Width, 4u);
+    EXPECT_EQ(written->GetFormat(), ColorFormat);
+}
+
+TEST(RenderGraphTest, ReusesCreatedImagesAfterTheirGraphIsDestroyed)
+{
+    GraphContext context;
+
+    // Other owners, such as the descriptors of a shader, do not keep the image in use.
+    std::vector<Ref<Image>> images;
+    const auto build = [&]
+    {
+        RenderGraphBuilder builder(context);
+        for (const auto name : { "First", "Second" })
+        {
+            const auto image = builder.CreateImage(name, CreateColorInfo());
+            const auto keep = [&images, image](const RenderGraphPassContext& pass)
+            {
+                images.push_back(pass.GetImage(image));
+            };
+            const SRGPassParameters parameters{ .Images = {{ image, Write }} };
+            builder.AddPass(name, parameters, keep, ERGPassFlags::NeverCull);
+        }
+
+        auto graph = std::move(builder).Build();
+        EXPECT_TRUE(graph);
+        graph->Execute(CreateCommandBuffer());
+        return graph;
+    };
+
+    auto first = build();
+    ASSERT_EQ(images.size(), 2u);
+    EXPECT_NE(images[0], images[1]);
+
+    const auto concurrent = build();
+    ASSERT_EQ(images.size(), 4u);
+    EXPECT_NE(images[2], images[0]);
+    EXPECT_NE(images[2], images[1]);
+    EXPECT_EQ(context.GetPool().GetImageCount(), 4u);
+
+    first.reset();
+    build();
+    ASSERT_EQ(images.size(), 6u);
+    EXPECT_EQ(images[4], images[0]);
+    EXPECT_EQ(images[5], images[1]);
+    EXPECT_EQ(context.GetPool().GetImageCount(), 4u);
+}
+
+TEST(RenderGraphTest, DescribesExternalAndCreatedImages)
+{
+    GraphContext context;
+    RenderGraphBuilder builder(context);
+    const auto external = builder.RegisterExternalImage("External", CreateImage());
+    const SRGImageInfo info{
+        .Extent = { 8, 2, 1 },
+        .Format = EImageFormat::R16G16B16A16_SFLOAT
+    };
+    const auto created = builder.CreateImage("Created", info);
+
+    EXPECT_EQ(builder.GetImageInfo(external), CreateColorInfo());
+    EXPECT_EQ(builder.GetImageInfo(created), info);
+    EXPECT_FALSE(builder.GetImageInfo({}));
+    EXPECT_FALSE(builder.GetImage(created));
+}
+
+TEST(RenderGraphTest, RejectsInvalidImageCreations)
+{
+    GraphContext context;
+    const auto creates = [&context](const SRGImageInfo& info)
+    {
+        RenderGraphBuilder builder(context);
+        const auto image = builder.CreateImage("Image", info);
+        return image.IsValid() && std::move(builder).Build().has_value();
+    };
+    EXPECT_TRUE(creates(CreateColorInfo()));
+    EXPECT_FALSE(creates({ { 0, 4, 1 }, ColorFormat }));
+    EXPECT_FALSE(creates({ { 4, 0, 1 }, ColorFormat }));
+    EXPECT_FALSE(creates({ { 4, 4, 0 }, ColorFormat }));
+    EXPECT_FALSE(creates({ { 4, 4, 2 }, ColorFormat }));
+    EXPECT_FALSE(creates({ { 4, 4, 1 }, EImageFormat::Undefined }));
+
+    RenderGraphBuilder output(context);
+    output.MarkOutput(output.CreateImage("Image", CreateColorInfo()));
+    EXPECT_FALSE(std::move(output).Build());
+
+    RenderGraphBuilder unwritten(context);
+    const auto image = unwritten.CreateImage("Image", CreateColorInfo());
+    unwritten.AddPass("Read", { .Images = {{ image, Read }} }, Skip, ERGPassFlags::NeverCull);
+    EXPECT_FALSE(std::move(unwritten).Build());
+
+    context.GetPool().Fails = true;
+    RenderGraphBuilder failing(context);
+    const auto failed = failing.CreateImage("Image", CreateColorInfo());
+    failing.AddPass("Write", { .Images = {{ failed, Write }} }, Skip, ERGPassFlags::NeverCull);
+    EXPECT_FALSE(std::move(failing).Build());
+}
+
+TEST(RenderGraphTest, RejectsAccessesThatCreatedImagesDoNotSupport)
+{
+    const ScopedValidation validation(true);
+    if (!RenderGraphValidator::IsEnabled())
+        GTEST_SKIP() << "Dist builds have no validation.";
+
+    GraphContext context;
+    const auto accepts = [&context](const EResourceAccess access)
+    {
+        RenderGraphBuilder builder(context);
+        const auto image = builder.CreateImage("Image", CreateColorInfo());
+        return builder.AddPass("Pass", { .Images = {{ image, access }} }, Skip).IsValid();
+    };
+    EXPECT_TRUE(accepts(Read));
+    EXPECT_TRUE(accepts(Write));
+    EXPECT_TRUE(accepts(Read | EResourceAccess::TransferSrc));
+    EXPECT_TRUE(accepts(EResourceAccess::TransferDst));
+
+    EXPECT_FALSE(accepts(EResourceAccess::VertexBuffer));
+    EXPECT_FALSE(accepts(Read | EResourceAccess::VertexBuffer));
+
+    // The graph deduces these usages only for the targets of a pass.
+    EXPECT_FALSE(accepts(EResourceAccess::RenderTarget));
+    EXPECT_FALSE(accepts(EResourceAccess::DepthStencilRead));
+}
+
+TEST(RenderGraphTest, ComparesTheSizesOfCreatedTargetsWithValidation)
+{
+    const ScopedValidation validation(true);
+    if (!RenderGraphValidator::IsEnabled())
+        GTEST_SKIP() << "Dist builds have no validation.";
+
+    GraphContext context;
+    const auto accepts = [&context](const uint32_t depthWidth)
+    {
+        RenderGraphBuilder builder(context);
+        const auto color = builder.CreateImage("Color", CreateColorInfo());
+        const auto depth = builder.CreateImage("Depth", {
+            .Extent = { depthWidth, 4, 1 },
+            .Format = EImageFormat::D32_SFLOAT
+        });
+        const SRGPassParameters parameters{
+            .RenderTarget = SRGRenderTarget{ color, ELoadAction::Clear },
+            .DepthStencil = SRGDepthStencil{ depth, ELoadAction::Clear }
+        };
+        return builder.AddPass("Pass", parameters, Skip).IsValid();
+    };
+    EXPECT_TRUE(accepts(4));
+    EXPECT_FALSE(accepts(8));
 }

@@ -2,19 +2,14 @@
 
 #include <Engine/Core/Handle.h>
 #include <Engine/Graphics/GraphicsTypes.h>
-
-namespace Elixir
-{
-    class Buffer;
-    class Image;
-}
+#include <Engine/Graphics/Image.h>
 
 namespace Elixir::Renderer
 {
     class RenderGraphPassContext;
     struct SRGPass;
 
-    /** Identifies an image registered in one render graph. */
+    /** Identifies an image registered or created in one render graph. */
     using SRGImageHandle = SHandle<Image>;
 
     /** Identifies a buffer registered in one render graph. */
@@ -36,6 +31,29 @@ namespace Elixir::Renderer
         None
     };
 
+    /**
+     * @brief Describes an image of a graph.
+     *
+     * An image that the graph creates has two dimensions, one mip level, and one array layer.
+     */
+    struct SRGImageInfo
+    {
+        /** Size in texels. For an external image, the size of its base level. */
+        Extent3D Extent{ 0, 0, 1 };
+
+        /** Format of the texels. An image that the graph creates needs a defined format. */
+        EImageFormat Format = EImageFormat::Undefined;
+
+        /**
+         * @brief Compares two descriptions.
+         * @param other Description to compare with.
+         */
+        bool operator==(const SRGImageInfo& other) const
+        {
+            return Extent == other.Extent && Format == other.Format;
+        }
+    };
+
     /** @brief Controls whether a pass may be removed when its results are unused. */
     enum class ERGPassFlags : uint8_t
     {
@@ -47,13 +65,14 @@ namespace Elixir::Renderer
     };
 
     /**
-     * @brief Declares how a pass uses a registered image.
+     * @brief Declares how a pass uses an image of the graph.
      *
      * Declare the image that receives color output as SRGPassParameters::RenderTarget and the
      * image used for depth testing as SRGPassParameters::DepthStencil.
      */
     struct SRGImageAccess
     {
+        /** Image that the pass uses. */
         SRGImageHandle Image;
 
         /** GPU access made by the pass. Every pass must set it. */
@@ -63,6 +82,7 @@ namespace Elixir::Renderer
     /** @brief Declares how a pass uses a registered buffer. */
     struct SRGBufferAccess
     {
+        /** Buffer that the pass uses. */
         SRGBufferHandle Buffer;
 
         /** GPU access made by the pass. Every pass must set it. */
@@ -105,7 +125,10 @@ namespace Elixir::Renderer
     /** @brief Lists every graph resource used by a pass, once per resource. */
     struct SRGPassParameters
     {
+        /** Images that the pass uses other than as RenderTarget or DepthStencil. */
         std::vector<SRGImageAccess> Images;
+
+        /** Buffers that the pass uses. */
         std::vector<SRGBufferAccess> Buffers;
 
         /**

@@ -2,7 +2,11 @@
 
 #include <Engine/Renderer/RenderGraph/RenderGraphDefinitions.h>
 
-namespace Elixir { class CommandBuffer; }
+namespace Elixir
+{
+    class CommandBuffer;
+    struct SPooledImage;
+}
 
 namespace Elixir::Renderer
 {
@@ -11,8 +15,13 @@ namespace Elixir::Renderer
     /** @brief Describes a pass scheduled by a built render graph. */
     struct SRGPass
     {
+        /** Name shown in error messages and in the profiler. */
         std::string Name;
+
+        /** Resources that the pass declared. */
         SRGPassParameters Parameters;
+
+        /** Callback that records the commands of the pass. */
         RGExecutionFunc Execute;
 
         /** Earlier passes with RAW, WAR, or WAW hazards on the same resource. */
@@ -99,7 +108,8 @@ namespace Elixir::Renderer
      *
      * The graph records the barriers between passes. It does not change image layouts, so
      * images must already have a layout that allows every declared access, such as General.
-     * The graph retains resources until destruction.
+     * The graph retains resources until destruction, which returns the images that it created
+     * to their pool. Destroy it on the rendering thread when it created any.
      *
      * @thread_safety Use this object on one thread.
      */
@@ -148,13 +158,37 @@ namespace Elixir::Renderer
         RenderGraph& operator=(RenderGraph&& other) noexcept = default;
 
     private:
-        /** Registered resource that owns exactly one image or buffer. */
+        /** Image or buffer of the graph. */
         struct SResource
         {
+            /** Name shown in error messages. */
             std::string Name;
-            Ref<Image> Image;
+
+            /** Buffer storage. Null for an image. */
             Ref<Buffer> Buffer;
+
+            /**
+             * Description of Image, available even while Image is null. No value for a buffer.
+             */
+            std::optional<SRGImageInfo> ImageInfo;
+
+            /**
+             * Image that passes access. An external image has it from registration. An image
+             * that the graph creates receives it from PooledImage in Build(), and until then
+             * has only ImageInfo. Null for a buffer.
+             */
+            Ref<Image> Image;
+
+            /**
+             * Pool entry that owns Image and reserves it for this graph. Null for an external
+             * image, and for a created image that no retained pass uses.
+             */
+            Ref<SPooledImage> PooledImage;
+
+            /** Whether passes can read the resource before its first write. */
             ERGInitialContents Contents = ERGInitialContents::Existing;
+
+            /** Whether the final contents are observable after the graph executes. */
             bool Output = false;
 
             /** @brief Checks whether the resource has GPU storage. */
@@ -164,11 +198,14 @@ namespace Elixir::Renderer
         /** Resources and the handle generation shared by a builder and its graph. */
         struct SResourceTable
         {
+            /** Identifies the graph, so that handles of other graphs are rejected. */
             uint32_t Generation = 0;
+
+            /** Resources in the order of their handle indices. */
             std::vector<SResource> Entries;
 
             /**
-             * @brief Finds a registered image.
+             * @brief Finds a registered or created image.
              * @param handle Image handle to resolve.
              * @return The resource, or null for an invalid, foreign, or buffer handle.
              */

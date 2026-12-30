@@ -177,7 +177,8 @@ namespace Elixir::Renderer
 
     bool RenderGraph::SResource::IsValid() const
     {
-        return Image ? Image->IsValid() : Buffer->IsValid();
+        if (Image) return Image->IsValid();
+        return Buffer && Buffer->IsValid();
     }
 
     /* RenderGraph::SResourceTable */
@@ -186,13 +187,11 @@ namespace Elixir::Renderer
         const SRGImageHandle handle
     ) const
     {
-        if (handle.Index >= Entries.size() || !Entries[handle.Index].Image)
+        if (handle.Index >= Entries.size() || handle.Generation != Generation)
             return nullptr;
 
-        if (handle.Generation != Generation)
-            return nullptr;
-
-        return &Entries[handle.Index];
+        const auto& entry = Entries[handle.Index];
+        return entry.ImageInfo ? &entry : nullptr;
     }
 
     const RenderGraph::SResource* RenderGraph::SResourceTable::Find(
