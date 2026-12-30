@@ -66,6 +66,9 @@ namespace Elixir::Materials
          * Materials that sample the scene color need a color target with TransferSrc usage and
          * General layout. With any other target, their surfaces are skipped with an error.
          *
+         * The draws read their geometry without declaring it. When passes of this graph write
+         * it, first add them and call RenderGraphBuilder::UseExternalAccess.
+         *
          * @param graphBuilder Builder of the frame graph that receives the passes.
          * @param sceneColor Render target that the materials draw over.
          * @param sceneDepth Depth-stencil target cleared before the first draw. It has the

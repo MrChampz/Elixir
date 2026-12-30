@@ -106,6 +106,19 @@ namespace Elixir::Renderer
         void MarkOutput(SRGBufferHandle handle);
 
         /**
+         * @brief Lets every pass added after this call read a buffer without declaring it.
+         *
+         * Use it after the last pass that writes the buffer, when its readers get it from
+         * outside the graph, such as the vertex buffers of draws. The graph treats each later
+         * pass as a reader, so it keeps the writers and synchronizes them with those reads.
+         * Declaring the buffer in a later pass is an error.
+         *
+         * @param handle Buffer that the later passes can read.
+         * @param access Reads that those passes can make.
+         */
+        void UseExternalAccess(SRGBufferHandle handle, EResourceAccess access);
+
+        /**
          * @brief Adds a deferred callback and its explicit resource accesses.
          * @param name Diagnostic pass name.
          * @param parameters Resources used by the callback, including captured resources.

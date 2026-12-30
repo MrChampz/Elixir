@@ -6,6 +6,7 @@
 #include <Engine/Mesh/StaticMesh.h>
 #include <Engine/Materials/MaterialInstance.h>
 #include <Engine/Materials/MaterialSystem.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
 
 
 namespace Elixir
@@ -272,9 +273,9 @@ namespace Elixir
         return true;
     }
 
-    void SkeletalMeshRenderer::EndFrame()
+    void SkeletalMeshRenderer::AddPasses(Elixir::Renderer::RenderGraphBuilder& graphBuilder)
     {
-        EE_PROFILE_ZONE_SCOPED_NAMED("SkeletalMeshRenderer::EndFrame")
+        EE_PROFILE_ZONE_SCOPED_NAMED("SkeletalMeshRenderer::AddPasses")
         if (!m_Recording)
         {
             EE_CORE_ERROR("SkeletalMeshRenderer has no open frame to submit.")
@@ -285,21 +286,16 @@ namespace Elixir
 
         if (!m_Batch.GetJobs().empty())
         {
-            const auto cmd = m_Context.GetSecondaryCommandBuffer("Skeletal Mesh Skinning");
-            if (!cmd) return;
-
-            cmd->Begin();
-            const auto success = m_SkinningPass.Record(
-                cmd,
+            const auto vertices = m_SkinningPass.AddPass(
+                graphBuilder,
                 m_Batch,
                 m_GeometryPool.GetVertexBuffer(),
                 m_Frames.GetCurrent().Geometry->GetVertexBuffer()
             );
+            if (!vertices.IsValid()) return;
 
-            cmd->End();
-            if (!success) return;
-
-            m_Context.EnqueueSecondaryCommandBuffer(cmd);
+            // The draws get the vertices from the material scene, not from the graph.
+            graphBuilder.UseExternalAccess(vertices, EResourceAccess::VertexBuffer);
         }
 
         m_MaterialSystem.Submit(std::move(m_Scene));
