@@ -62,17 +62,17 @@ namespace Elixir::Renderer
         );
 
         /**
-         * @brief Checks that an image was created with the usage that an access needs.
+         * @brief Checks that the usages of an image allow an access.
          * @param pass Diagnostic pass name.
          * @param name Diagnostic resource name.
-         * @param image Image accessed by the pass.
+         * @param usage Usages of the image, or those that the graph deduces from the access.
          * @param access Access declared by the pass.
          * @return False when validation finds an error.
          */
         static bool ValidateImageAccess(
             std::string_view pass,
             std::string_view name,
-            const Image& image,
+            EImageUsage usage,
             EResourceAccess access
         );
 

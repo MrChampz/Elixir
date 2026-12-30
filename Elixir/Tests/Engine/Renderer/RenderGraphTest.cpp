@@ -1966,6 +1966,32 @@ TEST(RenderGraphTest, RejectsInvalidImageCreations)
     EXPECT_FALSE(std::move(failing).Build());
 }
 
+TEST(RenderGraphTest, RejectsAccessesThatCreatedImagesDoNotSupport)
+{
+    const ScopedValidation validation(true);
+    if (!RenderGraphValidator::IsEnabled())
+        GTEST_SKIP() << "Dist builds have no validation.";
+
+    GraphContext context;
+    const auto accepts = [&context](const EResourceAccess access)
+    {
+        RenderGraphBuilder builder(context);
+        const auto image = builder.CreateImage("Image", CreateColorInfo());
+        return builder.AddPass("Pass", { .Images = {{ image, access }} }, Skip).IsValid();
+    };
+    EXPECT_TRUE(accepts(Read));
+    EXPECT_TRUE(accepts(Write));
+    EXPECT_TRUE(accepts(Read | EResourceAccess::TransferSrc));
+    EXPECT_TRUE(accepts(EResourceAccess::TransferDst));
+
+    EXPECT_FALSE(accepts(EResourceAccess::VertexBuffer));
+    EXPECT_FALSE(accepts(Read | EResourceAccess::VertexBuffer));
+
+    // The graph deduces these usages only for the targets of a pass.
+    EXPECT_FALSE(accepts(EResourceAccess::RenderTarget));
+    EXPECT_FALSE(accepts(EResourceAccess::DepthStencilRead));
+}
+
 TEST(RenderGraphTest, ComparesTheSizesOfCreatedTargetsWithValidation)
 {
     const ScopedValidation validation(true);

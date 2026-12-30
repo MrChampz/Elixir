@@ -523,13 +523,16 @@ namespace Elixir::Renderer
         for (const auto& access : parameters.Images)
         {
             const auto& resource = m_Resources.Entries[access.Image.Index];
-            if (!resource.Image)
-                continue;
+
+            // A created image gets only the usages that the graph deduces from its accesses.
+            const auto usage = resource.Image
+                ? resource.Image->GetUsage()
+                : GetRequiredUsage(access.Access);
 
             if (!RenderGraphValidator::ValidateImageAccess(
                 name,
                 resource.Name,
-                *resource.Image,
+                usage,
                 access.Access
             ))
             {

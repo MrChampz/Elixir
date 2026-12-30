@@ -180,14 +180,14 @@ namespace Elixir::Renderer
     bool RenderGraphValidator::ValidateImageAccess(
         const std::string_view pass,
         const std::string_view name,
-        const Image& image,
+        const EImageUsage usage,
         const EResourceAccess access
     )
     {
         if (!IsEnabled())
             return true;
 
-        if (AllowsAccess<EImageUsage>(ImageRequirements, access, image.GetUsage()))
+        if (AllowsAccess<EImageUsage>(ImageRequirements, access, usage))
             return true;
 
         EE_CORE_ERROR(
@@ -207,7 +207,8 @@ namespace Elixir::Renderer
         if (!IsEnabled())
             return true;
 
-        if (!ValidateImageAccess(pass, name, image, EResourceAccess::RenderTarget))
+        const auto usage = image.GetUsage();
+        if (!ValidateImageAccess(pass, name, usage, EResourceAccess::RenderTarget))
             return false;
 
         if (HasSingleSubresource(image))
@@ -231,7 +232,8 @@ namespace Elixir::Renderer
         if (!IsEnabled())
             return true;
 
-        if (!ValidateImageAccess(pass, name, image, EResourceAccess::DepthStencilWrite))
+        const auto usage = image.GetUsage();
+        if (!ValidateImageAccess(pass, name, usage, EResourceAccess::DepthStencilWrite))
             return false;
 
         if (HasSingleSubresource(image))
