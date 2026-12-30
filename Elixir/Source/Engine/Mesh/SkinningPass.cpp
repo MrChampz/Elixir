@@ -153,13 +153,7 @@ namespace Elixir
                 const auto skinned = context.GetBuffer(outputHandle);
                 if (!vertices || !skinned) return;
 
-                Dispatch(
-                    context.GetCommandBuffer(),
-                    buffers,
-                    vertices,
-                    skinned,
-                    blockCount
-                );
+                Dispatch(context.GetCommandBuffer(), buffers, vertices, skinned, blockCount);
             }
         );
 
