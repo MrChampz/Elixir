@@ -5,6 +5,7 @@
 #include <Engine/Aether/Simulation/RenderFrame.h>
 #include <Engine/Aether/Simulation/ResourcePool.h>
 #include <Engine/Aether/Rendering/FrameSubmission.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphDefinitions.h>
 
 namespace Elixir
 {
@@ -15,11 +16,13 @@ namespace Elixir
 }
 
 namespace Elixir::Aether { class Manager; }
+namespace Elixir::Renderer { class RenderGraphBuilder; }
 
 namespace Elixir::Aether::Simulation
 {
     using namespace Core;
     using namespace Rendering;
+    using namespace Renderer;
 
     /**
      * @brief Reports the simulation work for the latest frame submission.
@@ -29,7 +32,7 @@ namespace Elixir::Aether::Simulation
      * be rejected when its particle layout is unsupported or its resources cannot
      * be allocated.
      *
-     * Simulator replaces these values each time Simulate() runs.
+     * Simulator replaces these values each time AddPasses() runs.
      */
     struct SSimulationMetrics
     {
@@ -60,8 +63,8 @@ namespace Elixir::Aether::Simulation
      * and deferred resource retirement. It consumes immutable frame submissions and
      * produces immutable render frames.
      *
-     * Simulator records simulation commands but does not submit command buffers or
-     * render particle geometry.
+     * Simulator adds its work to the render graph of the frame. It does not render
+     * particle geometry.
      *
      * @thread_safety Use this class only from the render-frame thread.
      */
@@ -102,26 +105,28 @@ namespace Elixir::Aether::Simulation
          * @param timestep Time elapsed since the previous frame.
          *
          * @note Call this method once per frame, after the graphics context prepares
-         * the current frame slot and before calling Simulate().
+         * the current frame slot and before calling AddPasses().
          */
         void BeginFrame(const Timestep& timestep);
 
         /**
-         * @brief Records particle simulation work for a frame submission.
+         * @brief Adds the passes that simulate a frame submission.
          *
-         * The method resolves instance allocations, uploads changed system data,
-         * records compute work, and adds the barriers required for rendering.
+         * The method resolves instance allocations and uploads changed system data. Every
+         * pass added to the graph afterwards can read the particles without declaring them.
+         * The graph always runs the simulation, because later frames continue from it.
          *
+         * @param graphBuilder Graph that receives the passes.
          * @param submission Immutable system instances requested for the frame.
-         * @param cmd Command buffer that receives the simulation commands.
-         * @return Immutable render data, or no frame when initialization failed or cmd is null.
+         * @return Immutable render data, or no frame when the simulation is unavailable.
          *
-         * @pre cmd is not null and is recording commands.
          * @pre BeginFrame() was called for the current frame.
+         * @pre The graph has no passes of this simulator yet.
+         * @pre The simulator stays alive until the graph executes.
          */
-        Ref<const RenderFrame> Simulate(
-            const Rendering::FrameSubmission& submission,
-            const Ref<CommandBuffer>& cmd
+        Ref<const RenderFrame> AddPasses(
+            Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+            const Rendering::FrameSubmission& submission
         );
 
         /**
@@ -136,8 +141,8 @@ namespace Elixir::Aether::Simulation
 
         /**
          * @brief Returns metrics from the latest simulation.
-         * @return Metrics produced by the latest call to Simulate().
-         * @note A later call to Simulate() replaces the reported values.
+         * @return Metrics produced by the latest call to AddPasses().
+         * @note A later call to AddPasses() replaces the reported values.
          */
         const SSimulationMetrics& GetLastMetrics() const
         {
@@ -191,8 +196,14 @@ namespace Elixir::Aether::Simulation
         struct SSimulationBatch
         {
             EParticleStateLayout ParticleStateLayout = EParticleStateLayout::CoreV1;
-            std::vector<const SSubmittedSystemInstance*> Instances;
+            std::vector<SSubmittedSystemInstance> Instances;
+
+            /** @brief Checks whether any emitter needs the constraint solver. */
+            bool HasConstraints() const;
         };
+
+        /** Graph handles of the buffers that all batches share. */
+        struct SGraphBuffers;
 
         /**
          * @brief Initializes the scheduler and particle simulation shaders and pipelines.
@@ -220,8 +231,15 @@ namespace Elixir::Aether::Simulation
         // Finds or creates the simulation record required by an immutable instance proxy.
         SInstanceRecord* ResolveInstanceRecord(const Rendering::SystemInstanceRenderProxy& proxy);
 
-        // Updates GPU tables when the proxy revisions differ from the instance record.
-        void UpdateBuffers(const Rendering::SystemInstanceRenderProxy& proxy, SInstanceRecord& record);
+        /**
+         * @brief Uploads the instance table entry, and the parameter values if they changed.
+         * @param proxy Immutable state of the instance.
+         * @param record Simulation record of the instance, updated to the uploaded revision.
+         */
+        void UploadInstanceData(
+            const Rendering::SystemInstanceRenderProxy& proxy,
+            SInstanceRecord& record
+        );
 
         // Uploads compiled emitter, operation, trigger, and system data for an allocation.
         void UploadCompiledSystem(
@@ -262,21 +280,44 @@ namespace Elixir::Aether::Simulation
             const std::vector<SSubmittedSystemInstance>& instances
         );
 
-        // Dispatch GPU simulation passes for all instances in one layout batch.
         /**
-         * @brief Records particle updates and optional connection constraints.
-         * @param cmd Command buffer receiving the dispatches.
+         * @brief Records the dispatches that turn emitter state into spawn requests.
+         * @param cmd Command buffer that records the dispatches.
+         * @param batch Instances sharing the same particle layout.
+         */
+        void DispatchSchedule(
+            const Ref<CommandBuffer>& cmd,
+            const SSimulationBatch& batch
+        ) const;
+
+        /**
+         * @brief Records one spawn dispatch for each emitter that can own particles.
+         * @param cmd Command buffer that records the dispatches.
+         * @param batch Instances sharing the same particle layout.
+         */
+        void DispatchSpawn(const Ref<CommandBuffer>& cmd, const SSimulationBatch& batch) const;
+
+        /**
+         * @brief Records one particle update dispatch for each instance.
+         * @param cmd Command buffer that records the dispatches.
+         * @param batch Instances sharing the same particle layout.
+         */
+        void DispatchUpdate(
+            const Ref<CommandBuffer>& cmd,
+            const SSimulationBatch& batch
+        ) const;
+
+        /**
+         * @brief Records the solver iterations of each emitter that has constraints.
+         * @param cmd Command buffer that records the dispatches.
          * @param batch Instances sharing the same particle layout.
          * @param deltaSeconds Duration of this simulation step, in seconds.
          */
-        void SimulateBatch(
+        void DispatchConstraints(
             const Ref<CommandBuffer>& cmd,
             const SSimulationBatch& batch,
             float deltaSeconds
-        );
-
-        // Makes particle writes visible to the graphics pipeline.
-        void PublishRenderBarrier(const Ref<CommandBuffer>& cmd, EParticleStateLayout layout) const;
+        ) const;
 
         // Defers an allocation release until its frame slot is safe to recycle.
         void QueueRetirement(SSystemInstanceAllocation allocation);
@@ -284,18 +325,59 @@ namespace Elixir::Aether::Simulation
         // Returns allocations whose associated GPU work has completed to ResourcePool.
         void ProcessCompletedRetirements();
 
-        // Makes scheduler writes visible to later compute passes.
+        /**
+         * @brief Orders scheduler writes between the dispatches of the schedule pass.
+         * @param cmd Command buffer that records the dispatches.
+         */
         void BarrierSchedulingBuffers(const Ref<CommandBuffer>& cmd) const;
 
         // Clears persistent particle state before a released allocation is reused.
         void ClearParticleAllocation(const SSystemInstanceAllocation& allocation);
 
-        // Records ordered simulation steps with separate GPU time values for each step.
-        Ref<const RenderFrame> RecordSteps(
+        /**
+         * @brief Adds ordered simulation steps with separate GPU time values for each step.
+         * @param graphBuilder Graph that receives the passes.
+         * @param submission Immutable system instances requested for the frame.
+         * @param steps Finite, nonnegative step durations in seconds, in execution order.
+         * @param initialTime Finite, nonnegative time before the first step, in seconds.
+         * @return Immutable render data, or no frame when the simulation is unavailable.
+         */
+        Ref<const RenderFrame> AddStepPasses(
+            Elixir::Renderer::RenderGraphBuilder& graphBuilder,
             const FrameSubmission& submission,
-            const Ref<CommandBuffer>& cmd,
             std::span<const float> steps,
             float initialTime
+        );
+
+        /**
+         * @brief Adds the parameter upload and the simulation passes of every step.
+         * @param graphBuilder Graph that receives the passes.
+         * @param batches Instances to simulate, grouped by particle-state layout.
+         * @param upload Shader parameters of every step, in execution order.
+         * @param steps Step durations in seconds, in execution order.
+         * @return Whether the graph accepted every pass.
+         */
+        bool AddSimulationPasses(
+            Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+            std::vector<SSimulationBatch> batches,
+            const Ref<StagingBuffer>& upload,
+            std::span<const float> steps
+        );
+
+        /**
+         * @brief Adds one pass for each stage that simulates a batch in one step.
+         * @param graphBuilder Graph that receives the passes.
+         * @param buffers Buffers that all batches share.
+         * @param particles Particle states of the batch.
+         * @param batch Instances sharing the same particle layout.
+         * @param deltaSeconds Duration of this simulation step, in seconds.
+         */
+        void AddBatchPasses(
+            Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+            const SGraphBuffers& buffers,
+            Elixir::Renderer::SRGBufferHandle particles,
+            const Ref<const SSimulationBatch>& batch,
+            float deltaSeconds
         );
 
         SResourcePoolLimits m_Limits;

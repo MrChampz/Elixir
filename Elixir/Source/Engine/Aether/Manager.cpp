@@ -1,7 +1,6 @@
 #include "epch.h"
 #include "Manager.h"
 
-#include <Engine/Graphics/Image.h>
 #include <Engine/Materials/MaterialSystem.h>
 #include <Engine/Aether/Effect/Effect.h>
 #include <Engine/Aether/Runtime/InstanceRegistry.h>
@@ -20,8 +19,7 @@ namespace Elixir::Aether
     ) : m_Runtime(CreateScope<InstanceRegistry>(materialRegistry)),
         m_Simulator(CreateScope<Simulator>(context, shaderLoader)),
         m_Renderer(CreateScope<Renderer>(context)),
-        m_MaterialSystem(materialSystem),
-        m_GraphicsContext(context) {}
+        m_MaterialSystem(materialSystem) {}
 
     Manager::~Manager() = default;
 
@@ -57,41 +55,29 @@ namespace Elixir::Aether
         RetireDestroyedInstances();
     }
 
-    void Manager::Render(const Camera& camera, const Ref<Image>& sceneTarget)
+    void Manager::AddPasses(
+        Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+        const Camera& camera
+    )
     {
-        RenderSteps(camera, sceneTarget, {}, 0);
+        AddStepPasses(graphBuilder, camera, {}, 0);
     }
 
-    void Manager::RenderSteps(
+    void Manager::AddStepPasses(
+        Elixir::Renderer::RenderGraphBuilder& graphBuilder,
         const Camera& camera,
-        const Ref<Image>& sceneTarget,
         const std::span<const float> steps,
         const float initialTime
     )
     {
-        EE_PROFILE_ZONE_SCOPED_NAMED("Aether::Manager::Render")
+        EE_PROFILE_ZONE_SCOPED_NAMED("Aether::Manager::AddPasses")
+
         const auto submission = GetRuntime().AcquireSubmission();
         if (!submission) return;
 
-        EE_CORE_ASSERT(sceneTarget, "Aether rendering requires a scene target.")
-        if (!sceneTarget)
-        {
-            EE_CORE_ERROR("Aether rendering requires a scene target.");
-            return;
-        }
-
-        const auto cmd = m_GraphicsContext->GetSecondaryCommandBuffer("Aether");
-        if (!cmd) return;
-
-        cmd->Begin();
-
         const auto frame = steps.empty()
-            ? GetSimulator().Simulate(*submission, cmd)
-            : GetSimulator().RecordSteps(*submission, cmd, steps, initialTime);
-
-        cmd->End();
-        m_GraphicsContext->EnqueueSecondaryCommandBuffer(cmd);
-
+            ? GetSimulator().AddPasses(graphBuilder, *submission)
+            : GetSimulator().AddStepPasses(graphBuilder, *submission, steps, initialTime);
         if (!frame) return;
 
         const MaterialRenderScene scene = GetRenderer().BuildRenderScene(*frame, camera);

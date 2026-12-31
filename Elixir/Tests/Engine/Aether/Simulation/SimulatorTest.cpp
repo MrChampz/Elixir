@@ -8,6 +8,7 @@
 #include <Engine/Aether/Manager.h>
 #include <Engine/Aether/Simulation/Simulator.h>
 #include <Engine/Aether/Core/Operation.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
 
 namespace Elixir::Materials { class MaterialSystem; }
 
@@ -17,9 +18,9 @@ using namespace Elixir::Aether::Rendering;
 using namespace Elixir::Aether::Simulation;
 
 using TSimulatorResult = decltype(
-    std::declval<Simulator&>().Simulate(
-        std::declval<const FrameSubmission&>(),
-        std::declval<const Ref<CommandBuffer>&>()
+    std::declval<Simulator&>().AddPasses(
+        std::declval<Elixir::Renderer::RenderGraphBuilder&>(),
+        std::declval<const FrameSubmission&>()
     )
 );
 
@@ -52,28 +53,39 @@ TEST(SimulatorTest, MetricsContainOnlySimulationResults)
 namespace
 {
     template <typename T>
-    concept HasReplay = requires(T& manager, const Camera& camera, const Ref<Image>& target)
+    concept HasReplay = requires(
+        T& manager,
+        Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+        const Camera& camera
+    )
     {
-        manager.Replay(camera, target, 1.0f);
+        manager.Replay(graphBuilder, camera, 1.0f);
     };
 
     template <typename T>
-    concept HasSimulatorReplay = requires(T& simulator, const FrameSubmission& submission,
-        const Ref<CommandBuffer>& cmd)
+    concept HasSimulatorReplay = requires(
+        T& simulator,
+        Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+        const FrameSubmission& submission
+    )
     {
-        simulator.Replay(submission, cmd, 1.0f);
+        simulator.Replay(graphBuilder, submission, 1.0f);
     };
 
     template <typename T>
-    concept HasPublicRenderSteps = requires(T& manager, const Camera& camera, const Ref<Image>& target)
+    concept HasPublicStepPasses = requires(
+        T& manager,
+        Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+        const Camera& camera
+    )
     {
-        manager.RenderSteps(camera, target, std::span<const float>{}, 0.0f);
+        manager.AddStepPasses(graphBuilder, camera, std::span<const float>{}, 0.0f);
     };
 
     class ExtendedManager final : public Aether::Manager
     {
     public:
-        using Manager::RenderSteps;
+        using Manager::AddStepPasses;
     };
 }
 
@@ -81,12 +93,12 @@ static_assert(!std::is_final_v<Aether::Manager>);
 static_assert(std::has_virtual_destructor_v<Aether::Manager>);
 static_assert(!HasReplay<Aether::Manager>);
 static_assert(!HasSimulatorReplay<Simulator>);
-static_assert(!HasPublicRenderSteps<Aether::Manager>);
-static_assert(HasPublicRenderSteps<ExtendedManager>);
+static_assert(!HasPublicStepPasses<Aether::Manager>);
+static_assert(HasPublicStepPasses<ExtendedManager>);
 
 TEST(ManagerTest, ProtectedSimulationExtensionLinksOutsideTheEngine)
 {
     // Referencing the protected method checks its DLL export when tests link on Windows.
-    const auto renderSteps = &ExtendedManager::RenderSteps;
-    EXPECT_NE(renderSteps, nullptr);
+    const auto addStepPasses = &ExtendedManager::AddStepPasses;
+    EXPECT_NE(addStepPasses, nullptr);
 }

@@ -3,6 +3,7 @@
 
 #include <Engine/Core/Timer.h>
 #include <Engine/Aether/Core/Operation.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
 
 namespace Elixir::Aether::Simulation
 {
@@ -10,6 +11,9 @@ namespace Elixir::Aether::Simulation
     using namespace Modules;
     using Rendering::SystemInstanceRenderProxy;
     using Rendering::FrameSubmission;
+    using Elixir::Renderer::RenderGraphBuilder;
+    using Elixir::Renderer::RenderGraphPassContext;
+    using Elixir::Renderer::SRGBufferHandle;
 
     namespace
     {
@@ -182,6 +186,19 @@ namespace Elixir::Aether::Simulation
         }
     }
 
+    struct Simulator::SGraphBuffers
+    {
+        /** Params constant buffer. */
+        SRGBufferHandle Params;
+
+        SRGBufferHandle EmitterStates;
+        SRGBufferHandle SpawnRequests;
+        SRGBufferHandle TriggerEventsA;
+        SRGBufferHandle TriggerEventsB;
+        SRGBufferHandle TriggerQueues;
+        SRGBufferHandle SchedulerStates;
+    };
+
     Simulator::Simulator(
         const GraphicsContext* context,
         const ShaderLoader* shaderLoader,
@@ -220,32 +237,27 @@ namespace Elixir::Aether::Simulation
         m_ElapsedTimeSeconds += timestep.GetSeconds();
     }
 
-    Ref<const RenderFrame> Simulator::Simulate(
-        const FrameSubmission& submission,
-        const Ref<CommandBuffer>& cmd
+    Ref<const RenderFrame> Simulator::AddPasses(
+        RenderGraphBuilder& graphBuilder,
+        const FrameSubmission& submission
     )
     {
-        return RecordSteps(
+        return AddStepPasses(
+            graphBuilder,
             submission,
-            cmd,
             std::span(&m_LastDeltaTimeSeconds, 1),
             m_ElapsedTimeSeconds - m_LastDeltaTimeSeconds
         );
     }
 
-    Ref<const RenderFrame> Simulator::RecordSteps(
+    Ref<const RenderFrame> Simulator::AddStepPasses(
+        RenderGraphBuilder& graphBuilder,
         const FrameSubmission& submission,
-        const Ref<CommandBuffer>& cmd,
         const std::span<const float> steps,
         const float initialTime
     )
     {
-        EE_CORE_ASSERT(cmd, "Aether simulation requires a command buffer.")
-
-        if (!cmd ||
-            !m_ConstantBuffer ||
-            !m_ParameterBuffer ||
-            steps.empty())
+        if (!m_ConstantBuffer || !m_ParameterBuffer || steps.empty())
             return nullptr;
 
         const auto invalidStep = std::ranges::any_of(steps, [](const float step) {
@@ -269,7 +281,8 @@ namespace Elixir::Aether::Simulation
         };
 
         const auto instances = ResolveSubmittedInstances(submission);
-        const auto batches = BuildSimulationBatches(instances);
+        auto batches = BuildSimulationBatches(instances);
+        const auto batchCount = batches.size();
         const auto extent = m_GraphicsContext->GetRenderTarget()->GetExtent();
 
         std::vector<SParamsData> parameters;
@@ -292,51 +305,22 @@ namespace Elixir::Aether::Simulation
         );
         if (!upload || !upload->IsValid())
         {
-            EE_CORE_ERROR("Could not allocate Aether simulation time upload.");
+            EE_CORE_ERROR("Could not allocate the Aether simulation parameter upload.");
             return nullptr;
         }
 
         m_ParameterUploads[m_GraphicsContext->GetFrameIndex()].push_back(upload);
 
-        for (size_t index = 0; index < steps.size(); ++index)
-        {
-            m_ParamsBuffer->Barrier(
-                cmd,
-                EPipelineStage::Transfer,
-                EPipelineAccess::TransferWrite
-            );
-
-            SBufferCopy region{
-                .SrcOffset = index * sizeof(SParamsData),
-                .DstOffset = 0,
-                .Size = sizeof(SParamsData)
-            };
-
-            cmd->CopyBuffer(
-                upload,
-                m_ParamsBuffer,
-                std::span(&region, 1)
-            );
-
-            m_ParamsBuffer->Barrier(
-                cmd,
-                EPipelineStage::ComputeShader,
-                EPipelineAccess::UniformRead
-            );
-
-            for (const auto& batch : batches)
-                SimulateBatch(cmd, batch, steps[index]);
-        }
-
-        for (const auto& batch : batches)
-            PublishRenderBarrier(cmd, batch.ParticleStateLayout);
+        if (!batches.empty() &&
+            !AddSimulationPasses(graphBuilder, std::move(batches), upload, steps))
+            return nullptr;
 
         m_LastDeltaTimeSeconds = steps.back();
         m_ElapsedTimeSeconds = elapsed;
 
         m_LastMetrics.DeltaTimeSeconds = m_LastDeltaTimeSeconds;
         m_LastMetrics.ElapsedTimeSeconds = elapsed;
-        m_LastMetrics.SimulationBatchCount = batches.size();
+        m_LastMetrics.SimulationBatchCount = batchCount;
 
         return CreateRef<RenderFrame>(
             BuildRenderResources(),
@@ -344,6 +328,173 @@ namespace Elixir::Aether::Simulation
             BuildRenderItems(instances),
             serial,
             m_ElapsedTimeSeconds
+        );
+    }
+
+    bool Simulator::AddSimulationPasses(
+        RenderGraphBuilder& graphBuilder,
+        std::vector<SSimulationBatch> batches,
+        const Ref<StagingBuffer>& upload,
+        const std::span<const float> steps
+    )
+    {
+        const auto add = [&graphBuilder](const char* name, const Ref<Buffer>& buffer)
+        {
+            return graphBuilder.RegisterExternalBuffer(name, buffer);
+        };
+
+        const SGraphBuffers buffers{
+            .Params = add("Aether Params", m_ParamsBuffer),
+            .EmitterStates = add("Aether Emitter States", m_EmitterStateBuffer),
+            .SpawnRequests = add("Aether Spawn Requests", m_SpawnRequestBuffer),
+            .TriggerEventsA = add("Aether Trigger Events A", m_TriggerEventBuffers[0]),
+            .TriggerEventsB = add("Aether Trigger Events B", m_TriggerEventBuffers[1]),
+            .TriggerQueues = add("Aether Trigger Queues", m_TriggerQueueStateBuffer),
+            .SchedulerStates = add("Aether Scheduler States", m_SystemSchedulerStateBuffer)
+        };
+
+        // Every step runs the same batches, so their callbacks share them.
+        std::vector<std::pair<SRGBufferHandle, Ref<const SSimulationBatch>>> work;
+        for (auto& batch : batches)
+        {
+            const auto* runtime = FindParticleStateLayoutRuntime(batch.ParticleStateLayout);
+            EE_CORE_ASSERT(runtime, "Aether particle state layout runtime is missing.")
+            if (!runtime) return false;
+
+            work.emplace_back(
+                add("Aether Particles", runtime->ParticleStateBuffer),
+                CreateRef<const SSimulationBatch>(std::move(batch))
+            );
+        }
+
+        for (size_t index = 0; index < steps.size(); ++index)
+        {
+            const auto pass = graphBuilder.AddPass(
+                "Aether Params Upload",
+                { .Buffers = {{ buffers.Params, EResourceAccess::TransferDst }} },
+                [upload, params = buffers.Params, index](const RenderGraphPassContext& context)
+                {
+                    const auto buffer = context.GetBuffer(params);
+                    if (!buffer) return;
+
+                    SBufferCopy region{
+                        .SrcOffset = index * sizeof(SParamsData),
+                        .Size = sizeof(SParamsData)
+                    };
+                    context.GetCommandBuffer()->CopyBuffer(
+                        upload,
+                        buffer,
+                        std::span(&region, 1)
+                    );
+                }
+            );
+            if (!pass.IsValid()) return false;
+
+            for (const auto& [particles, batch] : work)
+                AddBatchPasses(graphBuilder, buffers, particles, batch, steps[index]);
+        }
+
+        // Later frames continue from this state, even when nothing draws it now.
+        graphBuilder.MarkOutput(buffers.EmitterStates);
+        graphBuilder.MarkOutput(buffers.TriggerEventsA);
+        graphBuilder.MarkOutput(buffers.TriggerEventsB);
+        graphBuilder.MarkOutput(buffers.TriggerQueues);
+        graphBuilder.MarkOutput(buffers.SchedulerStates);
+
+        const auto stepCount = (uint32_t)steps.size();
+        for (const auto& [particles, batch] : work)
+        {
+            graphBuilder.MarkOutput(particles);
+
+            // The draws get the particles from the material scene, not from the graph.
+            graphBuilder.UseExternalAccess(
+                particles,
+                EResourceAccess::VertexBuffer | EResourceAccess::ShaderReadGraphics
+            );
+
+            for (const auto& instance : batch->Instances)
+            {
+                const auto& emitters = instance.Proxy->GetCompiledSystem().Emitters;
+                const auto spawnCount = std::ranges::count_if(
+                    emitters,
+                    [](const auto& emitter) { return emitter.MaxParticles != 0; }
+                );
+
+                m_LastMetrics.ScheduledEmitterCount +=
+                    instance.Allocation.Emitters.Count * stepCount;
+                m_LastMetrics.SpawnDispatchCount += (uint32_t)spawnCount * stepCount;
+            }
+        }
+
+        return true;
+    }
+
+    void Simulator::AddBatchPasses(
+        RenderGraphBuilder& graphBuilder,
+        const SGraphBuffers& buffers,
+        const SRGBufferHandle particles,
+        const Ref<const SSimulationBatch>& batch,
+        const float deltaSeconds
+    )
+    {
+        graphBuilder.AddPass(
+            "Aether Schedule",
+            {
+                .Buffers = {
+                    { buffers.Params, EResourceAccess::ConstantBuffer },
+                    { buffers.EmitterStates, EResourceAccess::ShaderWriteCompute },
+                    { buffers.SpawnRequests, EResourceAccess::ShaderWriteCompute },
+                    { buffers.TriggerEventsA, EResourceAccess::ShaderWriteCompute },
+                    { buffers.TriggerEventsB, EResourceAccess::ShaderWriteCompute },
+                    { buffers.TriggerQueues, EResourceAccess::ShaderWriteCompute },
+                    { buffers.SchedulerStates, EResourceAccess::ShaderWriteCompute }
+                }
+            },
+            [this, batch](const RenderGraphPassContext& context)
+            {
+                DispatchSchedule(context.GetCommandBuffer(), *batch);
+            }
+        );
+
+        graphBuilder.AddPass(
+            "Aether Spawn",
+            {
+                .Buffers = {
+                    { buffers.Params, EResourceAccess::ConstantBuffer },
+                    { buffers.SpawnRequests, EResourceAccess::ShaderReadCompute },
+                    { particles, EResourceAccess::ShaderWriteCompute }
+                }
+            },
+            [this, batch](const RenderGraphPassContext& context)
+            {
+                DispatchSpawn(context.GetCommandBuffer(), *batch);
+            }
+        );
+
+        graphBuilder.AddPass(
+            "Aether Update",
+            {
+                .Buffers = {
+                    { buffers.Params, EResourceAccess::ConstantBuffer },
+                    { particles, EResourceAccess::ShaderWriteCompute }
+                }
+            },
+            [this, batch](const RenderGraphPassContext& context)
+            {
+                DispatchUpdate(context.GetCommandBuffer(), *batch);
+            }
+        );
+
+        if (!batch->HasConstraints())
+            return;
+
+        graphBuilder.AddPass(
+            "Aether Constraints",
+            { .Buffers = {{ particles, EResourceAccess::ShaderWriteCompute }} },
+            [this, batch, deltaSeconds](const RenderGraphPassContext& context)
+            {
+                DispatchConstraints(context.GetCommandBuffer(), *batch, deltaSeconds);
+            }
         );
     }
 
@@ -814,7 +965,7 @@ namespace Elixir::Aether::Simulation
         return &found->second;
     }
 
-    void Simulator::UpdateBuffers(
+    void Simulator::UploadInstanceData(
         const SystemInstanceRenderProxy& proxy,
         SInstanceRecord& record
     )
@@ -978,7 +1129,7 @@ namespace Elixir::Aether::Simulation
             auto* record = ResolveInstanceRecord(*proxy);
             if (!record) continue;
 
-            UpdateBuffers(*proxy, *record);
+            UploadInstanceData(*proxy, *record);
 
             ++m_LastMetrics.SubmittedSystemInstanceCount;
             m_LastMetrics.SubmittedEmitterCount += record->Allocation.Emitters.Count;
@@ -1015,7 +1166,7 @@ namespace Elixir::Aether::Simulation
                 found = std::prev(batches.end());
             }
 
-            found->Instances.push_back(&instance);
+            found->Instances.push_back(instance);
         }
 
         return batches;
@@ -1071,26 +1222,19 @@ namespace Elixir::Aether::Simulation
         return items;
     }
 
-    void Simulator::SimulateBatch(
+    void Simulator::DispatchSchedule(
         const Ref<CommandBuffer>& cmd,
-        const SSimulationBatch& batch,
-        const float deltaSeconds
-    )
+        const SSimulationBatch& batch
+    ) const
     {
-        const auto* runtime = FindParticleStateLayoutRuntime(batch.ParticleStateLayout);
-        EE_CORE_ASSERT(runtime, "Aether particle state layout runtime is missing.")
-        if (!runtime) return;
-
-        const auto& particleBuffer = runtime->ParticleStateBuffer;
-
         // Scheduling: begin
 
         m_SchedulerBeginPipeline->Bind(cmd);
 
-        for (const auto* instance : batch.Instances)
+        for (const auto& instance : batch.Instances)
         {
             const SSchedulePushConstants pc{
-                .InstanceIndex = instance->Allocation.InstanceIndex,
+                .InstanceIndex = instance.Allocation.InstanceIndex,
             };
 
             m_SchedulerBeginShader->SetPushConstant(cmd, "pc", (void*)&pc, sizeof(pc));
@@ -1103,14 +1247,16 @@ namespace Elixir::Aether::Simulation
 
         m_SchedulerInitEmittersPipeline->Bind(cmd);
 
-        for (const auto* instance : batch.Instances)
+        for (const auto& instance : batch.Instances)
         {
             const SSchedulePushConstants pc{
-                .InstanceIndex = instance->Allocation.InstanceIndex,
+                .InstanceIndex = instance.Allocation.InstanceIndex,
             };
 
             m_SchedulerInitEmittersShader->SetPushConstant(cmd, "pc", (void*)&pc, sizeof(pc));
-            cmd->Dispatch((instance->Allocation.Emitters.Count + COMPUTE_GROUP_SIZE - 1) / COMPUTE_GROUP_SIZE);
+
+            const auto emitterCount = instance.Allocation.Emitters.Count;
+            cmd->Dispatch((emitterCount + COMPUTE_GROUP_SIZE - 1) / COMPUTE_GROUP_SIZE);
         }
 
         BarrierSchedulingBuffers(cmd);
@@ -1119,14 +1265,16 @@ namespace Elixir::Aether::Simulation
 
         m_SchedulerScheduleEmittersPipeline->Bind(cmd);
 
-        for (const auto* instance : batch.Instances)
+        for (const auto& instance : batch.Instances)
         {
             const SSchedulePushConstants pc{
-                .InstanceIndex = instance->Allocation.InstanceIndex,
+                .InstanceIndex = instance.Allocation.InstanceIndex,
             };
 
             m_SchedulerScheduleEmittersShader->SetPushConstant(cmd, "pc", (void*)&pc, sizeof(pc));
-            cmd->Dispatch((instance->Allocation.Emitters.Count + COMPUTE_GROUP_SIZE - 1) / COMPUTE_GROUP_SIZE);
+
+            const auto emitterCount = instance.Allocation.Emitters.Count;
+            cmd->Dispatch((emitterCount + COMPUTE_GROUP_SIZE - 1) / COMPUTE_GROUP_SIZE);
         }
 
         BarrierSchedulingBuffers(cmd);
@@ -1135,45 +1283,43 @@ namespace Elixir::Aether::Simulation
 
         m_SchedulerFinalizePipeline->Bind(cmd);
 
-        for (const auto* instance : batch.Instances)
+        for (const auto& instance : batch.Instances)
         {
             const SSchedulePushConstants pc{
-                .InstanceIndex = instance->Allocation.InstanceIndex,
+                .InstanceIndex = instance.Allocation.InstanceIndex,
             };
 
             m_SchedulerFinalizeShader->SetPushConstant(cmd, "pc", (void*)&pc, sizeof(pc));
             cmd->Dispatch(1);
         }
+    }
 
-        BarrierSchedulingBuffers(cmd);
+    void Simulator::DispatchSpawn(
+        const Ref<CommandBuffer>& cmd,
+        const SSimulationBatch& batch
+    ) const
+    {
+        const auto* runtime = FindParticleStateLayoutRuntime(batch.ParticleStateLayout);
+        EE_CORE_ASSERT(runtime, "Aether particle state layout runtime is missing.")
+        if (!runtime) return;
 
-        // Spawning
-
-        particleBuffer->Barrier(
-            cmd,
-            EPipelineStage::ComputeShader,
-            EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite
-        );
-
+        // Each dispatch writes only the particles of its emitter, so they can overlap. The
+        // synchronization validation checks whole buffers and can report a false hazard.
         runtime->SpawnPipeline->Bind(cmd);
 
-        for (const auto* instance : batch.Instances)
+        for (const auto& instance : batch.Instances)
         {
-            const auto& system = instance->Proxy->GetCompiledSystem();
-            const auto emitterCount = instance->Allocation.Emitters.Count;
-
-            m_LastMetrics.ScheduledEmitterCount += emitterCount;
+            const auto& system = instance.Proxy->GetCompiledSystem();
+            const auto emitterCount = instance.Allocation.Emitters.Count;
 
             for (uint32_t i = 0; i < emitterCount; ++i)
             {
                 const auto maxParticles = system.Emitters[i].MaxParticles;
                 if (maxParticles == 0) continue;
 
-                ++m_LastMetrics.SpawnDispatchCount;
-
                 const SSpawnPushConstants pc
                 {
-                    .InstanceIndex = instance->Allocation.InstanceIndex,
+                    .InstanceIndex = instance.Allocation.InstanceIndex,
                     .EmitterIndex = i,
                 };
 
@@ -1181,46 +1327,61 @@ namespace Elixir::Aether::Simulation
                 cmd->Dispatch((maxParticles + SPAWN_GROUP_SIZE - 1) / SPAWN_GROUP_SIZE);
             }
         }
+    }
 
-        // Updating
-
-        particleBuffer->Barrier(
-            cmd,
-            EPipelineStage::ComputeShader,
-            EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite
-        );
+    void Simulator::DispatchUpdate(
+        const Ref<CommandBuffer>& cmd,
+        const SSimulationBatch& batch
+    ) const
+    {
+        const auto* runtime = FindParticleStateLayoutRuntime(batch.ParticleStateLayout);
+        EE_CORE_ASSERT(runtime, "Aether particle state layout runtime is missing.")
+        if (!runtime) return;
 
         runtime->UpdatePipeline->Bind(cmd);
 
-        for (const auto* instance : batch.Instances)
+        for (const auto& instance : batch.Instances)
         {
             const SUpdatePushConstants pc
             {
-                .InstanceIndex = instance->Allocation.InstanceIndex,
+                .InstanceIndex = instance.Allocation.InstanceIndex,
             };
 
             runtime->UpdateShader->SetPushConstant(cmd, "pc", (void*)&pc, sizeof(pc));
-            cmd->Dispatch((instance->Allocation.Particles.Count + UPDATE_GROUP_SIZE - 1) / UPDATE_GROUP_SIZE);
+
+            const auto particleCount = instance.Allocation.Particles.Count;
+            cmd->Dispatch((particleCount + UPDATE_GROUP_SIZE - 1) / UPDATE_GROUP_SIZE);
         }
+    }
 
-        // Connection
+    void Simulator::DispatchConstraints(
+        const Ref<CommandBuffer>& cmd,
+        const SSimulationBatch& batch,
+        const float deltaSeconds
+    ) const
+    {
+        const auto* runtime = FindParticleStateLayoutRuntime(batch.ParticleStateLayout);
+        EE_CORE_ASSERT(runtime, "Aether particle state layout runtime is missing.")
+        if (!runtime) return;
 
-        particleBuffer->Barrier(
-            cmd,
-            EPipelineStage::ComputeShader,
-            EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite
-        );
+        // Each iteration continues from the previous one. The graph orders only the first.
+        const SBarrier barrier{
+            .Resource = runtime->ParticleStateBuffer.get(),
+            .Before = EResourceAccess::ShaderWriteCompute,
+            .After = EResourceAccess::ShaderWriteCompute
+        };
+        auto needsBarrier = false;
 
         runtime->ConstraintPipeline->Bind(cmd);
 
-        for (const auto* instance : batch.Instances)
+        for (const auto& instance : batch.Instances)
         {
-            for (const auto& emitter : instance->Proxy->GetCompiledSystem().Emitters)
+            for (const auto& emitter : instance.Proxy->GetCompiledSystem().Emitters)
             {
                 if (emitter.ConstraintCount == 0 || emitter.MaxParticles == 0)
                     continue;
 
-                const auto& program = instance->Proxy->GetCompiledSystem().ModuleData;
+                const auto& program = instance.Proxy->GetCompiledSystem().ModuleData;
                 const auto& constraints = program.Constraints;
 
                 // A single module can fuse its iterations into one GPU dispatch.
@@ -1234,7 +1395,7 @@ namespace Elixir::Aether::Simulation
                     {
                         const auto& config = constraints[emitter.ConstraintOffset + index];
                         const SConstraintPushConstants pc{
-                            .ParticleOffset = instance->Allocation.Particles.Offset +
+                            .ParticleOffset = instance.Allocation.Particles.Offset +
                                 emitter.LocalParticleOffset,
                             .ParticleCount = emitter.MaxParticles,
                             .MaxPoints = config.MaxPoints,
@@ -1246,6 +1407,11 @@ namespace Elixir::Aether::Simulation
                             .DeltaSeconds = deltaSeconds,
                         };
 
+                        if (needsBarrier)
+                            cmd->Barrier(std::span(&barrier, 1));
+
+                        needsBarrier = true;
+
                         runtime->ConstraintShader->SetPushConstant(
                             cmd,
                             "pc",
@@ -1254,32 +1420,10 @@ namespace Elixir::Aether::Simulation
                         );
 
                         cmd->Dispatch((emitter.MaxParticles + UPDATE_GROUP_SIZE - 1) / UPDATE_GROUP_SIZE);
-
-                        particleBuffer->Barrier(
-                            cmd,
-                            EPipelineStage::ComputeShader,
-                            EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite
-                        );
                     }
                 }
             }
         }
-    }
-
-    void Simulator::PublishRenderBarrier(
-        const Ref<CommandBuffer>& cmd,
-        const EParticleStateLayout layout
-    ) const
-    {
-        const auto* runtime = FindParticleStateLayoutRuntime(layout);
-        EE_CORE_ASSERT(runtime, "Aether particle state layout runtime is missing.")
-        if (!runtime) return;
-
-        runtime->ParticleStateBuffer->Barrier(
-            cmd,
-            EPipelineStage::VertexShader | EPipelineStage::VertexInput,
-            EPipelineAccess::ShaderRead | EPipelineAccess::VertexAttributeRead
-        );
     }
 
     void Simulator::QueueRetirement(SSystemInstanceAllocation allocation)
@@ -1303,15 +1447,18 @@ namespace Elixir::Aether::Simulation
 
     void Simulator::BarrierSchedulingBuffers(const Ref<CommandBuffer>& cmd) const
     {
-        constexpr auto stage = EPipelineStage::ComputeShader;
-        constexpr auto access = EPipelineAccess::ShaderRead | EPipelineAccess::ShaderWrite;
+        constexpr auto access = EResourceAccess::ShaderWriteCompute;
 
-        m_EmitterStateBuffer->Barrier(cmd, stage, access);
-        m_SpawnRequestBuffer->Barrier(cmd, stage, access);
-        m_TriggerEventBuffers[0]->Barrier(cmd, stage, access);
-        m_TriggerEventBuffers[1]->Barrier(cmd, stage, access);
-        m_TriggerQueueStateBuffer->Barrier(cmd, stage, access);
-        m_SystemSchedulerStateBuffer->Barrier(cmd, stage, access);
+        const std::array<SBarrier, 6> barriers{{
+            { m_EmitterStateBuffer.get(), access, access },
+            { m_SpawnRequestBuffer.get(), access, access },
+            { m_TriggerEventBuffers[0].get(), access, access },
+            { m_TriggerEventBuffers[1].get(), access, access },
+            { m_TriggerQueueStateBuffer.get(), access, access },
+            { m_SystemSchedulerStateBuffer.get(), access, access }
+        }};
+
+        cmd->Barrier(barriers);
     }
 
     void Simulator::ClearParticleAllocation(const SSystemInstanceAllocation& allocation)
@@ -1325,5 +1472,22 @@ namespace Elixir::Aether::Simulation
             size_t(allocation.Particles.Offset) * layout->ParticleStateStride,
             allocation.Particles.Count * layout->ParticleStateStride
         );
+    }
+
+    bool Simulator::SSimulationBatch::HasConstraints() const
+    {
+        const auto isConstrained = [](const SCompiledEmitter& emitter)
+        {
+            return emitter.ConstraintCount != 0 && emitter.MaxParticles != 0;
+        };
+
+        for (const auto& instance : Instances)
+        {
+            const auto& emitters = instance.Proxy->GetCompiledSystem().Emitters;
+            const auto found = std::ranges::any_of(emitters, isConstrained);
+            if (found) return true;
+        }
+
+        return false;
     }
 }

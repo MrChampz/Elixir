@@ -1078,7 +1078,10 @@ Extent3D VFXPanel::GetPreviewExtent() const
             static_cast<uint32_t>(std::max(1.0f, std::ceil(m_PreviewRect.Size.y * scale))), 1};
 }
 
-void VFXPanel::Render(const Timestep frameTime, const Ref<Image>& sceneTarget)
+void VFXPanel::Render(
+    const Timestep frameTime,
+    Elixir::Renderer::RenderGraphBuilder& graphBuilder
+)
 {
     std::lock_guard lock(m_PreviewMutex);
     float seconds = 0.0f;
@@ -1097,8 +1100,8 @@ void VFXPanel::Render(const Timestep frameTime, const Ref<Image>& sceneTarget)
     if (m_Active && m_Instance && m_PreviewRect.Size.x > 0 && m_PreviewRect.Size.y > 0)
     {
         if (const auto replayTime = std::exchange(m_ReplayTime, std::nullopt))
-            m_Manager.Replay(m_Camera.GetCamera(), sceneTarget, *replayTime);
-        else m_Manager.Render(m_Camera.GetCamera(), sceneTarget);
+            m_Manager.Replay(graphBuilder, m_Camera.GetCamera(), *replayTime);
+        else m_Manager.AddPasses(graphBuilder, m_Camera.GetCamera());
     }
 }
 void VFXPanel::ProcessEvent(Event& event, const bool popupOpen)

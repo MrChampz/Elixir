@@ -50,9 +50,8 @@ namespace Elixir::Aether::Simulation
     /**
      * @brief Provides immutable particle render data for one simulated frame.
      *
-     * Simulator creates a RenderFrame after recording particle simulation work and
-     * the required compute-to-graphics barriers. Renderer consumes the frame while
-     * recording the corresponding graphics commands.
+     * Simulator creates a RenderFrame after adding the particle simulation to the
+     * render graph. Renderer consumes the frame to build the corresponding draws.
      *
      * The frame owns its render items and metadata. It also retains strong
      * references to the GPU buffers required by those items. It does not retain a

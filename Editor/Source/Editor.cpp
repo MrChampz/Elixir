@@ -314,7 +314,7 @@ void Editor::Render(
                 m_StrandScene.Renderer->Render(m_StrandScene.Mesh);
                 m_StrandScene.Renderer->EndFrame();
             }
-            m_StrandScene.Manager->Render(camera, m_StrandScene.HDRTarget);
+            m_StrandScene.Manager->AddPasses(graphBuilder, camera);
         }
         const auto sceneColor = graphBuilder.RegisterExternalImage(
             "Strand Scene Color",
@@ -339,7 +339,7 @@ void Editor::Render(
     {
         document.Materials->BeginFrame();
         if (document.Panel->IsActive()) m_GraphicsContext->Clear(document.HDRTarget);
-        document.Panel->Render(frameTime, document.HDRTarget);
+        document.Panel->Render(frameTime, graphBuilder);
         const auto sceneColor = graphBuilder.RegisterExternalImage(
             "Document Scene Color",
             document.HDRTarget

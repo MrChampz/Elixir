@@ -12,6 +12,13 @@ namespace Elixir::Vulkan
     {
         constexpr auto CONTEXT_NAME = "Graphics Queue";
 
+        /**
+         * Zones recorded in one frame, not counting the frame zone. Each one takes two of the
+         * queries that Tracy shares between frames: 4096 on macOS. Tracy aborts when they run
+         * out, and it can release them several frames later.
+         */
+        constexpr size_t MAX_ZONES_PER_FRAME = 384;
+
         /** Source location of the frame zone. Tracy keeps a pointer to it. */
         constexpr tracy::SourceLocationData FRAME_LOCATION{
             "Frame",
@@ -57,7 +64,12 @@ namespace Elixir::Vulkan
         VkDevice Device = VK_NULL_HANDLE;
         tracy::VkCtx* Context = nullptr;
         Scope<tracy::VkCtxScope> FrameZone;
+
+        /** Open zones. A zone over the frame limit is null, so EndZone still matches it. */
         std::vector<Scope<tracy::VkCtxScope>> Zones;
+
+        /** Zones opened since the frame began. */
+        size_t FrameZoneCount = 0;
     };
 
     VulkanProfiler::VulkanProfiler(
@@ -138,6 +150,7 @@ namespace Elixir::Vulkan
 
         EE_CORE_ASSERT(!m_State->FrameZone, "The previous GPU frame zone was not closed.")
 
+        m_State->FrameZoneCount = 0;
         m_State->Context->Collect(cmd);
         m_State->FrameZone = CreateScope<tracy::VkCtxScope>(
             m_State->Context,
@@ -156,6 +169,14 @@ namespace Elixir::Vulkan
     void VulkanProfiler::BeginZone(const VkCommandBuffer cmd, const std::string_view name)
     {
         if (!IsActive()) return;
+
+        if (m_State->FrameZoneCount >= MAX_ZONES_PER_FRAME)
+        {
+            m_State->Zones.push_back(nullptr);
+            return;
+        }
+
+        ++m_State->FrameZoneCount;
 
         const auto file = __FILE__;
         const auto function = "VulkanProfiler::BeginZone";

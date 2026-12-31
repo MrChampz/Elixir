@@ -60,7 +60,8 @@ namespace Elixir::Vulkan
         /**
          * @brief Open a GPU zone with a name chosen at run time.
          *
-         * Zones nest. Close each zone with EndZone, in reverse order.
+         * Zones nest. Close each zone with EndZone, in reverse order. The number of zones in
+         * a frame is limited, and the profiler does not show those over the limit.
          *
          * @param cmd Primary command buffer that records the zone.
          * @param name Zone name. The profiler copies it.
