@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <Graphics/Vulkan/VulkanDescriptorPool.h>
 #include <Graphics/Vulkan/VulkanShader.h>
+#include "HostReadback.h"
 #include "RenderGraphFrame.h"
 #include "ValidationErrors.h"
 #include "VulkanTestContext.h"
@@ -17,6 +18,8 @@
 #include <Engine/Aether/Simulation/Simulator.h>
 #include <Engine/Aether/System.h>
 #include <Engine/Aether/Modules/KillOutsideBounds.h>
+#include <Engine/Aether/Modules/SetLifetime.h>
+#include <Engine/Aether/Modules/SetSize.h>
 #include <Engine/Aether/Modules/SizeOverLife.h>
 #include <Engine/Aether/Modules/CurlNoiseForce.h>
 #include <Engine/Aether/Modules/ApplyGravity.h>
@@ -31,6 +34,7 @@
 #include <filesystem>
 #include <limits>
 #include <Graphics/Vulkan/VulkanBuffer.h>
+#include <Graphics/Vulkan/VulkanImage.h>
 
 
 
@@ -202,6 +206,50 @@ namespace
         using Manager::Manager;
         using Manager::AddStepPasses;
     };
+
+    /**
+     * @brief Copies the center pixel of an image to the CPU.
+     * @param context Graphics context that owns the image.
+     * @param image Image with four bytes per pixel and TransferSrc usage.
+     * @return The bytes of the pixel.
+     */
+    std::array<uint8_t, 4> ReadCenterPixel(
+        const VulkanGraphicsContext* context,
+        const Ref<Image>& image
+    )
+    {
+        std::array<uint8_t, 4> pixel{};
+        auto info = StagingBuffer::CreateBufferInfo(sizeof(pixel), nullptr);
+        info.Usage = EBufferUsage::TransferDst;
+        const Ref<StagingBuffer> readback = CreateRef<VulkanStagingBuffer>(context, info);
+
+        const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& cmd)
+        {
+            const auto layout = image->GetLayout();
+            const auto extent = image->GetExtent();
+            image->Transition(cmd, EImageLayout::TransferSrc);
+
+            VkBufferImageCopy region{};
+            region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+            region.imageOffset = { (int32_t)extent.Width / 2, (int32_t)extent.Height / 2, 0 };
+            region.imageExtent = { 1, 1, 1 };
+            vkCmdCopyImageToBuffer(
+                static_cast<VulkanCommandBuffer*>(cmd.get())->GetVulkanCommandBuffer(),
+                TryToGetVulkanImageHandle(image.get()),
+                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                static_cast<const VulkanStagingBuffer*>(readback.get())->GetVulkanBuffer(),
+                1,
+                &region
+            );
+            MakeCopiesVisibleToHost(cmd);
+            image->Transition(cmd, layout);
+        });
+        EXPECT_TRUE(uploaded);
+
+        std::memcpy(pixel.data(), readback->Map(), sizeof(pixel));
+        readback->Unmap();
+        return pixel;
+    }
 }
 
 TEST(VulkanShaderTest, AetherStepsShareOneGraphWithTheirDraws)
@@ -255,6 +303,73 @@ TEST(VulkanShaderTest, AetherStepsShareOneGraphWithTheirDraws)
     // The synchronization validation, when enabled, also checks the barriers of the graph.
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
     EXPECT_TRUE(manager.Remove(instance));
+}
+
+TEST(VulkanShaderTest, AetherStepsUseTheirOwnDurationOnTheGPU)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+    ShaderLoader loader(context);
+    PerspectiveCamera camera(45, 1, 0.01f, 100);
+    camera.SetPosition({ 0, 0, 3 });
+
+    const auto renderCenter = [&](const uint32_t particleCount, const float lifetime)
+    {
+        Materials::MaterialRegistry registry;
+        Materials::MaterialSystem materials(context, {}, &loader);
+        SteppedManager manager(context, &loader, registry, materials);
+        const auto system = CreateRef<Aether::System>("Unequal steps");
+        auto& emitter = system->AddEmitter("Particles", 1, 0);
+        emitter.SetBurst(particleCount, 0);
+        emitter.AddModule(CreateScope<Aether::Modules::SetLifetime>(lifetime, lifetime));
+        emitter.AddModule(CreateScope<Aether::Modules::SetSize>(1.0f, 1.0f));
+        const auto instance = system->CreateInstance();
+        EXPECT_TRUE(manager.Add(instance));
+
+        // Repeating any of these durations three times does not add up to 0.875 seconds.
+        const std::array steps{ 0.25f, 0.5f, 0.125f };
+        context->RenderFrame([&]
+        {
+            materials.BeginFrame();
+            manager.BeginFrame(Timestep(0.0f));
+            RecordRenderGraph(
+                context,
+                context->GetRenderTarget(),
+                [&](auto& graphBuilder, const auto target)
+                {
+                    const auto depth = graphBuilder.RegisterExternalImage(
+                        "Scene Depth",
+                        context->GetDepthStencilRenderTarget(),
+                        Renderer::ERGInitialContents::None
+                    );
+                    // The target keeps the image of the previous frame otherwise.
+                    graphBuilder.AddPass(
+                        "Clear",
+                        {
+                            .RenderTarget = Renderer::SRGRenderTarget{
+                                target,
+                                ELoadAction::Clear,
+                                glm::vec4(0.0f, 0.0f, 1.0f, 1.0f)
+                            }
+                        },
+                        [](const Renderer::RenderGraphPassContext&) {}
+                    );
+                    manager.AddStepPasses(graphBuilder, camera, steps, 0.0f);
+                    materials.AddPasses(graphBuilder, target, depth);
+                }
+            );
+        });
+        EXPECT_TRUE(context->RunRenderTaskAndWait([] {}));
+        context->WaitDeviceIdle();
+        EXPECT_TRUE(manager.Remove(instance));
+
+        return ReadCenterPixel(context, context->GetRenderTarget());
+    };
+
+    const auto background = renderCenter(0, 1.0f);
+    EXPECT_NE(renderCenter(1, 0.89f), background) << "The particle must still be alive.";
+    EXPECT_EQ(renderCenter(1, 0.86f), background) << "The particle must have expired.";
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
 }
 
 TEST(VulkanShaderTest, ConsecutiveLongReplaysStayWithinTheProfilerLimits)
