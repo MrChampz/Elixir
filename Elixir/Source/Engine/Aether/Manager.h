@@ -7,7 +7,6 @@ namespace Elixir
 {
     class Camera;
     class GraphicsContext;
-    class Image;
     class ShaderLoader;
     class Timestep;
 
@@ -22,6 +21,8 @@ namespace Elixir
             class RenderContext;
         }
     }
+
+    namespace Renderer { class RenderGraphBuilder; }
 
     namespace Aether
     {
@@ -67,7 +68,7 @@ namespace Elixir::Aether
      * this manager.
      *
      * @thread_safety Instance registration and frame-submission publication are
-     * synchronized. Call BeginFrame() and Render() from the render-frame path.
+     * synchronized. Call BeginFrame() and AddPasses() from the render-frame path.
      */
     class ELIXIR_API Manager
     {
@@ -165,16 +166,22 @@ namespace Elixir::Aether
         void BeginFrame(const Timestep& timestep);
 
         /**
-         * @brief Simulates and renders the latest published submission.
+         * @brief Adds the simulation of the latest published submission and submits its draws.
          *
-         * The method does nothing when no submission is available.
+         * The method does nothing when no submission is available. MaterialSystem renders
+         * the draws, so call MaterialSystem::AddPasses() afterwards on the same graph.
          *
+         * @param graphBuilder Graph that receives the simulation passes.
          * @param camera Camera used to render particle geometry.
-         * @param sceneTarget Color target that receives particle geometry.
          *
-         * @note Call this method from the render-frame path after BeginFrame().
+         * @pre BeginFrame() was called for the current frame.
+         * @pre The graph has no passes of this manager yet.
+         * @pre The manager stays alive until the graph executes.
          */
-        void Render(const Camera& camera, const Ref<Image>& sceneTarget);
+        void AddPasses(
+            Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+            const Camera& camera
+        );
 
         /**
          * @brief Returns statistics from the most recent particle simulation.
@@ -192,19 +199,20 @@ namespace Elixir::Aether
 
     protected:
         /**
-         * @brief Simulates ordered steps and renders only their final result.
+         * @brief Adds ordered simulation steps and submits draws only for their final result.
+         * @param graphBuilder Graph that receives the simulation passes.
          * @param camera Camera used to prepare the final particle rendering.
-         * @param sceneTarget Valid color target that defines the render area.
          * @param steps Finite, nonnegative step durations in seconds, in execution order.
          * An empty span uses the current frame timestep.
          * @param initialTime Finite, nonnegative time before the first explicit step.
          * Measured in seconds and ignored when steps is empty.
          * @pre BeginFrame() was called once for the current graphics frame.
-         * @pre sceneTarget is a valid color target.
+         * @pre The graph has no passes of this manager yet.
+         * @pre The manager stays alive until the graph executes.
          */
-        void RenderSteps(
+        void AddStepPasses(
+            Elixir::Renderer::RenderGraphBuilder& graphBuilder,
             const Camera& camera,
-            const Ref<Image>& sceneTarget,
             std::span<const float> steps,
             float initialTime
         );
@@ -224,7 +232,5 @@ namespace Elixir::Aether
         MaterialSystem& m_MaterialSystem;
 
         SystemInstanceRetirementQueue m_PendingRetirements;
-
-        const GraphicsContext* m_GraphicsContext = nullptr;
     };
 }

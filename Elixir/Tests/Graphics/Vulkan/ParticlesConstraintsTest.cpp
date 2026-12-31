@@ -1,11 +1,13 @@
 #include <gtest/gtest.h>
 
+#include "ValidationErrors.h"
 #include "VulkanTestContext.h"
 #include "../../Engine/Aether/TestInstanceRegistry.h"
 #include <Engine/Aether/Effect/Effect.h>
 #include <Engine/Aether/Rendering/FrameSubmission.h>
 #include <Engine/Aether/Simulation/Simulator.h>
 #include <Engine/Graphics/Shader/ShaderLoader.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
 #include <Graphics/Vulkan/VulkanCommandBuffer.h>
 #include <Graphics/Vulkan/VulkanShader.h>
 #include <Graphics/Vulkan/VulkanBuffer.h>
@@ -372,8 +374,13 @@ TEST(ParticlesConstraintsTest, SolverAlternatesModulesForRibbonAndStrandEmitters
     const Ref<StagingBuffer> readback = CreateRef<VulkanStagingBuffer>(context, info);
     const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& command)
     {
-        const auto frame = simulator.Simulate(submission, command);
+        Elixir::Renderer::RenderGraphBuilder graphBuilder(*context);
+        const auto frame = simulator.AddPasses(graphBuilder, submission);
         ASSERT_TRUE(frame);
+        const auto graph = std::move(graphBuilder).Build();
+        ASSERT_TRUE(graph);
+        graph->Execute(command);
+
         ASSERT_EQ(frame->GetItems().size(), 2u);
         ASSERT_EQ(frame->GetResources().size(), 1u);
         const auto& particles = frame->GetResources()[0].ParticleStateBuffer;
@@ -406,6 +413,7 @@ TEST(ParticlesConstraintsTest, SolverAlternatesModulesForRibbonAndStrandEmitters
 TEST(ParticlesConstraintsTest, SimulatorUploadsDelayedBurstAndLifetimeFieldsAtShaderOffsets)
 {
     const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
     ShaderLoader loader(context);
     std::string error;
     const auto system = Aether::Effect::ParseEffect(
@@ -436,8 +444,13 @@ TEST(ParticlesConstraintsTest, SimulatorUploadsDelayedBurstAndLifetimeFieldsAtSh
         simulator.BeginFrame(Timestep(steps[step]));
         const auto uploaded = context->Upload([&](const Ref<CommandBuffer>& command)
         {
-            const auto frame = simulator.Simulate(submission, command);
+            Elixir::Renderer::RenderGraphBuilder graphBuilder(*context);
+            const auto frame = simulator.AddPasses(graphBuilder, submission);
             ASSERT_TRUE(frame);
+            const auto graph = std::move(graphBuilder).Build();
+            ASSERT_TRUE(graph);
+            graph->Execute(command);
+
             ASSERT_EQ(frame->GetItems().size(), 1u);
             ASSERT_EQ(frame->GetResources().size(), 1u);
             const auto& buffer = frame->GetResources()[0].ParticleStateBuffer;
@@ -457,4 +470,7 @@ TEST(ParticlesConstraintsTest, SimulatorUploadsDelayedBurstAndLifetimeFieldsAtSh
             if (particle.Metadata.w > 0) ++alive;
         EXPECT_EQ(alive, expectedAlive[step]) << "simulation step " << step;
     }
+
+    // The synchronization validation, when enabled, also checks the barriers of the graph.
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
 }

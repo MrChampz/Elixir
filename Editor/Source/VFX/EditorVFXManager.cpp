@@ -4,8 +4,11 @@
 #include <cmath>
 #include <vector>
 
-void EditorVFXManager::Replay(const Elixir::Camera& camera,
-    const Elixir::Ref<Elixir::Image>& sceneTarget, const float targetSeconds)
+void EditorVFXManager::Replay(
+    Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+    const Elixir::Camera& camera,
+    const float targetSeconds
+)
 {
     if (!std::isfinite(targetSeconds) || targetSeconds < 0 || targetSeconds > 5)
     {
@@ -20,5 +23,5 @@ void EditorVFXManager::Replay(const Elixir::Camera& camera,
     if (remainder > 0.000001f) steps.push_back(remainder);
     if (steps.empty()) steps.push_back(0);
 
-    RenderSteps(camera, sceneTarget, steps, 0);
+    AddStepPasses(graphBuilder, camera, steps, 0);
 }

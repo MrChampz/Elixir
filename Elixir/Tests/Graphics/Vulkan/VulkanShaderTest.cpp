@@ -2,6 +2,7 @@
 #include <Graphics/Vulkan/VulkanDescriptorPool.h>
 #include <Graphics/Vulkan/VulkanShader.h>
 #include "RenderGraphFrame.h"
+#include "ValidationErrors.h"
 #include "VulkanTestContext.h"
 #include <cstring>
 #include <Engine/Graphics/CommandBuffer.h>
@@ -167,7 +168,6 @@ TEST(VulkanShaderTest, StrandEffectSimulatesAndRecordsTubeDrawsThroughAether)
         {
             materials.BeginFrame();
             manager.BeginFrame(Timestep(1.0f / 30));
-            manager.Render(camera, context->GetRenderTarget());
             RecordRenderGraph(
                 context,
                 context->GetRenderTarget(),
@@ -178,6 +178,7 @@ TEST(VulkanShaderTest, StrandEffectSimulatesAndRecordsTubeDrawsThroughAether)
                         context->GetDepthStencilRenderTarget(),
                         Renderer::ERGInitialContents::None
                     );
+                    manager.AddPasses(graphBuilder, camera);
                     materials.AddPasses(graphBuilder, target, depth);
                 }
             );
@@ -189,6 +190,118 @@ TEST(VulkanShaderTest, StrandEffectSimulatesAndRecordsTubeDrawsThroughAether)
     EXPECT_EQ(result.DrawCount, 1u);
     EXPECT_EQ(result.MaterialCount, 1u);
     EXPECT_EQ(manager.GetLastSimulationMetrics().SubmittedEmitterCount, 1u);
+    EXPECT_TRUE(manager.Remove(instance));
+}
+
+namespace
+{
+    /** Gives tests access to the steps that the Editor uses to rebuild a preview. */
+    class SteppedManager final : public Aether::Manager
+    {
+    public:
+        using Manager::Manager;
+        using Manager::AddStepPasses;
+    };
+}
+
+TEST(VulkanShaderTest, AetherStepsShareOneGraphWithTheirDraws)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+    ShaderLoader loader(context);
+    Materials::MaterialRegistry registry;
+    Materials::MaterialSystem materials(context, {}, &loader);
+    SteppedManager manager(context, &loader, registry, materials);
+    const auto system = CreateRef<Aether::System>("Stepped strand");
+    auto& emitter = system->AddEmitter("Particles", 2, 0);
+    emitter.SetRenderMode(Aether::Core::EParticleRenderMode::Strand);
+    emitter.SetBurst(2, 0);
+    const auto instance = system->CreateInstance();
+    ASSERT_TRUE(manager.Add(instance));
+    PerspectiveCamera camera(45, 1, 0.01f, 100);
+    const std::array steps{ 0.25f, 0.5f, 0.125f };
+    Materials::Rendering::SRenderResult result;
+    context->RenderFrame([&]
+    {
+        materials.BeginFrame();
+        manager.BeginFrame(Timestep(0.0f));
+        RecordRenderGraph(
+            context,
+            context->GetRenderTarget(),
+            [&](auto& graphBuilder, const auto target)
+            {
+                const auto depth = graphBuilder.RegisterExternalImage(
+                    "Scene Depth",
+                    context->GetDepthStencilRenderTarget(),
+                    Renderer::ERGInitialContents::None
+                );
+                manager.AddStepPasses(graphBuilder, camera, steps, 1.0f);
+                materials.AddPasses(graphBuilder, target, depth);
+            }
+        );
+        result = materials.GetLastRenderResult();
+    });
+    ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));
+    context->WaitDeviceIdle();
+
+    EXPECT_EQ(result.DrawCount, 1u);
+    const auto& metrics = manager.GetLastSimulationMetrics();
+    EXPECT_EQ(metrics.SimulationBatchCount, 1u);
+    EXPECT_EQ(metrics.ScheduledEmitterCount, 3u);
+    EXPECT_EQ(metrics.SpawnDispatchCount, 3u);
+    EXPECT_FLOAT_EQ(metrics.DeltaTimeSeconds, 0.125f);
+    EXPECT_FLOAT_EQ(metrics.ElapsedTimeSeconds, 1.875f);
+
+    // The synchronization validation, when enabled, also checks the barriers of the graph.
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+    EXPECT_TRUE(manager.Remove(instance));
+}
+
+TEST(VulkanShaderTest, ConsecutiveLongReplaysStayWithinTheProfilerLimits)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+    ShaderLoader loader(context);
+    Materials::MaterialRegistry registry;
+    Materials::MaterialSystem materials(context, {}, &loader);
+    SteppedManager manager(context, &loader, registry, materials);
+    const auto system = CreateRef<Aether::System>("Long replay");
+    auto& emitter = system->AddEmitter("Particles", 2, 0);
+    emitter.SetRenderMode(Aether::Core::EParticleRenderMode::Strand);
+    emitter.SetBurst(2, 0);
+    const auto instance = system->CreateInstance();
+    ASSERT_TRUE(manager.Add(instance));
+    PerspectiveCamera camera(45, 1, 0.01f, 100);
+
+    // The Editor replays up to five seconds in one frame, every frame while the user seeks.
+    const std::vector<float> steps(300, 1.0f / 60);
+    for (int frame = 0; frame < 8; ++frame)
+    {
+        context->RenderFrame([&]
+        {
+            materials.BeginFrame();
+            manager.BeginFrame(Timestep(0.0f));
+            RecordRenderGraph(
+                context,
+                context->GetRenderTarget(),
+                [&](auto& graphBuilder, const auto target)
+                {
+                    const auto depth = graphBuilder.RegisterExternalImage(
+                        "Scene Depth",
+                        context->GetDepthStencilRenderTarget(),
+                        Renderer::ERGInitialContents::None
+                    );
+                    manager.AddStepPasses(graphBuilder, camera, steps, 0.0f);
+                    materials.AddPasses(graphBuilder, target, depth);
+                }
+            );
+        });
+        ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));
+    }
+    context->WaitDeviceIdle();
+
+    EXPECT_EQ(manager.GetLastSimulationMetrics().SpawnDispatchCount, 300u);
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
     EXPECT_TRUE(manager.Remove(instance));
 }
 
@@ -217,7 +330,6 @@ TEST(VulkanShaderTest, StrandSamplesCompileAndRenderWithMovingRoots)
             {
                 materials.BeginFrame();
                 manager.BeginFrame(Timestep(0.1f));
-                manager.Render(camera, context->GetRenderTarget());
                 RecordRenderGraph(
                     context,
                     context->GetRenderTarget(),
@@ -228,6 +340,7 @@ TEST(VulkanShaderTest, StrandSamplesCompileAndRenderWithMovingRoots)
                             context->GetDepthStencilRenderTarget(),
                             Renderer::ERGInitialContents::None
                         );
+                        manager.AddPasses(graphBuilder, camera);
                         materials.AddPasses(graphBuilder, target, depth);
                     }
                 );
@@ -574,15 +687,14 @@ TEST(VulkanShaderTest, MissingSimulationShadersStopInitialization)
         "ParticlesConstraints"
     };
     const Aether::Rendering::FrameSubmission submission;
-    const auto command = context->GetSecondaryCommandBuffer();
-    ASSERT_TRUE(command);
     for (const auto name : shaders)
     {
         SCOPED_TRACE(name);
         {
             Aether::Simulation::Simulator simulator(context, &loader);
             simulator.BeginFrame(Timestep(0.016f));
-            EXPECT_FALSE(simulator.Simulate(submission, command));
+            Elixir::Renderer::RenderGraphBuilder graphBuilder(*context);
+            EXPECT_FALSE(simulator.AddPasses(graphBuilder, submission));
         }
         directory.CopyComputeShader(name);
     }
@@ -785,7 +897,6 @@ TEST(VulkanShaderTest, StrandRendererUsesDefaultsWithoutAuthoredRenderConfig)
     {
         materials.BeginFrame();
         manager.BeginFrame(Timestep(1.0f / 60));
-        manager.Render(camera, context->GetRenderTarget());
         RecordRenderGraph(
             context,
             context->GetRenderTarget(),
@@ -796,6 +907,7 @@ TEST(VulkanShaderTest, StrandRendererUsesDefaultsWithoutAuthoredRenderConfig)
                     context->GetDepthStencilRenderTarget(),
                     Renderer::ERGInitialContents::None
                 );
+                manager.AddPasses(graphBuilder, camera);
                 materials.AddPasses(graphBuilder, target, depth);
             }
         );
@@ -1007,7 +1119,6 @@ TEST(VulkanShaderTest, MigratedEffectsRenderAdditiveAndRefractiveMaterialsThroug
             {
                 materials.BeginFrame();
                 manager.BeginFrame(Timestep(1.0f / 30));
-                manager.Render(camera, context->GetRenderTarget());
                 RecordRenderGraph(
                     context,
                     context->GetRenderTarget(),
@@ -1018,6 +1129,7 @@ TEST(VulkanShaderTest, MigratedEffectsRenderAdditiveAndRefractiveMaterialsThroug
                             context->GetDepthStencilRenderTarget(),
                             Renderer::ERGInitialContents::None
                         );
+                        manager.AddPasses(graphBuilder, camera);
                         materials.AddPasses(graphBuilder, target, depth);
                     }
                 );

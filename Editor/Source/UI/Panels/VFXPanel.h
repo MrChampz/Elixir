@@ -27,8 +27,12 @@ public:
     void OnUpdate(Timestep frameTime) override;
     /** @brief Suspends preview simulation when another tab becomes active. */
     void OnActivated(bool active) override;
-    /** @brief Simulates the preview on the rendering thread. */
-    void Render(Timestep frameTime, const Ref<Image>& sceneTarget);
+    /**
+     * @brief Simulates the preview on the rendering thread.
+     * @param frameTime Time elapsed since the previous frame.
+     * @param graphBuilder Graph of the frame that receives the simulation passes.
+     */
+    void Render(Timestep frameTime, Elixir::Renderer::RenderGraphBuilder& graphBuilder);
     /** @brief Displays the document's tone-mapped preview image. */
     void SetPreviewImage(const Ref<Image>& image);
     /** @brief Returns physical pixel dimensions, or zero width and height before layout. */

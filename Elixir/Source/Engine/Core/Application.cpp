@@ -273,9 +273,6 @@ namespace Elixir
             return;
         }
 
-        // The passes read the results of the simulation commands.
-        m_GraphicsContext->ExecuteSecondaryCommandBuffers();
-
         const auto cmd = m_GraphicsContext->GetFrameCommandBuffer();
         if (!cmd) return;
 
