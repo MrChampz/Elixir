@@ -57,9 +57,9 @@ namespace Elixir::Renderer
          * The declared accesses are already synchronized with earlier passes. Do not end or
          * submit the command buffer.
          *
-         * A pass with render targets is already rendering to them: only bind and draw. Any
-         * other pass can record barriers between its own commands, and must end any
-         * rendering that it begins.
+         * A pass with render targets or a depth-stencil target is already rendering to them:
+         * only bind and draw. Any other pass can record barriers between its own commands,
+         * and must end any rendering that it begins.
          *
          * @return The command buffer, which is never null.
          */
@@ -246,7 +246,7 @@ namespace Elixir::Renderer
         /**
          * @brief Begins rendering to the targets of a pass, over the whole images.
          * @param cmd Command buffer that records the pass.
-         * @param pass Pass that declares render targets.
+         * @param pass Pass that declares render targets, a depth-stencil target, or both.
          * @return False after logging an error when a target has no storage.
          */
         bool BeginRendering(CommandBuffer& cmd, const SRGPass& pass) const;

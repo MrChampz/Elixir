@@ -131,10 +131,11 @@ namespace Elixir::Renderer
                 return false;
             }
 
-            if (depth && targets.empty())
+            const auto readsDepth = depth && depth->Access == EDepthStencilAccess::Read;
+            if (readsDepth && depth->LoadAction != ELoadAction::Load)
             {
                 EE_CORE_ERROR(
-                    "Render graph: Pass '{}' has a depth-stencil target but no render target.",
+                    "Render graph: Pass '{}' must load its read-only depth-stencil target.",
                     pass
                 )
                 return false;
@@ -175,11 +176,17 @@ namespace Elixir::Renderer
                     return false;
                 }
 
-                if (isRenderTarget(access.Image) ||
-                    (depth && depth->Image.Index == access.Image.Index))
+                const auto isDepth = depth && depth->Image.Index == access.Image.Index;
+
+                // Shaders can sample the depth that the pass only tests.
+                const auto samplesReadOnlyDepth = isDepth && readsDepth &&
+                    access.Access == EResourceAccess::ShaderReadGraphics;
+
+                if (isRenderTarget(access.Image) || (isDepth && !samplesReadOnlyDepth))
                 {
                     EE_CORE_ERROR(
-                        "Render graph: Pass '{}' also declares a target as an image access.",
+                        "Render graph: Pass '{}' also declares a target as an image access. "
+                        "Only graphics shaders can read a target, when it is read-only depth.",
                         pass
                     )
                     return false;
@@ -187,6 +194,32 @@ namespace Elixir::Renderer
             }
 
             return true;
+        }
+
+        /**
+         * @brief Returns the target whose size every other target of a pass must have.
+         * @param parameters Resources used by the pass.
+         * @return The first render target, else the depth-stencil target, else no image.
+         */
+        SRGImageHandle GetReferenceTarget(const SRGPassParameters& parameters)
+        {
+            if (!parameters.RenderTargets.empty())
+                return parameters.RenderTargets.front().Image;
+
+            return parameters.DepthStencil
+                ? parameters.DepthStencil->Image
+                : SRGImageHandle{};
+        }
+
+        /**
+         * @brief Returns the access that a pass makes to its depth-stencil target.
+         * @param target Depth-stencil target of the pass.
+         */
+        EResourceAccess GetDepthStencilAccess(const SRGDepthStencil& target)
+        {
+            return target.Access == EDepthStencilAccess::Read
+                ? EResourceAccess::DepthStencilRead
+                : EResourceAccess::DepthStencilWrite;
         }
 
         /**
@@ -635,6 +668,8 @@ namespace Elixir::Renderer
             }
         }
 
+        const auto referenceTarget = GetReferenceTarget(parameters);
+
         for (const auto& target : parameters.RenderTargets)
         {
             const auto& resource = m_Resources.Entries[target.Image.Index];
@@ -652,7 +687,7 @@ namespace Elixir::Renderer
                 name,
                 resource.Name,
                 GetImageInfo(target.Image)->Extent,
-                GetImageInfo(parameters.RenderTargets.front().Image)->Extent
+                GetImageInfo(referenceTarget)->Extent
             ))
             {
                 m_Failed = true;
@@ -677,7 +712,7 @@ namespace Elixir::Renderer
                 name,
                 depth.Name,
                 GetImageInfo(parameters.DepthStencil->Image)->Extent,
-                GetImageInfo(parameters.RenderTargets.front().Image)->Extent
+                GetImageInfo(referenceTarget)->Extent
             ))
             {
                 m_Failed = true;
@@ -794,22 +829,23 @@ namespace Elixir::Renderer
                     return std::nullopt;
             }
 
-            const auto recordTarget = [&](const auto& target)
+            const auto recordTarget = [&](const auto& target, const bool writes)
             {
                 const auto prior = target.LoadAction == ELoadAction::Load
                     ? EPriorContents::Required
                     : EPriorContents::Discarded;
-                return recordAccess(target.Image.Index, true, prior);
+                return recordAccess(target.Image.Index, writes, prior);
             };
 
             for (const auto& target : pass.Parameters.RenderTargets)
             {
-                if (!recordTarget(target))
+                if (!recordTarget(target, true))
                     return std::nullopt;
             }
 
             const auto& depth = pass.Parameters.DepthStencil;
-            if (depth && !recordTarget(*depth))
+            const auto writesDepth = depth && depth->Access == EDepthStencilAccess::Write;
+            if (depth && !recordTarget(*depth, writesDepth))
                 return std::nullopt;
 
             RemoveDuplicates(pass.Dependencies);
@@ -987,7 +1023,7 @@ namespace Elixir::Renderer
                 planAccess(index, target.Image, EResourceAccess::RenderTarget);
 
             if (const auto& target = pass.Parameters.DepthStencil)
-                planAccess(index, target->Image, EResourceAccess::DepthStencilWrite);
+                planAccess(index, target->Image, GetDepthStencilAccess(*target));
         }
     }
 

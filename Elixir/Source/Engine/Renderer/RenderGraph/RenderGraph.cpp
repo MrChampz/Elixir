@@ -89,13 +89,14 @@ namespace Elixir::Renderer
 
         RecordBarriers(*cmd, pass);
 
-        const auto hasRenderTargets = !pass.Parameters.RenderTargets.empty();
-        if (hasRenderTargets && !BeginRendering(*cmd, pass))
+        const auto& parameters = pass.Parameters;
+        const auto renders = !parameters.RenderTargets.empty() || parameters.DepthStencil;
+        if (renders && !BeginRendering(*cmd, pass))
             return;
 
         pass.Execute(RenderGraphPassContext(*this, pass, cmd));
 
-        if (hasRenderTargets)
+        if (renders)
             cmd->EndRendering();
     }
 
@@ -145,10 +146,6 @@ namespace Elixir::Renderer
             info.RenderTargets.push_back({ resource->Image, loadAction, clearColor });
         }
 
-        // The targets of a pass have the same size.
-        const Extent2D extent = info.RenderTargets.front().Image->GetExtent();
-        info.RenderArea = extent;
-
         if (const auto& target = pass.Parameters.DepthStencil)
         {
             const auto* depth = m_Resources.Find(target->Image);
@@ -164,7 +161,15 @@ namespace Elixir::Renderer
             info.DepthStencil = depth->Image;
             info.DepthLoadAction = target->LoadAction;
             info.ClearDepth = target->ClearDepth;
+            info.DepthStencilAccess = target->Access;
         }
+
+        // The targets of a pass have the same size.
+        const auto& reference = info.RenderTargets.empty()
+            ? info.DepthStencil
+            : info.RenderTargets.front().Image;
+        const Extent2D extent = reference->GetExtent();
+        info.RenderArea = extent;
 
         cmd.BeginRendering(info);
         cmd.SetViewports({{

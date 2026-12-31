@@ -68,7 +68,8 @@ namespace Elixir::Renderer
      * @brief Declares how a pass uses an image of the graph.
      *
      * Declare the images that receive color output as SRGPassParameters::RenderTargets and the
-     * image used for depth testing as SRGPassParameters::DepthStencil.
+     * image used for depth testing as SRGPassParameters::DepthStencil. If that depth is
+     * read-only and the pass also samples it, declare it here too, with ShaderReadGraphics.
      */
     struct SRGImageAccess
     {
@@ -120,12 +121,22 @@ namespace Elixir::Renderer
 
         /** Depth used only by ELoadAction::Clear, which also clears stencil to zero. */
         float ClearDepth = 1.0f;
+
+        /**
+         * What the pass can do with depth and stencil. With EDepthStencilAccess::Read, it can
+         * also sample the image, and does not wait for other passes that only read it.
+         */
+        EDepthStencilAccess Access = EDepthStencilAccess::Write;
     };
 
-    /** @brief Lists every graph resource used by a pass, once per resource. */
+    /**
+     * @brief Lists every graph resource used by a pass.
+     *
+     * List each resource once. Only a read-only DepthStencil can also be in Images.
+     */
     struct SRGPassParameters
     {
-        /** Images that the pass uses other than as RenderTargets or DepthStencil. */
+        /** Images that the pass uses in shaders or copies. */
         std::vector<SRGImageAccess> Images;
 
         /** Buffers that the pass uses. */
@@ -136,13 +147,15 @@ namespace Elixir::Renderer
          * shader writes SV_Target0 to the first, SV_Target1 to the second, and so on.
          *
          * The graph begins rendering to them before the callback, with a viewport and scissor
-         * that cover the images, and ends rendering afterwards.
+         * that cover the images, and ends rendering afterwards. It does the same for a pass
+         * that only has a DepthStencil.
          */
         std::vector<SRGRenderTarget> RenderTargets;
 
         /**
-         * Optional depth and stencil of the rendering that RenderTargets begins. Requires a
-         * render target. The graph treats it as written, even if the pass only tests it.
+         * Optional depth and stencil, with the size of the render targets. Without render
+         * targets, the pass only renders depth, as shadow maps do. The graph treats it as
+         * written unless it is read-only.
          */
         std::optional<SRGDepthStencil> DepthStencil;
     };

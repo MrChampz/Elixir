@@ -321,11 +321,25 @@ namespace Elixir
         glm::vec4 ClearColor{ 0.0f };
     };
 
+    /** @brief Describes what rendering can do with its depth-stencil target. */
+    enum class EDepthStencilAccess : uint8_t
+    {
+        /** Draws can test and write depth and stencil. */
+        Write,
+
+        /**
+         * Draws only test depth and stencil, so shaders can sample them meanwhile. Requires
+         * ELoadAction::Load, and pipelines that write neither.
+         */
+        Read
+    };
+
     struct SRenderingInfo
     {
         /**
          * Images receiving color output, at most MAX_RENDER_TARGETS. The pixel shader writes
-         * SV_Target0 to the first, SV_Target1 to the second, and so on.
+         * SV_Target0 to the first, SV_Target1 to the second, and so on. Can be empty when
+         * DepthStencil is set.
          */
         std::vector<SRenderTarget> RenderTargets;
 
@@ -334,6 +348,9 @@ namespace Elixir
 
         /** What happens to the existing depth and stencil. Ignored without a target. */
         ELoadAction DepthLoadAction = ELoadAction::Clear;
+
+        /** What draws can do with depth and stencil. Ignored without a target. */
+        EDepthStencilAccess DepthStencilAccess = EDepthStencilAccess::Write;
 
         /** Depth used only by ELoadAction::Clear, which also clears stencil to zero. */
         float ClearDepth = 1.0f;
