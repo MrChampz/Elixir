@@ -142,13 +142,24 @@ TEST(ParticleMaterialsTest, AdditiveBlendPreservesBackgroundAndAlpha)
 {
     PipelineBuilder builder;
     builder.EnableAdditiveBlending();
+    builder.AddRenderTarget({ .Format = EImageFormat::R8G8B8A8_UNORM });
+    builder.AddRenderTarget({ .Format = EImageFormat::R16G16B16A16_SFLOAT });
     const auto info = builder.GetCreateInfo();
-    const auto& blend = info.ColorBlend.RenderTargets.front();
-    EXPECT_TRUE(blend.BlendEnable);
-    EXPECT_EQ(blend.SrcColorBlendFactor, EBlendFactor::SrcAlpha);
-    EXPECT_EQ(blend.DstColorBlendFactor, EBlendFactor::One);
-    EXPECT_EQ(blend.SrcAlphaBlendFactor, EBlendFactor::Zero);
-    EXPECT_EQ(blend.DstAlphaBlendFactor, EBlendFactor::One);
+
+    ASSERT_EQ(info.RenderTargets.size(), 2u);
+    EXPECT_EQ(info.RenderTargets[0].Format, EImageFormat::R8G8B8A8_UNORM);
+    EXPECT_EQ(info.RenderTargets[1].Format, EImageFormat::R16G16B16A16_SFLOAT);
+
+    // Every render target uses the same blending.
+    ASSERT_EQ(info.ColorBlend.RenderTargets.size(), 2u);
+    for (const auto& blend : info.ColorBlend.RenderTargets)
+    {
+        EXPECT_TRUE(blend.BlendEnable);
+        EXPECT_EQ(blend.SrcColorBlendFactor, EBlendFactor::SrcAlpha);
+        EXPECT_EQ(blend.DstColorBlendFactor, EBlendFactor::One);
+        EXPECT_EQ(blend.SrcAlphaBlendFactor, EBlendFactor::Zero);
+        EXPECT_EQ(blend.DstAlphaBlendFactor, EBlendFactor::One);
+    }
 }
 
 

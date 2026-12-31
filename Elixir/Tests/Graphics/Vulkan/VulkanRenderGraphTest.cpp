@@ -61,11 +61,37 @@ namespace
         builder.SetCullMode(ECullMode::None, EFrontFace::CounterClockwise);
         builder.SetMultisamplingNone();
         builder.DisableDepthTest();
-        builder.SetRenderTargetFormat(EImageFormat::R8G8B8A8_UNORM);
+        builder.AddRenderTarget({ .Format = EImageFormat::R8G8B8A8_UNORM });
         builder.SetDepthStencilFormat(depthFormat);
         builder.SetBufferLayout(BufferLayout({
             { { { EDataType::Float4, "Color" } }, EInputRate::Instance }
         }));
+        return builder.Build(context);
+    }
+
+    /**
+     * @brief Creates a pipeline that draws one triangle over the whole target.
+     * @param context Graphics context that owns the pipeline.
+     * @param shader Shader that needs no vertex buffers.
+     * @param formats Formats of the render targets.
+     */
+    Ref<GraphicsPipeline> CreateFullscreenPipeline(
+        const GraphicsContext* context,
+        const Ref<Shader>& shader,
+        const std::vector<EImageFormat>& formats
+    )
+    {
+        PipelineBuilder builder;
+        builder.SetShader(shader);
+        builder.SetInputTopology(EPrimitiveTopology::TriangleList);
+        builder.SetPolygonMode(EPolygonMode::Fill);
+        builder.SetCullMode(ECullMode::None, EFrontFace::CounterClockwise);
+        builder.SetMultisamplingNone();
+        builder.DisableBlending();
+        builder.DisableDepthTest();
+        for (const auto format : formats)
+            builder.AddRenderTarget({ .Format = format });
+        builder.SetBufferLayout({});
         return builder.Build(context);
     }
 
@@ -408,7 +434,7 @@ TEST(VulkanRenderGraphTest, SynchronizesARenderTargetWithACopy)
             "Draw",
             {
                 .Buffers = {{ vertexHandle, EResourceAccess::VertexBuffer }},
-                .RenderTarget = SRGRenderTarget{ imageHandle, ELoadAction::NoAction }
+                .RenderTargets = {{ imageHandle, ELoadAction::NoAction }}
             },
             [&](const RenderGraphPassContext& pass)
             {
@@ -469,12 +495,12 @@ TEST(VulkanRenderGraphTest, ClearsAndLoadsARenderTarget)
         const auto drawNothing = [](const RenderGraphPassContext&) {};
         builder.AddPass(
             "Clear",
-            { .RenderTarget = SRGRenderTarget{ imageHandle, ELoadAction::Clear, color } },
+            { .RenderTargets = {{ imageHandle, ELoadAction::Clear, color }} },
             drawNothing
         );
         builder.AddPass(
             "Load",
-            { .RenderTarget = SRGRenderTarget{ imageHandle, ELoadAction::Load } },
+            { .RenderTargets = {{ imageHandle, ELoadAction::Load }} },
             drawNothing
         );
         AddCopyPass(builder, imageHandle, readbackHandle);
@@ -490,6 +516,83 @@ TEST(VulkanRenderGraphTest, ClearsAndLoadsARenderTarget)
         cmd->Flush();
 
         EXPECT_EQ(ReadFirstValue(readback), 0xff00ff00u);
+    };
+    ASSERT_TRUE(context->RunRenderTaskAndWait(run));
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+
+    if (!ReportsMissingBarriers(context))
+        GTEST_SKIP() << "Requires Vulkan synchronization validation to check the barriers.";
+}
+
+TEST(VulkanRenderGraphTest, WritesSeveralRenderTargetsAndSamplesThemInALaterPass)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+    const auto run = [context]
+    {
+        constexpr auto colorFormat = EImageFormat::R8G8B8A8_UNORM;
+        constexpr auto floatFormat = EImageFormat::R16G16B16A16_SFLOAT;
+
+        ShaderLoader loader(context);
+        const auto writer = loader.LoadShader(ELIXIR_TEST_SHADER_DIR, "MultipleRenderTargets");
+        const auto reader = loader.LoadShader(ELIXIR_TEST_SHADER_DIR, "CombineRenderTargets");
+        ASSERT_TRUE(writer && reader);
+
+        const auto writePipeline = CreateFullscreenPipeline(
+            context,
+            writer,
+            { colorFormat, floatFormat }
+        );
+        const auto readPipeline = CreateFullscreenPipeline(context, reader, { colorFormat });
+        const auto readback = CreateReadback(context, sizeof(uint32_t));
+        ASSERT_TRUE(writePipeline && readPipeline);
+
+        RenderGraphBuilder builder(*context);
+        const auto readbackHandle = builder.RegisterExternalBuffer("Readback", readback);
+        const Extent3D extent{ 1, 1, 1 };
+        const auto first = builder.CreateImage("First", { extent, colorFormat });
+        const auto second = builder.CreateImage("Second", { extent, floatFormat });
+        const auto output = builder.CreateImage("Output", { extent, colorFormat });
+
+        constexpr auto noAction = ELoadAction::NoAction;
+        constexpr auto read = EResourceAccess::ShaderReadGraphics;
+        builder.AddPass(
+            "Write",
+            { .RenderTargets = {{ first, noAction }, { second, noAction }} },
+            [&](const RenderGraphPassContext& pass)
+            {
+                writePipeline->Bind(pass.GetCommandBuffer());
+                pass.GetCommandBuffer()->Draw(3);
+            }
+        );
+        builder.AddPass(
+            "Combine",
+            {
+                .Images = {{ first, read }, { second, read }},
+                .RenderTargets = {{ output, noAction }}
+            },
+            [&](const RenderGraphPassContext& pass)
+            {
+                reader->BindImage("firstTarget", pass.GetImage(first));
+                reader->BindImage("secondTarget", pass.GetImage(second));
+                readPipeline->Bind(pass.GetCommandBuffer());
+                pass.GetCommandBuffer()->Draw(3);
+            }
+        );
+        AddCopyPass(builder, output, readbackHandle);
+        builder.MarkOutput(readbackHandle);
+
+        const auto graph = std::move(builder).Build();
+        ASSERT_TRUE(graph);
+
+        const auto cmd = context->GetPrimaryCommandBuffer();
+        cmd->Begin();
+        graph->Execute(cmd);
+        MakeCopiesVisibleToHost(cmd);
+        cmd->Flush();
+
+        // Red comes from the first target, and green from the second.
+        EXPECT_EQ(ReadFirstValue(readback), 0xff00ffffu);
     };
     ASSERT_TRUE(context->RunRenderTaskAndWait(run));
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
@@ -572,7 +675,7 @@ TEST(VulkanRenderGraphTest, ClearsDepthAndStencilTogether)
             "Draw",
             {
                 .Buffers = {{ vertexHandle, EResourceAccess::VertexBuffer }},
-                .RenderTarget = SRGRenderTarget{ colorHandle, ELoadAction::NoAction },
+                .RenderTargets = {{ colorHandle, ELoadAction::NoAction }},
                 .DepthStencil = SRGDepthStencil{
                     depthHandle,
                     ELoadAction::Clear,
@@ -640,11 +743,11 @@ TEST(VulkanRenderGraphTest, SynchronizesGraphsThatShareACreatedImage)
             builder.AddPass(
                 "Clear",
                 {
-                    .RenderTarget = SRGRenderTarget{
+                    .RenderTargets = {{
                         color,
                         ELoadAction::Clear,
                         colors[index]
-                    },
+                    }},
                     .DepthStencil = SRGDepthStencil{ depth, ELoadAction::Clear }
                 },
                 [&images, index, color, depth](const RenderGraphPassContext& pass)

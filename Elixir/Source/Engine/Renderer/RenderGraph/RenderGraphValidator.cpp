@@ -248,22 +248,22 @@ namespace Elixir::Renderer
         return false;
     }
 
-    bool RenderGraphValidator::ValidateDepthStencilExtent(
+    bool RenderGraphValidator::ValidateTargetExtent(
         const std::string_view pass,
         const std::string_view name,
         const Extent2D& extent,
-        const Extent2D& targetExtent
+        const Extent2D& referenceExtent
     )
     {
         if (!IsEnabled())
             return true;
 
-        if (extent == targetExtent)
+        if (extent == referenceExtent)
             return true;
 
         EE_CORE_ERROR(
-            "Render graph: Pass '{}' uses depth-stencil target '{}', whose size differs from "
-            "the render target.",
+            "Render graph: Pass '{}' uses target '{}', whose size differs from the reference "
+            "render target.",
             pass,
             name
         )
@@ -324,9 +324,11 @@ namespace Elixir::Renderer
                 return true;
         }
 
-        const auto& target = pass.Parameters.RenderTarget;
-        if (target && target->Image.Index == handle.Index)
-            return true;
+        for (const auto& target : pass.Parameters.RenderTargets)
+        {
+            if (target.Image.Index == handle.Index)
+                return true;
+        }
 
         const auto& depth = pass.Parameters.DepthStencil;
         if (depth && depth->Image.Index == handle.Index)

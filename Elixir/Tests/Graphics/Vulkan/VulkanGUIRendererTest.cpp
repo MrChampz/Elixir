@@ -133,11 +133,11 @@ TEST(VulkanGUIRendererTest, DrawsPreviewsOfTheSameGraphAndCullsUnusedOnes)
                     graphBuilder.AddPass(
                         "Clear Target",
                         {
-                            .RenderTarget = SRGRenderTarget{
+                            .RenderTargets = {{
                                 handle,
                                 ELoadAction::Clear,
                                 color
-                            }
+                            }}
                         },
                         [&count](const RenderGraphPassContext&) { ++count; }
                     );
@@ -148,11 +148,11 @@ TEST(VulkanGUIRendererTest, DrawsPreviewsOfTheSameGraphAndCullsUnusedOnes)
                 graphBuilder.AddPass(
                     "Background",
                     {
-                        .RenderTarget = SRGRenderTarget{
+                        .RenderTargets = {{
                             target,
                             ELoadAction::Clear,
                             { 0.0f, 0.0f, 1.0f, 1.0f }
-                        }
+                        }}
                     },
                     [](const RenderGraphPassContext&) {}
                 );

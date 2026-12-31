@@ -65,12 +65,21 @@ namespace Elixir::Vulkan
 
     void VulkanGraphicsPipeline::CreatePipeline()
     {
-        auto colorAttachmentFormats = { Converters::GetFormat(m_RenderTargetFormat) };
+        EE_CORE_ASSERT(
+            m_ColorBlend.RenderTargets.size() == m_RenderTargets.size(),
+            "A graphics pipeline requires the blending of each render target."
+        )
+
+        std::vector<VkFormat> colorAttachmentFormats;
+        colorAttachmentFormats.reserve(m_RenderTargets.size());
+
+        for (const auto& target : m_RenderTargets)
+            colorAttachmentFormats.push_back(Converters::GetFormat(target.Format));
 
         VkPipelineRenderingCreateInfo renderingInfo = {};
         renderingInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-        renderingInfo.colorAttachmentCount = colorAttachmentFormats.size();
-        renderingInfo.pColorAttachmentFormats = colorAttachmentFormats.begin();
+        renderingInfo.colorAttachmentCount = (uint32_t)colorAttachmentFormats.size();
+        renderingInfo.pColorAttachmentFormats = colorAttachmentFormats.data();
         renderingInfo.depthAttachmentFormat = Converters::GetFormat(m_DepthStencilFormat);
 
         const auto aspect = Graphics::Utils::CalculateImageAspect(m_DepthStencilFormat);

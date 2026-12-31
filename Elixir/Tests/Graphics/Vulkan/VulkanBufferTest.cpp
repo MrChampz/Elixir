@@ -95,7 +95,7 @@ TEST_F(VulkanBufferTest, DefaultVertexOffsetsRenderForEveryBufferOverload)
         builder.SetCullMode(ECullMode::None, EFrontFace::CounterClockwise);
         builder.SetMultisamplingNone();
         builder.DisableDepthTest();
-        builder.SetRenderTargetFormat(EImageFormat::R8G8B8A8_UNORM);
+        builder.AddRenderTarget({ .Format = EImageFormat::R8G8B8A8_UNORM });
         builder.SetBufferLayout(BufferLayout({
             { { { EDataType::Float4, "Color" } }, EInputRate::Instance }
         }));
@@ -126,7 +126,7 @@ TEST_F(VulkanBufferTest, DefaultVertexOffsetsRenderForEveryBufferOverload)
         {
             const auto cmd = Context->GetPrimaryCommandBuffer();
             const SRenderingInfo rendering{
-                .RenderTarget = image,
+                .RenderTargets = {{ image }},
                 .RenderArea = { 1, 1 }
             };
             cmd->Begin();

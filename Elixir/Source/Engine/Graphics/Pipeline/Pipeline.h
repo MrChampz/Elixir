@@ -60,7 +60,10 @@ namespace Elixir
     {
         bool LogicOpEnable;
         ELogicOp LogicOp;
+
+        /** Blending of each target, in the order of SPipelineCreateInfo::RenderTargets. */
         std::vector<SRenderTargetBlend> RenderTargets;
+
         float BlendConstants[4];
     };
 
@@ -88,6 +91,13 @@ namespace Elixir
         float MaxDepthBounds;
     };
 
+    /** Describes a render target that a graphics pipeline writes. */
+    struct SPipelineRenderTargetInfo
+    {
+        /** Format of the images that the pipeline can write in this target. */
+        EImageFormat Format = EImageFormat::Undefined;
+    };
+
     struct SPipelineCreateInfo
     {
         SPipelineInputAssemblyInfo InputAssembly;
@@ -96,7 +106,10 @@ namespace Elixir
         SPipelineMultisampleInfo Multisample;
         SPipelineColorBlendInfo ColorBlend;
         SPipelineDepthStencilInfo DepthStencil;
-        EImageFormat RenderTargetFormat;
+
+        /** Targets that the pipeline writes, in the order of SRenderingInfo::RenderTargets. */
+        std::vector<SPipelineRenderTargetInfo> RenderTargets;
+
         EDepthStencilImageFormat DepthStencilFormat = EDepthStencilImageFormat::Undefined;
         Ref<Shader> Shader;
         BufferLayout VertexBufferLayout;
@@ -144,7 +157,7 @@ namespace Elixir
         SPipelineMultisampleInfo m_Multisample;
         SPipelineColorBlendInfo m_ColorBlend;
         SPipelineDepthStencilInfo m_DepthStencil;
-        EImageFormat m_RenderTargetFormat;
+        std::vector<SPipelineRenderTargetInfo> m_RenderTargets;
         EImageFormat m_DepthStencilFormat;
 
         BufferLayout m_BufferLayout;

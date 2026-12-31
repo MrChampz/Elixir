@@ -73,7 +73,7 @@ namespace Elixir::Renderer
 
         /**
          * @brief Checks that a pass declares each resource once, so barriers can be planned.
-         * @tparam T Access type, either SRGImageAccess or SRGBufferAccess.
+         * @tparam T Access type: SRGImageAccess, SRGBufferAccess, or SRGRenderTarget.
          * @tparam H Handle type of the accessed resource.
          * @param pass Diagnostic pass name.
          * @param accesses Accesses declared by the pass.
@@ -117,10 +117,21 @@ namespace Elixir::Renderer
          */
         bool CheckTargets(const std::string_view pass, const SRGPassParameters& parameters)
         {
-            const auto& target = parameters.RenderTarget;
+            const auto& targets = parameters.RenderTargets;
             const auto& depth = parameters.DepthStencil;
 
-            if (depth && !target)
+            if (targets.size() > MAX_RENDER_TARGETS)
+            {
+                EE_CORE_ERROR(
+                    "Render graph: Pass '{}' has {} render targets, but the limit is {}.",
+                    pass,
+                    targets.size(),
+                    MAX_RENDER_TARGETS
+                )
+                return false;
+            }
+
+            if (depth && targets.empty())
             {
                 EE_CORE_ERROR(
                     "Render graph: Pass '{}' has a depth-stencil target but no render target.",
@@ -129,10 +140,21 @@ namespace Elixir::Renderer
                 return false;
             }
 
-            if (depth && depth->Image.Index == target->Image.Index)
+            const auto isRenderTarget = [&targets](const SRGImageHandle image)
+            {
+                const auto found = std::ranges::find(
+                    targets,
+                    image.Index,
+                    [](const SRGRenderTarget& target) { return target.Image.Index; }
+                );
+                return found != targets.end();
+            };
+
+            if (depth && isRenderTarget(depth->Image))
             {
                 EE_CORE_ERROR(
-                    "Render graph: Pass '{}' uses one image as both of its targets.",
+                    "Render graph: Pass '{}' uses one image as render and depth-stencil "
+                    "target.",
                     pass
                 )
                 return false;
@@ -147,15 +169,14 @@ namespace Elixir::Renderer
                 {
                     EE_CORE_ERROR(
                         "Render graph: Pass '{}' must declare its targets as "
-                        "SRGPassParameters::RenderTarget and DepthStencil.",
+                        "SRGPassParameters::RenderTargets and DepthStencil.",
                         pass
                     )
                     return false;
                 }
 
-                const auto index = access.Image.Index;
-                if ((target && target->Image.Index == index) ||
-                    (depth && depth->Image.Index == index))
+                if (isRenderTarget(access.Image) ||
+                    (depth && depth->Image.Index == access.Image.Index))
                 {
                     EE_CORE_ERROR(
                         "Render graph: Pass '{}' also declares a target as an image access.",
@@ -538,14 +559,17 @@ namespace Elixir::Renderer
             }
         }
 
-        if (parameters.RenderTarget && !m_Resources.Find(parameters.RenderTarget->Image))
+        for (const auto& target : parameters.RenderTargets)
         {
-            EE_CORE_ERROR(
-                "Render graph: Pass '{}' uses an invalid or foreign render target handle.",
-                name
-            )
-            m_Failed = true;
-            return {};
+            if (!m_Resources.Find(target.Image))
+            {
+                EE_CORE_ERROR(
+                    "Render graph: Pass '{}' uses an invalid or foreign render target handle.",
+                    name
+                )
+                m_Failed = true;
+                return {};
+            }
         }
 
         if (parameters.DepthStencil &&
@@ -562,6 +586,7 @@ namespace Elixir::Renderer
 
         if (!CheckDeclaredOnce(name, parameters.Images, &SRGImageAccess::Image) ||
             !CheckDeclaredOnce(name, parameters.Buffers, &SRGBufferAccess::Buffer) ||
+            !CheckDeclaredOnce(name, parameters.RenderTargets, &SRGRenderTarget::Image) ||
             !CheckTargets(name, parameters))
         {
             m_Failed = true;
@@ -610,13 +635,24 @@ namespace Elixir::Renderer
             }
         }
 
-        if (parameters.RenderTarget)
+        for (const auto& target : parameters.RenderTargets)
         {
-            const auto& resource = m_Resources.Entries[parameters.RenderTarget->Image.Index];
+            const auto& resource = m_Resources.Entries[target.Image.Index];
             if (resource.Image && !RenderGraphValidator::ValidateRenderTarget(
                 name,
                 resource.Name,
                 *resource.Image
+            ))
+            {
+                m_Failed = true;
+                return {};
+            }
+
+            if (!RenderGraphValidator::ValidateTargetExtent(
+                name,
+                resource.Name,
+                GetImageInfo(target.Image)->Extent,
+                GetImageInfo(parameters.RenderTargets.front().Image)->Extent
             ))
             {
                 m_Failed = true;
@@ -637,11 +673,11 @@ namespace Elixir::Renderer
                 return {};
             }
 
-            if (!RenderGraphValidator::ValidateDepthStencilExtent(
+            if (!RenderGraphValidator::ValidateTargetExtent(
                 name,
                 depth.Name,
                 GetImageInfo(parameters.DepthStencil->Image)->Extent,
-                GetImageInfo(parameters.RenderTarget->Image)->Extent
+                GetImageInfo(parameters.RenderTargets.front().Image)->Extent
             ))
             {
                 m_Failed = true;
@@ -760,17 +796,20 @@ namespace Elixir::Renderer
 
             const auto recordTarget = [&](const auto& target)
             {
-                if (!target)
-                    return true;
-
-                const auto prior = target->LoadAction == ELoadAction::Load
+                const auto prior = target.LoadAction == ELoadAction::Load
                     ? EPriorContents::Required
                     : EPriorContents::Discarded;
-                return recordAccess(target->Image.Index, true, prior);
+                return recordAccess(target.Image.Index, true, prior);
             };
 
-            if (!recordTarget(pass.Parameters.RenderTarget) ||
-                !recordTarget(pass.Parameters.DepthStencil))
+            for (const auto& target : pass.Parameters.RenderTargets)
+            {
+                if (!recordTarget(target))
+                    return std::nullopt;
+            }
+
+            const auto& depth = pass.Parameters.DepthStencil;
+            if (depth && !recordTarget(*depth))
                 return std::nullopt;
 
             RemoveDuplicates(pass.Dependencies);
@@ -857,8 +896,8 @@ namespace Elixir::Renderer
                 usages[access.Image.Index] |= GetRequiredUsage(access.Access);
             }
 
-            if (const auto& target = pass.Parameters.RenderTarget)
-                usages[target->Image.Index] |= EImageUsage::RenderTarget;
+            for (const auto& target : pass.Parameters.RenderTargets)
+                usages[target.Image.Index] |= EImageUsage::RenderTarget;
 
             if (const auto& target = pass.Parameters.DepthStencil)
                 usages[target->Image.Index] |= EImageUsage::DepthStencil;
@@ -944,8 +983,8 @@ namespace Elixir::Renderer
             for (const auto& access : pass.Parameters.Buffers)
                 planAccess(index, access.Buffer, access.Access);
 
-            if (const auto& target = pass.Parameters.RenderTarget)
-                planAccess(index, target->Image, EResourceAccess::RenderTarget);
+            for (const auto& target : pass.Parameters.RenderTargets)
+                planAccess(index, target.Image, EResourceAccess::RenderTarget);
 
             if (const auto& target = pass.Parameters.DepthStencil)
                 planAccess(index, target->Image, EResourceAccess::DepthStencilWrite);

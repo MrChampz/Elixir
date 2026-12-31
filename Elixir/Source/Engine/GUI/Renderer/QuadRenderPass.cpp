@@ -170,7 +170,7 @@ namespace Elixir::GUI
         builder.SetCullMode(ECullMode::Back, EFrontFace::CounterClockwise);
         builder.EnableAlphaBlending();
         builder.DisableDepthTest();
-        builder.SetRenderTargetFormat(EImageFormat::R8G8B8A8_SRGB);
+        builder.AddRenderTarget({ .Format = EImageFormat::R8G8B8A8_SRGB });
         builder.SetBufferLayout(bufferLayout);
         m_Pipeline = builder.Build(m_GraphicsContext);
 

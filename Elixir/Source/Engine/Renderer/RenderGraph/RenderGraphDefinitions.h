@@ -67,7 +67,7 @@ namespace Elixir::Renderer
     /**
      * @brief Declares how a pass uses an image of the graph.
      *
-     * Declare the image that receives color output as SRGPassParameters::RenderTarget and the
+     * Declare the images that receive color output as SRGPassParameters::RenderTargets and the
      * image used for depth testing as SRGPassParameters::DepthStencil.
      */
     struct SRGImageAccess
@@ -89,7 +89,7 @@ namespace Elixir::Renderer
         EResourceAccess Access = EResourceAccess::None;
     };
 
-    /** @brief Declares the image that receives the color output of a pass. */
+    /** @brief Declares an image that receives color output of a pass. */
     struct SRGRenderTarget
     {
         /** Image with one mip level, one array layer, and a depth of one. */
@@ -109,7 +109,7 @@ namespace Elixir::Renderer
     /** @brief Declares the image that a pass uses for depth and stencil testing. */
     struct SRGDepthStencil
     {
-        /** Image with one mip level, one array layer, and the size of the render target. */
+        /** Image with one mip level, one array layer, and the size of the render targets. */
         SRGImageHandle Image;
 
         /**
@@ -125,20 +125,23 @@ namespace Elixir::Renderer
     /** @brief Lists every graph resource used by a pass, once per resource. */
     struct SRGPassParameters
     {
-        /** Images that the pass uses other than as RenderTarget or DepthStencil. */
+        /** Images that the pass uses other than as RenderTargets or DepthStencil. */
         std::vector<SRGImageAccess> Images;
 
         /** Buffers that the pass uses. */
         std::vector<SRGBufferAccess> Buffers;
 
         /**
-         * Optional color output. The graph begins rendering to it before the callback, with a
-         * viewport and scissor that cover the image, and ends rendering afterwards.
+         * Optional color output, at most MAX_RENDER_TARGETS images of the same size. The pixel
+         * shader writes SV_Target0 to the first, SV_Target1 to the second, and so on.
+         *
+         * The graph begins rendering to them before the callback, with a viewport and scissor
+         * that cover the images, and ends rendering afterwards.
          */
-        std::optional<SRGRenderTarget> RenderTarget;
+        std::vector<SRGRenderTarget> RenderTargets;
 
         /**
-         * Optional depth and stencil of the rendering that RenderTarget begins. Requires a
+         * Optional depth and stencil of the rendering that RenderTargets begins. Requires a
          * render target. The graph treats it as written, even if the pass only tests it.
          */
         std::optional<SRGDepthStencil> DepthStencil;

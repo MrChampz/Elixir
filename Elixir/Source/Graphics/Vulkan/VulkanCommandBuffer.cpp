@@ -177,11 +177,11 @@ namespace Elixir::Vulkan
 
         Begin();
 
-        const auto colorInfo = Initializers::AttachmentInfo(
-            info.RenderTarget,
-            info.LoadAction,
-            info.ClearColor
-        );
+        std::vector<VkRenderingAttachmentInfo> colorInfos;
+        colorInfos.reserve(info.RenderTargets.size());
+
+        for (const auto& [image, loadAction, clearColor] : info.RenderTargets)
+            colorInfos.push_back(Initializers::AttachmentInfo(image, loadAction, clearColor));
 
         VkRenderingAttachmentInfo depthStencilInfo{};
         const VkRenderingAttachmentInfo* depthInfo = nullptr;
@@ -202,7 +202,7 @@ namespace Elixir::Vulkan
 
         const auto renderInfo = Initializers::RenderingInfo(
             info.RenderArea,
-            &colorInfo,
+            colorInfos,
             depthInfo,
             stencilInfo
         );

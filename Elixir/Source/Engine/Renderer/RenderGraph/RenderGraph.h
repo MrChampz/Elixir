@@ -57,7 +57,7 @@ namespace Elixir::Renderer
          * The declared accesses are already synchronized with earlier passes. Do not end or
          * submit the command buffer.
          *
-         * A pass with a render target is already rendering to it: only bind and draw. Any
+         * A pass with render targets is already rendering to them: only bind and draw. Any
          * other pass can record barriers between its own commands, and must end any
          * rendering that it begins.
          *
@@ -123,8 +123,8 @@ namespace Elixir::Renderer
          * @brief Records the barriers and callback of each retained pass, sequentially.
          *
          * Each call records the passes again. A callback that cannot record its pass does
-         * not stop the remaining callbacks. A pass whose render target or depth-stencil
-         * target lost its storage logs an error and does not execute. A null command buffer
+         * not stop the remaining callbacks. A pass logs an error and does not execute when
+         * a render target or its depth-stencil target lost its storage. A null command buffer
          * logs an error and records nothing. The caller submits the command buffer.
          *
          * Each retained pass has its own GPU timing zone, which includes its barriers. The
@@ -244,9 +244,9 @@ namespace Elixir::Renderer
         void RecordBarriers(CommandBuffer& cmd, const SRGPass& pass) const;
 
         /**
-         * @brief Begins rendering to the targets of a pass, over the whole image.
+         * @brief Begins rendering to the targets of a pass, over the whole images.
          * @param cmd Command buffer that records the pass.
-         * @param pass Pass that declares a render target.
+         * @param pass Pass that declares render targets.
          * @return False after logging an error when a target has no storage.
          */
         bool BeginRendering(CommandBuffer& cmd, const SRGPass& pass) const;
