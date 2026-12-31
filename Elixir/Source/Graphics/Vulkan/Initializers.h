@@ -143,12 +143,14 @@ namespace Elixir::Vulkan::Initializers
      * @brief Describes the depth and stencil attachment of a rendering scope.
      * @param image Image with a depth or depth-stencil format.
      * @param loadAction What happens to the existing depth and stencil.
+     * @param access What rendering can do with the image.
      * @param clearDepth Depth used only by ELoadAction::Clear.
      * @param layout Layout during rendering, or undefined to use the current image layout.
      */
     static VkRenderingAttachmentInfo DepthStencilAttachmentInfo(
         const Ref<Image>& image,
         const ELoadAction loadAction,
+        const EDepthStencilAccess access,
         const float clearDepth,
         const VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED
     )
@@ -163,7 +165,12 @@ namespace Elixir::Vulkan::Initializers
             ? Converters::GetImageLayout(image->GetLayout())
             : layout;
         info.loadOp = Converters::GetLoadOp(loadAction);
-        info.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+        // Storing counts as a write, which would conflict with shaders that sample the image.
+        info.storeOp = access == EDepthStencilAccess::Read
+            ? VK_ATTACHMENT_STORE_OP_NONE
+            : VK_ATTACHMENT_STORE_OP_STORE;
+
         info.clearValue.depthStencil = { clearDepth, 0 };
 
         return info;

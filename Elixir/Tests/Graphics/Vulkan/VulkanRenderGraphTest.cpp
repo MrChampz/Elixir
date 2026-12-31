@@ -96,6 +96,41 @@ namespace
     }
 
     /**
+     * @brief Creates a pipeline that draws triangles over the whole target and tests depth.
+     * @param context Graphics context that owns the pipeline.
+     * @param shader Shader that needs no vertex buffers.
+     * @param writes Whether the pipeline writes the depth of the pixels that pass the test.
+     * @param formats Formats of the render targets, or none to render only depth.
+     */
+    Ref<GraphicsPipeline> CreateDepthPipeline(
+        const GraphicsContext* context,
+        const Ref<Shader>& shader,
+        const bool writes,
+        const std::vector<EImageFormat>& formats
+    )
+    {
+        PipelineBuilder builder;
+        builder.SetShader(shader);
+        builder.SetInputTopology(EPrimitiveTopology::TriangleList);
+        builder.SetPolygonMode(EPolygonMode::Fill);
+        builder.SetCullMode(ECullMode::None, EFrontFace::CounterClockwise);
+        builder.SetMultisamplingNone();
+        builder.DisableBlending();
+        builder.DisableDepthTest();
+        builder.SetDepthStencilFormat(EDepthStencilImageFormat::D32_SFLOAT);
+        builder.SetBufferLayout({});
+
+        for (const auto format : formats)
+            builder.AddRenderTarget({ .Format = format });
+
+        auto info = builder.GetCreateInfo();
+        info.DepthStencil.DepthTestEnable = true;
+        info.DepthStencil.DepthWriteEnable = writes;
+        info.DepthStencil.DepthCompareOp = ECompareOp::LessOrEqual;
+        return GraphicsPipeline::Create(context, info);
+    }
+
+    /**
      * @brief Checks whether the validation layer reports missing barriers.
      *
      * Records a dispatch and a fill of the same buffer without a barrier between them. The
@@ -593,6 +628,93 @@ TEST(VulkanRenderGraphTest, WritesSeveralRenderTargetsAndSamplesThemInALaterPass
 
         // Red comes from the first target, and green from the second.
         EXPECT_EQ(ReadFirstValue(readback), 0xff00ffffu);
+    };
+    ASSERT_TRUE(context->RunRenderTaskAndWait(run));
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+
+    if (!ReportsMissingBarriers(context))
+        GTEST_SKIP() << "Requires Vulkan synchronization validation to check the barriers.";
+}
+
+TEST(VulkanRenderGraphTest, TestsAndSamplesReadOnlyDepthInOnePass)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+    const auto run = [context]
+    {
+        constexpr auto colorFormat = EImageFormat::R8G8B8A8_UNORM;
+
+        // Without a pixel shader, the first pass only writes depth.
+        ShaderLoader loader(context);
+        const auto depthShader = loader.LoadShader(
+            ELIXIR_TEST_SHADER_DIR,
+            "ReadOnlyDepth",
+            EShaderStage::Vertex
+        );
+        const auto shader = loader.LoadShader(ELIXIR_TEST_SHADER_DIR, "ReadOnlyDepth");
+        ASSERT_TRUE(depthShader && shader);
+
+        const auto depthPipeline = CreateDepthPipeline(context, depthShader, true, {});
+        const auto pipeline = CreateDepthPipeline(context, shader, false, { colorFormat });
+        const auto readback = CreateReadback(context, sizeof(uint32_t));
+        ASSERT_TRUE(depthPipeline && pipeline);
+
+        RenderGraphBuilder builder(*context);
+        const auto readbackHandle = builder.RegisterExternalBuffer("Readback", readback);
+        const Extent3D extent{ 1, 1, 1 };
+        const auto depth = builder.CreateImage("Depth", { extent, EImageFormat::D32_SFLOAT });
+        const auto output = builder.CreateImage("Output", { extent, colorFormat });
+
+        // The first triangle has a depth of 0.25.
+        const auto drawDepth = [&](const RenderGraphPassContext& pass)
+        {
+            depthPipeline->Bind(pass.GetCommandBuffer());
+            pass.GetCommandBuffer()->Draw(3);
+        };
+        builder.AddPass(
+            "Write Depth",
+            { .DepthStencil = SRGDepthStencil{ depth, ELoadAction::Clear } },
+            drawDepth
+        );
+        builder.AddPass(
+            "Test and Sample",
+            {
+                .Images = {{ depth, EResourceAccess::ShaderReadGraphics }},
+                .RenderTargets = {{ output, ELoadAction::Clear }},
+                .DepthStencil = SRGDepthStencil{
+                    .Image = depth,
+                    .Access = EDepthStencilAccess::Read
+                }
+            },
+            [&](const RenderGraphPassContext& pass)
+            {
+                shader->BindImage("depthTexture", pass.GetImage(depth));
+                pipeline->Bind(pass.GetCommandBuffer());
+
+                // The second triangle has a depth of 0.5, so the test must reject it.
+                pass.GetCommandBuffer()->Draw(3, 2);
+            }
+        );
+        builder.AddPass(
+            "Write Depth Again",
+            { .DepthStencil = SRGDepthStencil{ depth } },
+            drawDepth,
+            ERGPassFlags::NeverCull
+        );
+        AddCopyPass(builder, output, readbackHandle);
+        builder.MarkOutput(readbackHandle);
+
+        const auto graph = std::move(builder).Build();
+        ASSERT_TRUE(graph);
+
+        const auto cmd = context->GetPrimaryCommandBuffer();
+        cmd->Begin();
+        graph->Execute(cmd);
+        MakeCopiesVisibleToHost(cmd);
+        cmd->Flush();
+
+        // Red is the sampled depth. Green is one only where the second triangle was drawn.
+        EXPECT_EQ(ReadFirstValue(readback), 0xff000040u);
     };
     ASSERT_TRUE(context->RunRenderTaskAndWait(run));
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});

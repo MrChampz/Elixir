@@ -1970,7 +1970,36 @@ TEST(RenderGraphTest, RejectsMisdeclaredDepthStencilTargetsWithoutValidation)
         return apply;
     };
     const std::vector<SMistake> mistakes{
-        { "No render target", [](auto& parameters) { parameters.RenderTargets.clear(); } },
+        {
+            "Read-only without loading",
+            [](auto& parameters)
+            {
+                parameters.DepthStencil->Access = EDepthStencilAccess::Read;
+                parameters.DepthStencil->LoadAction = ELoadAction::Clear;
+            }
+        },
+        {
+            "Read-only and written by a shader",
+            [](auto& parameters)
+            {
+                parameters.DepthStencil->Access = EDepthStencilAccess::Read;
+                parameters.Images = {{
+                    parameters.DepthStencil->Image,
+                    EResourceAccess::ShaderWriteGraphics
+                }};
+            }
+        },
+        {
+            "Read-only and copied",
+            [](auto& parameters)
+            {
+                parameters.DepthStencil->Access = EDepthStencilAccess::Read;
+                parameters.Images = {{
+                    parameters.DepthStencil->Image,
+                    EResourceAccess::TransferSrc
+                }};
+            }
+        },
         {
             "Same image for both targets",
             [](auto& parameters)
@@ -1986,7 +2015,10 @@ TEST(RenderGraphTest, RejectsMisdeclaredDepthStencilTargetsWithoutValidation)
             "Target and image access",
             [](auto& parameters)
             {
-                parameters.Images = {{ parameters.DepthStencil->Image, Read }};
+                parameters.Images = {{
+                    parameters.DepthStencil->Image,
+                    EResourceAccess::ShaderReadGraphics
+                }};
             }
         },
         { "Read as an image", declareAsImage(EResourceAccess::DepthStencilRead) },
@@ -2068,6 +2100,140 @@ TEST(RenderGraphTest, SkipsPassesWhoseDepthStencilTargetLostItsStorage)
     graph->Execute(cmd);
     EXPECT_TRUE(calls.empty());
     EXPECT_TRUE(cmd->Renderings.empty());
+}
+
+TEST(RenderGraphTest, RendersWithOnlyADepthStencilTarget)
+{
+    RenderGraphBuilder builder(GetContext());
+    const auto depthImage = CreateDepthImage();
+    const auto depth = builder.RegisterExternalImage("Depth", depthImage);
+
+    std::vector<std::string> calls;
+    builder.AddPass(
+        "Shadow",
+        { .DepthStencil = SRGDepthStencil{ depth, ELoadAction::Clear } },
+        Record(calls, "Shadow")
+    );
+    builder.MarkOutput(depth);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+
+    const auto cmd = CreateCommandBuffer();
+    graph->Execute(cmd);
+    EXPECT_THAT(calls, ElementsAre("Shadow"));
+
+    ASSERT_EQ(cmd->Renderings.size(), 1u);
+    const auto& rendering = cmd->Renderings[0];
+    EXPECT_TRUE(rendering.RenderTargets.empty());
+    EXPECT_EQ(rendering.DepthStencil, depthImage);
+    EXPECT_EQ(rendering.DepthStencilAccess, EDepthStencilAccess::Write);
+    EXPECT_EQ(rendering.RenderArea.Width, 4u);
+    EXPECT_EQ(rendering.RenderArea.Height, 4u);
+
+    ON_CALL(*depthImage, IsValid()).WillByDefault(Return(false));
+    graph->Execute(cmd);
+    EXPECT_EQ(calls.size(), 1u);
+    EXPECT_EQ(cmd->Renderings.size(), 1u);
+}
+
+TEST(RenderGraphTest, SharesOneBarrierBetweenReadsOfReadOnlyDepth)
+{
+    constexpr auto depthRead = EResourceAccess::DepthStencilRead;
+    constexpr auto depthWrite = EResourceAccess::DepthStencilWrite;
+    constexpr auto sampled = EResourceAccess::ShaderReadGraphics;
+
+    RenderGraphBuilder builder(GetContext());
+    const auto color = builder.RegisterExternalImage("Color", CreateImage());
+    const auto depth = builder.RegisterExternalImage(
+        "Depth",
+        CreateDepthImage(4, EImageUsage::DepthStencil | EImageUsage::Sampled),
+        ERGInitialContents::None
+    );
+    const SRGDepthStencil readOnly{ .Image = depth, .Access = EDepthStencilAccess::Read };
+
+    builder.AddPass(
+        "Write",
+        { .DepthStencil = SRGDepthStencil{ depth, ELoadAction::Clear } },
+        Skip
+    );
+    builder.AddPass(
+        "Test",
+        { .DepthStencil = readOnly },
+        Skip,
+        ERGPassFlags::NeverCull
+    );
+    builder.AddPass(
+        "Test and Sample",
+        {
+            .Images = {{ depth, sampled }},
+            .RenderTargets = {{ color }},
+            .DepthStencil = readOnly
+        },
+        Skip
+    );
+    builder.AddPass(
+        "Write Again",
+        { .DepthStencil = SRGDepthStencil{ depth } },
+        Skip,
+        ERGPassFlags::NeverCull
+    );
+    builder.MarkOutput(color);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+
+    // Readers wait for the writer but not for each other. The next writer waits for them all.
+    const auto passes = graph->GetPasses();
+    EXPECT_FALSE(passes[0].Culled);
+    ASSERT_EQ(passes[1].Dependencies.size(), 1u);
+    EXPECT_EQ(passes[1].Dependencies[0].Index, 0u);
+    ASSERT_EQ(passes[2].Dependencies.size(), 1u);
+    EXPECT_EQ(passes[2].Dependencies[0].Index, 0u);
+    EXPECT_EQ(passes[3].Dependencies.size(), 3u);
+
+    EXPECT_THAT(
+        passes[1].Barriers,
+        ElementsAre(IsBarrier(depth, depthWrite, depthRead | sampled))
+    );
+    EXPECT_THAT(
+        passes[2].Barriers,
+        ElementsAre(IsBarrier(color, EResourceAccess::Unknown, EResourceAccess::RenderTarget))
+    );
+    EXPECT_THAT(
+        passes[3].Barriers,
+        ElementsAre(IsBarrier(depth, depthWrite | depthRead | sampled, depthWrite))
+    );
+
+    const auto cmd = CreateCommandBuffer();
+    graph->Execute(cmd);
+    ASSERT_EQ(cmd->Renderings.size(), 4u);
+    EXPECT_EQ(cmd->Renderings[0].DepthStencilAccess, EDepthStencilAccess::Write);
+    EXPECT_EQ(cmd->Renderings[1].DepthStencilAccess, EDepthStencilAccess::Read);
+    EXPECT_EQ(cmd->Renderings[2].DepthStencilAccess, EDepthStencilAccess::Read);
+    EXPECT_EQ(cmd->Renderings[3].DepthStencilAccess, EDepthStencilAccess::Write);
+}
+
+TEST(RenderGraphTest, ReadOnlyDepthNeedsContents)
+{
+    RenderGraphBuilder builder(GetContext());
+    const auto depth = builder.RegisterExternalImage(
+        "Depth",
+        CreateDepthImage(),
+        ERGInitialContents::None
+    );
+    builder.AddPass(
+        "Test",
+        {
+            .DepthStencil = SRGDepthStencil{
+                .Image = depth,
+                .Access = EDepthStencilAccess::Read
+            }
+        },
+        Skip,
+        ERGPassFlags::NeverCull
+    );
+    EXPECT_FALSE(std::move(builder).Build());
 }
 
 TEST(RenderGraphTest, CreatesOnlyTheImagesOfRetainedPasses)
