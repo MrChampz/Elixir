@@ -189,7 +189,7 @@ namespace Elixir::Materials::Rendering
 
         std::string name = "Opaque";
         SRGPassParameters parameters{
-            .RenderTarget = sceneColor,
+            .RenderTargets = { sceneColor },
             .DepthStencil = SRGDepthStencil{ sceneDepth, ELoadAction::Clear }
         };
 
@@ -252,7 +252,7 @@ namespace Elixir::Materials::Rendering
 
                 name = "Transparent";
                 parameters.Images = {{ sceneColorCopy, EResourceAccess::ShaderReadGraphics }};
-                parameters.RenderTarget->LoadAction = ELoadAction::Load;
+                parameters.RenderTargets.front().LoadAction = ELoadAction::Load;
                 parameters.DepthStencil->LoadAction = ELoadAction::Load;
             }
 
@@ -645,7 +645,7 @@ namespace Elixir::Materials::Rendering
         builder.SetShader(shader);
         builder.SetInputTopology(EPrimitiveTopology::TriangleList);
         builder.SetPolygonMode(EPolygonMode::Fill);
-        builder.SetRenderTargetFormat(targets.RenderTarget);
+        builder.AddRenderTarget({ .Format = targets.RenderTarget });
         builder.SetDepthStencilFormat(targets.DepthStencil);
         builder.SetBufferLayout(*request.VertexLayout);
         builder.DisableBlending();

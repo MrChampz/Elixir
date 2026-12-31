@@ -39,7 +39,7 @@ namespace Elixir
             builder.SetPolygonMode(EPolygonMode::Fill);
             builder.DisableBlending();
             builder.DisableDepthTest();
-            builder.SetRenderTargetFormat(colorFormat);
+            builder.AddRenderTarget({ .Format = colorFormat });
             builder.SetBufferLayout({});
             return builder.Build(&context);
         }
@@ -138,7 +138,7 @@ namespace Elixir
             "Bloom",
             {
                 .Images = {{ sceneColor, shaderRead }},
-                .RenderTarget = SRGRenderTarget{ bloom, ELoadAction::NoAction }
+                .RenderTargets = {{ bloom, ELoadAction::NoAction }}
             },
             [this, sceneColor](const RenderGraphPassContext& pass)
             {
@@ -151,7 +151,7 @@ namespace Elixir
             "ToneMap",
             {
                 .Images = {{ sceneColor, shaderRead }, { bloom, shaderRead }},
-                .RenderTarget = SRGRenderTarget{ output, ELoadAction::NoAction }
+                .RenderTargets = {{ output, ELoadAction::NoAction }}
             },
             [this, sceneColor, bloom](const RenderGraphPassContext& pass)
             {

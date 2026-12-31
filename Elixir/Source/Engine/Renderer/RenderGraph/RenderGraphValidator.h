@@ -107,18 +107,18 @@ namespace Elixir::Renderer
         );
 
         /**
-         * @brief Checks that both targets of a pass have the same size.
+         * @brief Checks that a target has the size of the first render target of its pass.
          * @param pass Diagnostic pass name.
-         * @param name Diagnostic name of the depth-stencil target.
-         * @param extent Size of the depth-stencil target.
-         * @param targetExtent Size of the render target.
+         * @param name Diagnostic name of the target.
+         * @param extent Size of the target.
+         * @param referenceExtent Size of the first render target.
          * @return False when validation finds an error.
          */
-        static bool ValidateDepthStencilExtent(
+        static bool ValidateTargetExtent(
             std::string_view pass,
             std::string_view name,
             const Extent2D& extent,
-            const Extent2D& targetExtent
+            const Extent2D& referenceExtent
         );
 
         /**

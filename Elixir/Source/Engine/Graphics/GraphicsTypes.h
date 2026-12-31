@@ -305,16 +305,29 @@ namespace Elixir
         NoAction
     };
 
-    struct SRenderingInfo
+    /** Maximum number of render targets that one draw can write. */
+    constexpr uint32_t MAX_RENDER_TARGETS = 8;
+
+    /** @brief Describes an image that receives color output. */
+    struct SRenderTarget
     {
         /** Image receiving color output. */
-        Ref<Image> RenderTarget;
+        Ref<Image> Image;
 
-        /** What happens to the existing contents of the render target. */
+        /** What happens to the existing contents of the image. */
         ELoadAction LoadAction = ELoadAction::Load;
 
         /** Linear RGBA color used only by ELoadAction::Clear. */
         glm::vec4 ClearColor{ 0.0f };
+    };
+
+    struct SRenderingInfo
+    {
+        /**
+         * Images receiving color output, at most MAX_RENDER_TARGETS. The pixel shader writes
+         * SV_Target0 to the first, SV_Target1 to the second, and so on.
+         */
+        std::vector<SRenderTarget> RenderTargets;
 
         /** Optional image used for depth and stencil testing. */
         Ref<Image> DepthStencil = nullptr;
@@ -325,6 +338,7 @@ namespace Elixir
         /** Depth used only by ELoadAction::Clear, which also clears stencil to zero. */
         float ClearDepth = 1.0f;
 
+        /** Area to render, which must fit in every target. */
         Extent2D RenderArea;
     };
 }

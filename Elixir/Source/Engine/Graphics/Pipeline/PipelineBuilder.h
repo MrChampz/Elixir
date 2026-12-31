@@ -19,7 +19,17 @@ namespace Elixir
         void EnableAlphaBlendingMax();
         void DisableBlending();
         void DisableDepthTest();
-        void SetRenderTargetFormat(EImageFormat format);
+
+        /**
+         * @brief Adds a render target that the pipeline writes.
+         *
+         * The order of the calls must match SRenderingInfo::RenderTargets. Targets accumulate
+         * until Clear, and all of them use the blending selected in this builder.
+         *
+         * @param target Description of the render target.
+         */
+        void AddRenderTarget(const SPipelineRenderTargetInfo& target);
+
         void SetDepthStencilFormat(EDepthStencilImageFormat format);
         void SetShader(const Ref<Shader>& shader);
         void SetBufferLayout(const BufferLayout& layout);
@@ -36,7 +46,7 @@ namespace Elixir
         SRenderTargetBlend m_RenderTargetBlend;
         SPipelineDepthStencilInfo m_DepthStencil;
 
-        EImageFormat m_RenderTargetFormat;
+        std::vector<SPipelineRenderTargetInfo> m_RenderTargets;
         EDepthStencilImageFormat m_DepthStencilFormat;
 
         Ref<Shader> m_Shader;

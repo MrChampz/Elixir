@@ -170,16 +170,16 @@ namespace Elixir::Vulkan::Initializers
     }
 
     /**
-     * @brief Describes a rendering scope with one color attachment.
+     * @brief Describes a rendering scope.
      * @param extent Area that rendering covers, from the first pixel.
-     * @param colorAttachments Color attachment.
+     * @param colorAttachments Color attachments in the order of the shader outputs.
      * @param depthAttachment Optional attachment for depth testing.
      * @param stencilAttachment Optional attachment for stencil testing. When both are present,
      * it must describe the same image as depthAttachment.
      */
     static VkRenderingInfo RenderingInfo(
         const Extent2D& extent,
-        const VkRenderingAttachmentInfo* colorAttachments,
+        const std::span<const VkRenderingAttachmentInfo> colorAttachments,
         const VkRenderingAttachmentInfo* depthAttachment = nullptr,
         const VkRenderingAttachmentInfo* stencilAttachment = nullptr
     )
@@ -190,8 +190,8 @@ namespace Elixir::Vulkan::Initializers
         info.renderArea.offset = { 0, 0 };
         info.renderArea.extent = Converters::GetExtent2D(extent);
         info.layerCount = 1;
-        info.colorAttachmentCount = 1;
-        info.pColorAttachments = colorAttachments;
+        info.colorAttachmentCount = (uint32_t)colorAttachments.size();
+        info.pColorAttachments = colorAttachments.data();
         info.pDepthAttachment = depthAttachment;
         info.pStencilAttachment = stencilAttachment;
 

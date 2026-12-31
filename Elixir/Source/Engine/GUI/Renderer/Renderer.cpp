@@ -100,7 +100,7 @@ namespace Elixir::GUI
         EE_PROFILE_ZONE_SCOPED_NAMED("GUI::Renderer::AddPasses")
 
         // The GUI blends over the output of earlier passes.
-        SRGPassParameters parameters{ .RenderTarget = SRGRenderTarget{ output } };
+        SRGPassParameters parameters{ .RenderTargets = {{ output }} };
 
         for (const auto& image : m_SampledTargets)
         {

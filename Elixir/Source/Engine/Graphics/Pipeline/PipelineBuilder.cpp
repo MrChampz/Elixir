@@ -100,9 +100,9 @@ namespace Elixir
         m_DepthStencil.MaxDepthBounds = 1.0f;
     }
 
-    void PipelineBuilder::SetRenderTargetFormat(const EImageFormat format)
+    void PipelineBuilder::AddRenderTarget(const SPipelineRenderTargetInfo& target)
     {
-        m_RenderTargetFormat = format;
+        m_RenderTargets.push_back(target);
     }
 
     void PipelineBuilder::SetDepthStencilFormat(const EDepthStencilImageFormat format)
@@ -129,6 +129,7 @@ namespace Elixir
         m_RenderTargetBlend = {};
         m_Shader = nullptr;
         m_VertexBufferLayout = {};
+        m_RenderTargets.clear();
         m_DepthStencilFormat = EDepthStencilImageFormat::Undefined;
     }
 
@@ -137,7 +138,7 @@ namespace Elixir
         SPipelineColorBlendInfo colorBlend{};
         colorBlend.LogicOpEnable = false;
         colorBlend.LogicOp = ELogicOp::Copy;
-        colorBlend.RenderTargets = { m_RenderTargetBlend };
+        colorBlend.RenderTargets.assign(m_RenderTargets.size(), m_RenderTargetBlend);
 
         SPipelineCreateInfo info{};
         info.InputAssembly = m_InputAssembly;
@@ -145,7 +146,7 @@ namespace Elixir
         info.Multisample = m_Multisample;
         info.ColorBlend = colorBlend;
         info.DepthStencil = m_DepthStencil;
-        info.RenderTargetFormat = m_RenderTargetFormat;
+        info.RenderTargets = m_RenderTargets;
         info.DepthStencilFormat = m_DepthStencilFormat;
         info.Shader = m_Shader;
         info.VertexBufferLayout = m_VertexBufferLayout;

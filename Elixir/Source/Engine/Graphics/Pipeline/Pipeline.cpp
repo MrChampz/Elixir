@@ -26,7 +26,8 @@ namespace Elixir
     GraphicsPipeline::GraphicsPipeline(
         const GraphicsContext* context,
         const SPipelineCreateInfo& info
-    ) : Pipeline(info), m_GraphicsContext(context)
+    ) : Pipeline(info),
+        m_GraphicsContext(context)
     {
         EE_PROFILE_ZONE_SCOPED()
         m_InputAssembly = info.InputAssembly;
@@ -35,7 +36,7 @@ namespace Elixir
         m_Multisample = info.Multisample;
         m_ColorBlend = info.ColorBlend;
         m_DepthStencil = info.DepthStencil;
-        m_RenderTargetFormat = info.RenderTargetFormat;
+        m_RenderTargets = info.RenderTargets;
         m_DepthStencilFormat = Converters::GetImageFormat(info.DepthStencilFormat);
         m_BufferLayout = info.VertexBufferLayout;
     }

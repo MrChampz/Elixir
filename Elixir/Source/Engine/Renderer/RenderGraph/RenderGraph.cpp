@@ -89,13 +89,13 @@ namespace Elixir::Renderer
 
         RecordBarriers(*cmd, pass);
 
-        const auto hasRenderTarget = pass.Parameters.RenderTarget.has_value();
-        if (hasRenderTarget && !BeginRendering(*cmd, pass))
+        const auto hasRenderTargets = !pass.Parameters.RenderTargets.empty();
+        if (hasRenderTargets && !BeginRendering(*cmd, pass))
             return;
 
         pass.Execute(RenderGraphPassContext(*this, pass, cmd));
 
-        if (hasRenderTarget)
+        if (hasRenderTargets)
             cmd->EndRendering();
     }
 
@@ -125,26 +125,29 @@ namespace Elixir::Renderer
 
     bool RenderGraph::BeginRendering(CommandBuffer& cmd, const SRGPass& pass) const
     {
-        const auto& [handle, loadAction, clearColor] = *pass.Parameters.RenderTarget;
+        const auto& targets = pass.Parameters.RenderTargets;
 
-        const auto* resource = m_Resources.Find(handle);
-        if (!resource || !resource->IsValid())
+        SRenderingInfo info;
+        info.RenderTargets.reserve(targets.size());
+
+        for (const auto& [handle, loadAction, clearColor] : targets)
         {
-            EE_CORE_ERROR(
-                "Render graph: Pass '{}' cannot render to an invalid image.",
-                pass.Name
-            )
-            return false;
+            const auto* resource = m_Resources.Find(handle);
+            if (!resource || !resource->IsValid())
+            {
+                EE_CORE_ERROR(
+                    "Render graph: Pass '{}' cannot render to an invalid image.",
+                    pass.Name
+                )
+                return false;
+            }
+
+            info.RenderTargets.push_back({ resource->Image, loadAction, clearColor });
         }
 
-        const Extent2D extent = resource->Image->GetExtent();
-
-        SRenderingInfo info{
-            .RenderTarget = resource->Image,
-            .LoadAction = loadAction,
-            .ClearColor = clearColor,
-            .RenderArea = extent
-        };
+        // The targets of a pass have the same size.
+        const Extent2D extent = info.RenderTargets.front().Image->GetExtent();
+        info.RenderArea = extent;
 
         if (const auto& target = pass.Parameters.DepthStencil)
         {
