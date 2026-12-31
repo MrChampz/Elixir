@@ -242,7 +242,12 @@ namespace
         MOCK_METHOD(void, BindIndexBuffer, (const IndexBuffer*), (override));
         MOCK_METHOD(void, BindIndexBuffer, (const DynamicIndexBuffer*), (override));
         MOCK_METHOD(void, BindIndexBuffer, (const Buffer*, EIndexType), (override));
-        MOCK_METHOD(void, ExecuteCommands, (std::span<Ref<CommandBuffer>>), (override));
+        MOCK_METHOD(
+            void,
+            ExecuteCommands,
+            (std::span<const Ref<CommandBuffer>>),
+            (override)
+        );
         MOCK_METHOD(void, Flush, (), (override));
 
         /** Barriers of each Barrier call, in recording order. */
@@ -683,24 +688,6 @@ TEST(RenderGraphTest, RejectsForeignHandlesWithoutValidation)
     EXPECT_FALSE(std::move(second).Build());
 }
 
-TEST(RenderGraphTest, BuilderReturnsTheImageOfItsHandles)
-{
-    const auto image = CreateImage();
-
-    RenderGraphBuilder builder(GetContext());
-    const auto handle = builder.RegisterExternalImage("Image", image);
-    EXPECT_EQ(builder.GetImage(handle), image);
-
-    RenderGraphBuilder other(GetContext());
-    const auto foreign = other.RegisterExternalImage("Foreign", CreateImage());
-    EXPECT_FALSE(builder.GetImage(foreign));
-    EXPECT_FALSE(builder.GetImage({}));
-
-    // Asking for an unknown image does not fail the builder.
-    builder.MarkOutput(handle);
-    EXPECT_TRUE(std::move(builder).Build());
-}
-
 TEST(RenderGraphTest, FindsRegisteredImagesWithoutRepeatingTheirContents)
 {
     const auto image = CreateImage();
@@ -718,7 +705,6 @@ TEST(RenderGraphTest, FindsRegisteredImagesWithoutRepeatingTheirContents)
     const auto found = builder.FindImage(image);
     ASSERT_TRUE(found.IsValid());
     EXPECT_EQ(found.Index, handle.Index);
-    EXPECT_EQ(builder.GetImage(found), image);
     EXPECT_FALSE(builder.FindImage(CreateImage()).IsValid());
 }
 
@@ -2032,7 +2018,6 @@ TEST(RenderGraphTest, DescribesExternalAndCreatedImages)
     EXPECT_EQ(builder.GetImageInfo(external), CreateColorInfo());
     EXPECT_EQ(builder.GetImageInfo(created), info);
     EXPECT_FALSE(builder.GetImageInfo({}));
-    EXPECT_FALSE(builder.GetImage(created));
 }
 
 TEST(RenderGraphTest, RejectsInvalidImageCreations)

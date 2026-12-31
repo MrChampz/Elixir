@@ -2,7 +2,6 @@
 #include "VulkanCommandPool.h"
 
 #include "VulkanCommandBuffer.h"
-#include "VulkanProfiler.h"
 #include "Utils.h"
 
 namespace Elixir::Vulkan
@@ -28,7 +27,7 @@ namespace Elixir::Vulkan
         }
     }
 
-    Ref<CommandBuffer> VulkanCommandPool::GetPrimaryCommandBuffer()
+    Ref<CommandBuffer> VulkanCommandPool::GetCommandBuffer(const ECommandBufferLevel level)
     {
         std::lock_guard lock(m_Mutex);
 
@@ -37,40 +36,17 @@ namespace Elixir::Vulkan
         auto& commands = m_RecycledCommands[frameIndex];
         for (auto it = commands.begin(); it != commands.end(); ++it)
         {
-            if ((*it)->IsPrimary())
+            if ((*it)->GetLevel() == level)
             {
                 const auto cmd = *it;
                 commands.erase(it);
+                cmd->Reset();
                 return cmd;
             }
         }
 
         // Create a new one
-        return CreateCommandBuffer(ECommandBufferLevel::Primary);
-    }
-
-    Ref<CommandBuffer> VulkanCommandPool::GetSecondaryCommandBuffer(
-        const std::string_view name
-    )
-    {
-        std::lock_guard lock(m_Mutex);
-
-        // Try to recycle
-        const auto frameIndex = m_GraphicsContext->GetFrameIndex();
-        auto& commands = m_RecycledCommands[frameIndex];
-        for (auto it = commands.begin(); it != commands.end(); ++it)
-        {
-            if ((*it)->IsSecondary())
-            {
-                const auto cmd = std::static_pointer_cast<VulkanCommandBuffer>(*it);
-                commands.erase(it);
-                cmd->SetName(name);
-                return cmd;
-            }
-        }
-
-        // Create a new one
-        return CreateCommandBuffer(ECommandBufferLevel::Secondary, name);
+        return CreateRef<VulkanCommandBuffer>(m_GraphicsContext, m_Pool, level);
     }
 
     void VulkanCommandPool::Recycle(const std::vector<Ref<CommandBuffer>>& commands)
@@ -81,10 +57,7 @@ namespace Elixir::Vulkan
         auto& recycled = m_RecycledCommands[frameIndex];
 
         for (auto& cmd : commands)
-        {
-            cmd->Reset();
             recycled.push_back(cmd);
-        }
     }
 
     void VulkanCommandPool::CreateCommandPool()
@@ -109,14 +82,6 @@ namespace Elixir::Vulkan
         );
 
         m_RecycledCommands.resize(m_GraphicsContext->GetFramesInFlight());
-    }
-
-    Ref<CommandBuffer> VulkanCommandPool::CreateCommandBuffer(
-        const ECommandBufferLevel level,
-        const std::string_view name
-    )
-    {
-        return CreateRef<VulkanCommandBuffer>(m_GraphicsContext, m_Pool, level, name);
     }
 
     /* VulkanCommandPoolManager  */
@@ -162,60 +127,11 @@ namespace Elixir::Vulkan
         return m_CommandPools[id].get();
     }
 
-    Ref<CommandBuffer> VulkanCommandPoolManager::GetPrimaryCommandBuffer()
-    {
-        return GetCommandPool()->GetPrimaryCommandBuffer();
-    }
-
-    Ref<CommandBuffer> VulkanCommandPoolManager::GetSecondaryCommandBuffer(
-        const std::string_view name
+    Ref<CommandBuffer> VulkanCommandPoolManager::GetCommandBuffer(
+        const ECommandBufferLevel level
     )
     {
-        return GetCommandPool()->GetSecondaryCommandBuffer(name);
-    }
-
-    void VulkanCommandPoolManager::EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd)
-    {
-        std::lock_guard lock(m_CommandsMutex);
-        m_CommandsQueue.push(cmd);
-    }
-
-    void VulkanCommandPoolManager::FlushSecondaryCommandBuffers(const Ref<CommandBuffer>& cmd)
-    {
-        std::lock_guard lock(m_CommandsMutex);
-
-        std::vector<Ref<CommandBuffer>> cmds;
-        cmds.reserve(m_CommandsQueue.size());
-
-        while (!m_CommandsQueue.empty())
-        {
-            const auto secondary = m_CommandsQueue.front();
-            secondary->End();
-
-            cmds.push_back(secondary);
-            m_CommandsQueue.pop();
-
-            RecycleCommandBuffer(secondary);
-        }
-
-        const auto profiler = m_GraphicsContext->GetProfiler();
-        if (!profiler || !profiler->IsActive())
-        {
-            cmd->ExecuteCommands(cmds);
-            return;
-        }
-
-        // Execute each secondary command buffer alone, between the timestamps of its GPU zone.
-        const auto primary = std::static_pointer_cast<VulkanCommandBuffer>(cmd);
-        for (auto& secondary : cmds)
-        {
-            VulkanProfilerZone zone(
-                profiler,
-                primary->GetVulkanCommandBuffer(),
-                secondary->GetName()
-            );
-            cmd->ExecuteCommands({&secondary, 1});
-        }
+        return GetCommandPool()->GetCommandBuffer(level);
     }
 
     void VulkanCommandPoolManager::RecycleCommandBuffer(const Ref<CommandBuffer>& cmd)

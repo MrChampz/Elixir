@@ -383,11 +383,7 @@ TEST_F(VulkanBufferTest, BufferReleasedWhileRecordingOutlivesTheSubmittedFrame)
             info.Usage = EBufferUsage::TransferDst;
 
             const auto buffer = Buffer::Create(Context, info);
-            const auto cmd = Context->GetSecondaryCommandBuffer();
-            cmd->Begin();
-            buffer->Fill(cmd, 7);
-            cmd->End();
-            Context->EnqueueSecondaryCommandBuffer(cmd);
+            buffer->Fill(Context->GetFrameCommandBuffer(), 7);
             ++recorded;
         });
     }
@@ -404,55 +400,15 @@ TEST_F(VulkanBufferTest, BufferReleasedWhileRecordingOutlivesTheSubmittedFrame)
         ADD_FAILURE() << error;
 }
 
-TEST_F(VulkanBufferTest, FrameCommandsRunAfterTheExecutedSecondaryCommandBuffers)
+TEST_F(VulkanBufferTest, FrameCommandBufferIsOnlyAvailableWhileAFrameRecords)
 {
-    SBufferCreateInfo info{};
-    info.Buffer = SBuffer(sizeof(uint32_t));
-    info.Usage = EBufferUsage::TransferSrc | EBufferUsage::TransferDst;
-    const auto buffer = Buffer::Create(Context, info);
-
-    auto readbackInfo = StagingBuffer::CreateBufferInfo(sizeof(uint32_t), nullptr);
-    readbackInfo.Usage = EBufferUsage::TransferDst;
-    const Ref<StagingBuffer> readback = CreateRef<VulkanStagingBuffer>(Context, readbackInfo);
-
-    // The swapchain can skip a frame, so record more than one. Each frame fills its own
-    // value, so a copy that runs too early cannot read the expected one.
-    constexpr uint32_t firstValue = 100;
+    // The swapchain can skip a frame, so record more than one.
     uint32_t recorded = 0;
     for (uint32_t frame = 0; frame < GraphicsContext::FRAMES + 1; ++frame)
     {
         Context->RenderFrame([&]()
         {
-            const auto fill = Context->GetSecondaryCommandBuffer("Fill");
-            fill->Begin();
-            buffer->Barrier(
-                fill.get(),
-                EPipelineStage::Transfer,
-                EPipelineAccess::TransferWrite
-            );
-            buffer->Fill(fill, firstValue + recorded);
-            fill->End();
-            Context->EnqueueSecondaryCommandBuffer(fill);
-            Context->ExecuteSecondaryCommandBuffers();
-
-            const auto cmd = Context->GetFrameCommandBuffer();
-            ASSERT_TRUE(cmd);
-            EXPECT_TRUE(cmd->IsPrimary());
-
-            // The copy reads the value of this frame only when the fill already ran.
-            buffer->Barrier(
-                cmd.get(),
-                EPipelineStage::Transfer,
-                EPipelineAccess::TransferRead
-            );
-            buffer->Copy(cmd, readback);
-            MakeCopiesVisibleToHost(cmd);
-            buffer->Barrier(
-                cmd.get(),
-                EPipelineStage::Transfer,
-                EPipelineAccess::TransferWrite
-            );
-            buffer->Fill(cmd, 9);
+            EXPECT_TRUE(Context->GetFrameCommandBuffer());
             ++recorded;
         });
     }
@@ -463,12 +419,139 @@ TEST_F(VulkanBufferTest, FrameCommandsRunAfterTheExecutedSecondaryCommandBuffers
         EXPECT_FALSE(Context->GetFrameCommandBuffer());
     });
     ASSERT_TRUE(completed);
+    EXPECT_GT(recorded, 0u);
+}
+
+TEST_F(VulkanBufferTest, SecondaryCommandBuffersOfOtherThreadsRunInTheRequestedOrder)
+{
+    SBufferCreateInfo info{};
+    info.Buffer = SBuffer(sizeof(uint32_t));
+    info.Usage = EBufferUsage::TransferSrc | EBufferUsage::TransferDst;
+    const auto buffer = Buffer::Create(Context, info);
+
+    auto readbackInfo = StagingBuffer::CreateBufferInfo(sizeof(uint32_t), nullptr);
+    readbackInfo.Usage = EBufferUsage::TransferDst;
+    const Ref<StagingBuffer> readback = CreateRef<VulkanStagingBuffer>(Context, readbackInfo);
+
+    const auto recordFill = [&](const uint32_t value)
+    {
+        auto cmd = Context->GetSecondaryCommandBuffer();
+        EXPECT_TRUE(cmd->IsSecondary());
+        cmd->Begin();
+        buffer->Barrier(cmd.get(), EPipelineStage::Transfer, EPipelineAccess::TransferWrite);
+        buffer->Fill(cmd, value);
+        cmd->End();
+        return cmd;
+    };
+
+    // The swapchain can skip a frame, so record more than one. Each frame fills its own
+    // value, so a copy that runs too early cannot read the expected one.
+    constexpr uint32_t firstValue = 100;
+    uint32_t recorded = 0;
+    for (uint32_t frame = 0; frame < GraphicsContext::FRAMES + 1; ++frame)
+    {
+        Context->RenderFrame([&]()
+        {
+            std::array<Ref<CommandBuffer>, 2> fills;
+            std::thread first([&] { fills[0] = recordFill(9); });
+            first.join();
+            std::thread second([&] { fills[1] = recordFill(firstValue + recorded); });
+            second.join();
+
+            const auto cmd = Context->GetFrameCommandBuffer();
+            ASSERT_TRUE(cmd);
+            EXPECT_TRUE(cmd->IsPrimary());
+            cmd->ExecuteCommands(fills);
+
+            // The copy reads the value of this frame only when both fills already ran.
+            buffer->Barrier(
+                cmd.get(),
+                EPipelineStage::Transfer,
+                EPipelineAccess::TransferRead
+            );
+            readback->Barrier(
+                cmd.get(),
+                EPipelineStage::Transfer,
+                EPipelineAccess::TransferWrite
+            );
+            buffer->Copy(cmd, readback);
+            MakeCopiesVisibleToHost(cmd);
+            ++recorded;
+        });
+    }
+
+    const auto completed = Context->RunRenderTaskAndWait([]()
+    {
+        Context->WaitForSubmittedFrames();
+    });
+    ASSERT_TRUE(completed);
     ASSERT_GT(recorded, 0u);
 
     const auto* value = static_cast<const uint32_t*>(readback->Map());
     ASSERT_NE(value, nullptr);
     EXPECT_EQ(*value, firstValue + recorded - 1);
     readback->Unmap();
+}
+
+TEST_F(VulkanBufferTest, ExecutedSecondaryCommandBuffersAreReused)
+{
+    // Keep every command buffer alive, so an address never belongs to two of them.
+    std::set<Ref<CommandBuffer>> used;
+    uint32_t recorded = 0;
+    for (uint32_t frame = 0; frame < GraphicsContext::FRAMES * 3; ++frame)
+    {
+        Context->RenderFrame([&]()
+        {
+            const auto cmd = Context->GetSecondaryCommandBuffer();
+            EXPECT_TRUE(cmd->IsSecondary());
+            cmd->Begin();
+            cmd->End();
+            Context->GetFrameCommandBuffer()->ExecuteCommands({ &cmd, 1 });
+
+            used.insert(cmd);
+            ++recorded;
+        });
+    }
+
+    const auto completed = Context->RunRenderTaskAndWait([]()
+    {
+        Context->WaitForSubmittedFrames();
+    });
+    ASSERT_TRUE(completed);
+    ASSERT_GT(recorded, GraphicsContext::FRAMES);
+    EXPECT_LE(used.size(), GraphicsContext::FRAMES);
+}
+
+TEST_F(VulkanBufferTest, ExecuteCommandsRejectsInvalidCommandBuffers)
+{
+    uint32_t recorded = 0;
+    for (uint32_t frame = 0; frame < GraphicsContext::FRAMES + 1; ++frame)
+    {
+        Context->RenderFrame([&]()
+        {
+            const auto cmd = Context->GetFrameCommandBuffer();
+            const Ref<CommandBuffer> missing;
+            cmd->ExecuteCommands({ &missing, 1 });
+            cmd->ExecuteCommands({ &cmd, 1 });
+
+            const auto secondary = Context->GetSecondaryCommandBuffer();
+            secondary->Begin();
+            cmd->ExecuteCommands({ &secondary, 1 });
+            secondary->End();
+            secondary->ExecuteCommands({ &secondary, 1 });
+
+            // Vulkan allows only one execution, so a rejected call must not count as one.
+            cmd->ExecuteCommands({ &secondary, 1 });
+            ++recorded;
+        });
+    }
+
+    const auto completed = Context->RunRenderTaskAndWait([]()
+    {
+        Context->WaitForSubmittedFrames();
+    });
+    ASSERT_TRUE(completed);
+    EXPECT_GT(recorded, 0u);
 }
 
 TEST_F(VulkanBufferTest, ReleasesRequestedDuringShutdownWaitForTheRenderingThread)

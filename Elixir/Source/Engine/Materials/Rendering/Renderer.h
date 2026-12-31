@@ -253,21 +253,23 @@ namespace Elixir::Materials::Rendering
         /**
          * @brief Adds the passes that draw all resolved material scenes, in order.
          *
-         * An invalid target handle logs an error and adds no passes. Materials that sample
-         * the scene color need a color target with TransferSrc usage and General layout. With
-         * any other target, their surfaces are skipped with an error.
+         * The first pass applies the load action of the color target even when there is
+         * nothing to draw. An invalid target handle logs an error and adds no passes.
          *
          * @param graphBuilder Builder of the frame graph that receives the passes. It needs an
          * image pool when a material samples the scene color.
-         * @param sceneColor Render target that the materials draw over.
+         * @param sceneColor Render target of the materials. Its load action applies before
+         * the first draw.
          * @param sceneDepth Depth-stencil target cleared before the first draw. It has the
          * same size as sceneColor.
          * @param scenes Scenes with material proxies resolved by MaterialSystem.
+         * @pre An external color target has TransferSrc usage and General layout when a
+         * material samples the scene color.
          * @pre The material render scenes stay valid until the graph executes in this frame.
          */
         void AddPasses(
             Elixir::Renderer::RenderGraphBuilder& graphBuilder,
-            Elixir::Renderer::SRGImageHandle sceneColor,
+            const Elixir::Renderer::SRGRenderTarget& sceneColor,
             Elixir::Renderer::SRGImageHandle sceneDepth,
             std::span<const SPreparedScene> scenes
         );
@@ -480,23 +482,16 @@ namespace Elixir::Materials::Rendering
         static bool RequiresSceneColorCopy(const SPreparedRenderItem& item);
 
         /**
-         * @brief Checks whether the graph can copy a color target.
-         * @param colorTarget External color target, or null for one that the graph creates.
-         * @return False after logging an error when the color target cannot be copied.
-         */
-        static bool CanCopySceneColor(const Ref<Image>& colorTarget);
-
-        /**
          * @brief Adds the passes that draw scenes with prepared material indices, in order.
          * @param graphBuilder Builder of the frame graph that receives the passes.
-         * @param sceneColor Render target of the passes.
+         * @param sceneColor Render target of the passes, with the load action of the first.
          * @param sceneDepth Depth-stencil target of the passes.
          * @param scenes Scenes with prepared material indices.
          * @pre Both handles belong to graphBuilder.
          */
         void AddScenePasses(
             Elixir::Renderer::RenderGraphBuilder& graphBuilder,
-            Elixir::Renderer::SRGImageHandle sceneColor,
+            const Elixir::Renderer::SRGRenderTarget& sceneColor,
             Elixir::Renderer::SRGImageHandle sceneDepth,
             std::span<const SPreparedRenderScene> scenes
         );

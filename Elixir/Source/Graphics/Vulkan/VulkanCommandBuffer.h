@@ -18,14 +18,11 @@ namespace Elixir::Vulkan
          * @param context Graphics context that owns the command buffer.
          * @param pool Command pool that allocates the command buffer.
          * @param level Level of the command buffer.
-         * @param name Name shown by the profiler. It must stay valid until the command buffer
-         * is executed. Empty uses the default name for the level.
          */
         explicit VulkanCommandBuffer(
             const GraphicsContext* context,
             VkCommandPool pool,
-            ECommandBufferLevel level,
-            std::string_view name = {}
+            ECommandBufferLevel level
         );
         ~VulkanCommandBuffer() override;
 
@@ -119,7 +116,7 @@ namespace Elixir::Vulkan
 
         /** Submit and execution methods **/
 
-        void ExecuteCommands(std::span<Ref<CommandBuffer>> cmds) override;
+        void ExecuteCommands(std::span<const Ref<CommandBuffer>> cmds) override;
 
         void Flush() override;
 

@@ -19,9 +19,8 @@ namespace Elixir::Vulkan
     VulkanCommandBuffer::VulkanCommandBuffer(
         const GraphicsContext* context,
         const VkCommandPool pool,
-        const ECommandBufferLevel level,
-        const std::string_view name
-    ) : CommandBuffer(context, level, name),
+        const ECommandBufferLevel level
+    ) : CommandBuffer(context, level),
         m_Ended(true),
         m_CommandPool(pool)
     {
@@ -67,7 +66,6 @@ namespace Elixir::Vulkan
     {
         EE_PROFILE_ZONE_SCOPED()
         VK_CHECK_RESULT(vkResetCommandBuffer(m_CommandBuffer, 0));
-        SetName({});
     }
 
     void VulkanCommandBuffer::Dispatch(
@@ -500,24 +498,39 @@ namespace Elixir::Vulkan
         );
     }
 
-    void VulkanCommandBuffer::ExecuteCommands(const std::span<Ref<CommandBuffer>> cmds)
+    void VulkanCommandBuffer::ExecuteCommands(const std::span<const Ref<CommandBuffer>> cmds)
     {
+        EE_PROFILE_ZONE_SCOPED()
         if (cmds.empty()) return;
+
+        if (!IsPrimary())
+        {
+            EE_CORE_ERROR("Only a primary command buffer can execute other command buffers.")
+            return;
+        }
 
         std::vector<VkCommandBuffer> vkCmds;
         vkCmds.reserve(cmds.size());
 
-        for (auto const& cmd : cmds)
+        for (const auto& cmd : cmds)
         {
             const auto vkCmd = std::static_pointer_cast<VulkanCommandBuffer>(cmd);
+            if (!vkCmd || !vkCmd->IsSecondary() || !vkCmd->m_Ended)
+            {
+                EE_CORE_ERROR("Only secondary command buffers that ended can be executed.")
+                return;
+            }
+
             vkCmds.push_back(vkCmd->GetVulkanCommandBuffer());
         }
 
-        vkCmdExecuteCommands(
-            m_CommandBuffer,
-            (uint32_t)vkCmds.size(),
-            vkCmds.data()
-        );
+        vkCmdExecuteCommands(m_CommandBuffer, (uint32_t)vkCmds.size(), vkCmds.data());
+
+        // The completion of other command buffers is unknown, so theirs cannot be reused.
+        if (!m_GraphicsContext->IsFrameCommandBuffer(this)) return;
+
+        for (const auto& cmd : cmds)
+            m_GraphicsContext->RecycleCommandBuffer(cmd);
     }
 
     void VulkanCommandBuffer::Flush()

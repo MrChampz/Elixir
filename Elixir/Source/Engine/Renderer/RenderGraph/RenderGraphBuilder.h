@@ -76,13 +76,6 @@ namespace Elixir::Renderer
         std::optional<SRGImageInfo> GetImageInfo(SRGImageHandle handle) const;
 
         /**
-         * @brief Returns the external image behind a handle.
-         * @param handle Image handle belonging to this builder.
-         * @return The image, or null for a created image and for an invalid or foreign handle.
-         */
-        Ref<Image> GetImage(SRGImageHandle handle) const;
-
-        /**
          * @brief Finds the handle of an image that is already registered.
          *
          * Use it to read an image that another system may have registered, without repeating

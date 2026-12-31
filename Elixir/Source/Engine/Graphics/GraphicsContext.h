@@ -163,64 +163,40 @@ namespace Elixir
          */
         virtual void WaitForSubmittedFrames() const = 0;
 
-        virtual void SetClearColor(const glm::vec4& color) = 0;
-
-        /** @brief Clears the context-owned LDR render target with the configured clear color. */
-        void Clear();
-
         /**
-         * @brief Clears a color target with the configured clear color.
-         * @param image Target image to clear; it must be in the General layout.
+         * @brief Sets the color that the application clears the scene with.
+         * @param color Linear RGBA color.
          */
-        void Clear(const Ref<Image>& image);
+        void SetClearColor(const glm::vec4& color) { m_ClearColor = color; }
+
+        /** @brief Returns the linear RGBA color that the application clears the scene with. */
+        const glm::vec4& GetClearColor() const { return m_ClearColor; }
 
         virtual void Resize(Extent2D extent) = 0;
 
         /**
-         * Returns a secondary command buffer that can be used to record GPU commands.
-         *
-         * Each call to this method returns a different CommandBuffer — either newly
-         * created or recycled from a pool.
-         *
-         * The returned command buffer must be enqueued for submission using
-         * @ref EnqueueSecondaryCommandBuffer
-         *
-         * All enqueued secondary command buffers are submitted together by a primary
-         * command buffer.
-         *
-         * @param name Name that the profiler shows on the GPU zone of the command buffer. It
-         * must stay valid until the command buffer is executed; use a string literal. Leave
-         * it empty to use CommandBuffer::DEFAULT_SECONDARY_NAME.
-         * @return A secondary command buffer.
-         */
-        virtual Ref<CommandBuffer> GetSecondaryCommandBuffer(
-            std::string_view name = {}
-        ) const = 0;
-
-        virtual void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd) const = 0;
-
-        /**
-         * @brief Executes the enqueued secondary command buffers in the frame command buffer.
-         *
-         * Call it before recording commands that depend on them. The context executes any
-         * remaining ones at the end of the frame. Logs an error when no frame is recording.
-         *
-         * @pre Call on the rendering thread, outside BeginRendering and EndRendering.
-         */
-        virtual void ExecuteSecondaryCommandBuffers() const = 0;
-
-        /**
          * @brief Returns the primary command buffer of the frame.
          *
-         * Secondary command buffers that are still enqueued run after its commands. Use
-         * ExecuteSecondaryCommandBuffers to run them first. The context begins, ends and
-         * submits the command buffer.
+         * The context begins, ends and submits the command buffer.
          *
-         * @return The primary command buffer, or null after logging an error when no frame
+         * @return The command buffer, or null after logging an error when no frame
          * is recording.
          * @pre Call on the rendering thread.
          */
         virtual Ref<CommandBuffer> GetFrameCommandBuffer() const = 0;
+
+        /**
+         * @brief Returns a secondary command buffer from the pool of the calling thread.
+         *
+         * Begin it, record it and end it on this thread. Then pass it to
+         * CommandBuffer::ExecuteCommands on the frame command buffer. It is reused only after
+         * it executes in a frame.
+         *
+         * @return A new or reused secondary command buffer.
+         * @pre A frame is recording, and the rendering thread waits for the calling thread
+         * before it ends the frame.
+         */
+        virtual Ref<CommandBuffer> GetSecondaryCommandBuffer() const = 0;
 
         /**
          * Block until the GPU has finished all submitted work.
@@ -257,9 +233,6 @@ namespace Elixir
 
         /** Returns the frame's render target as an image resource. */
         Ref<Image> GetRenderTarget() const { return m_RenderTarget; }
-        
-        /** Returns the frame's depth-stencil target as an image resource. */
-        Ref<Image> GetDepthStencilRenderTarget() const { return m_DepthStencilRenderTarget; }
 
         /**
          * @brief Returns the pool of images that are needed only for a short time.
@@ -287,7 +260,6 @@ namespace Elixir
         explicit GraphicsContext(EGraphicsAPI api, const Window* window);
 
       private:
-        virtual void ClearImage(const Ref<Image>& image) = 0;
         virtual void CreateRenderTargets() = 0;
 
       protected:
@@ -297,7 +269,7 @@ namespace Elixir
         EGraphicsAPI m_API;
         const Window* m_Window;
         Ref<Image> m_RenderTarget;
-        Ref<Image> m_DepthStencilRenderTarget;
+        glm::vec4 m_ClearColor{ 0.0f, 0.0f, 0.0f, 1.0f };
         Scope<ShaderBackend> m_ShaderBackend = nullptr;
         Scope<ImagePool> m_ImagePool;
 

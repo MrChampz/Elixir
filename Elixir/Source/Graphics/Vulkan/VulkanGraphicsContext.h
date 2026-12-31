@@ -81,13 +81,7 @@ namespace Elixir::Vulkan
         bool IsFrameRecording() const override { return m_IsFrameRecording; }
         void WaitForSubmittedFrames() const override;
 
-        void SetClearColor(const glm::vec4& color) override;
-
         void Resize(Extent2D extent) override;
-
-        Ref<CommandBuffer> GetSecondaryCommandBuffer(
-            std::string_view name = {}
-        ) const override;
 
         /**
          * @brief Get a primary command buffer for work submitted outside a frame.
@@ -99,10 +93,15 @@ namespace Elixir::Vulkan
          */
         Ref<CommandBuffer> GetPrimaryCommandBuffer() const;
 
-        void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd) const override;
-
-        void ExecuteSecondaryCommandBuffers() const override;
+        Ref<CommandBuffer> GetSecondaryCommandBuffer() const override;
         Ref<CommandBuffer> GetFrameCommandBuffer() const override;
+
+        /**
+         * @brief Return a command buffer to its pool when the current frame completes.
+         * @param cmd Command buffer that the current frame executes.
+         * @pre Call on the rendering thread.
+         */
+        void RecycleCommandBuffer(const Ref<CommandBuffer>& cmd) const;
 
         /**
          * @brief Checks whether a command buffer is the primary one of the current frame.
@@ -260,7 +259,6 @@ namespace Elixir::Vulkan
         void DestroySwapchain();
         void RecreateSwapchain();
 
-        void ClearImage(const Ref<Image>& image) override;
         void CreateRenderTargets() override;
 
         bool Prepare();
@@ -311,7 +309,6 @@ namespace Elixir::Vulkan
 
         std::vector<SFrameData> m_Frames;
         mutable DeferredReleaseQueue m_DeferredReleases{FRAMES};
-        VkClearColorValue m_ClearColor;
 
         SDeletionQueue m_DeletionQueue;
 

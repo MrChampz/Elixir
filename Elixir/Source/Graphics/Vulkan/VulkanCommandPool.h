@@ -15,31 +15,27 @@ namespace Elixir::Vulkan
         );
         ~VulkanCommandPool();
 
-        Ref<CommandBuffer> GetPrimaryCommandBuffer();
+        /**
+         * @brief Get a command buffer, reused or newly created.
+         * @param level Level of the command buffer.
+         * @return A command buffer that is ready to begin.
+         * @pre Call on the thread that owns this pool.
+         */
+        Ref<CommandBuffer> GetCommandBuffer(ECommandBufferLevel level);
 
         /**
-         * @brief Get a secondary command buffer, recycled or newly created.
-         * @param name Name shown by the profiler. Empty uses the default name.
-         * @return A secondary command buffer.
+         * @brief Make command buffers available again.
+         *
+         * The thread that owns this pool resets each one when it reuses it.
+         *
+         * @param commands Command buffers of this pool that the GPU completed.
          */
-        Ref<CommandBuffer> GetSecondaryCommandBuffer(std::string_view name);
-
         void Recycle(const std::vector<Ref<CommandBuffer>>& commands);
 
         VkCommandPool GetVulkanCommandPool() const { return m_Pool; }
 
       protected:
         void CreateCommandPool();
-        /**
-         * @brief Allocate a new command buffer from this pool.
-         * @param level Level of the command buffer.
-         * @param name Name shown by the profiler. Empty uses the default name.
-         * @return The new command buffer.
-         */
-        Ref<CommandBuffer> CreateCommandBuffer(
-            ECommandBufferLevel level,
-            std::string_view name = {}
-        );
 
         std::mutex m_Mutex;
         bool m_Transient = false;
@@ -61,27 +57,12 @@ namespace Elixir::Vulkan
 
         VulkanCommandPool* GetCommandPool();
 
-        Ref<CommandBuffer> GetPrimaryCommandBuffer();
-
         /**
-         * @brief Get a secondary command buffer from the calling thread's pool.
-         * @param name Name shown by the profiler. Empty uses the default name.
-         * @return A secondary command buffer.
+         * @brief Get a command buffer from the pool of the calling thread.
+         * @param level Level of the command buffer.
+         * @return A command buffer that is ready to begin.
          */
-        Ref<CommandBuffer> GetSecondaryCommandBuffer(std::string_view name);
-
-        void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd);
-
-        /**
-         * Execute all enqueue secondary CommandBuffers.
-         *
-         * When the profiler is active, each secondary command buffer runs in its own GPU
-         * zone, named after the command buffer.
-         *
-         * @param cmd primary CommandBuffer that will be used to execute the secondary ones.
-         * @pre cmd is the main command buffer of the frame, recorded on the render thread.
-         */
-        void FlushSecondaryCommandBuffers(const Ref<CommandBuffer>& cmd);
+        Ref<CommandBuffer> GetCommandBuffer(ECommandBufferLevel level);
 
         /**
          * Enqueue CommandBuffer to be recycled.
@@ -112,7 +93,6 @@ namespace Elixir::Vulkan
         std::queue<std::pair<VkFence, Ref<CommandBuffer>>> m_UploadQueue;
 
         std::mutex m_CommandsMutex;
-        std::queue<Ref<CommandBuffer>> m_CommandsQueue;
 
         /**
          * Collection of CommandBuffers queued for recycling.

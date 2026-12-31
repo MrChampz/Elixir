@@ -37,21 +37,14 @@ namespace Elixir
         bool IsRenderThread() const override { return true; }
         bool IsFrameRecording() const override { return false; }
         void WaitForSubmittedFrames() const override {}
-        void SetClearColor(const glm::vec4&) override {}
         void Resize(Extent2D) override {}
-        Ref<CommandBuffer> GetSecondaryCommandBuffer(std::string_view) const override
-        {
-            return nullptr;
-        }
-        void EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>&) const override {}
-        void ExecuteSecondaryCommandBuffers() const override {}
+        Ref<CommandBuffer> GetSecondaryCommandBuffer() const override { return nullptr; }
         Ref<CommandBuffer> GetFrameCommandBuffer() const override { return nullptr; }
         Extent3D GetSwapchainExtent() const override { return {}; }
         uint64_t GetMaxStorageBufferRange() const override { return 0; }
         glm::uvec3 GetMaxComputeWorkGroupCount() const override { return {0, 0, 0}; }
 
     private:
-        void ClearImage(const Ref<Image>&) override {}
         void CreateRenderTargets() override {}
     };
 }
