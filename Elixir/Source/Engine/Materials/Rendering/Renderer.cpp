@@ -69,7 +69,7 @@ namespace Elixir::Materials::Rendering
 
     void Renderer::AddPasses(
         RenderGraphBuilder& graphBuilder,
-        const SRGImageHandle sceneColor,
+        const SRGRenderTarget& sceneColor,
         const SRGImageHandle sceneDepth,
         const std::span<const SPreparedScene> scenes
     )
@@ -82,15 +82,10 @@ namespace Elixir::Materials::Rendering
             "Material rendering requires BeginFrame for the current graphics frame."
         )
 
-        if (!graphBuilder.GetImageInfo(sceneColor) || !graphBuilder.GetImageInfo(sceneDepth))
+        if (!graphBuilder.GetImageInfo(sceneColor.Image) ||
+            !graphBuilder.GetImageInfo(sceneDepth))
         {
             EE_CORE_ERROR("Material rendering requires a color target and a depth target.")
-            m_Textures.EndFrame();
-            return;
-        }
-
-        if (scenes.empty())
-        {
             m_Textures.EndFrame();
             return;
         }
@@ -99,6 +94,9 @@ namespace Elixir::Materials::Rendering
         {
             EE_CORE_ERROR("Material fallback texture registration failed.")
             m_Textures.EndFrame();
+
+            // Later passes read the color target, so it still needs its load action.
+            AddScenePasses(graphBuilder, sceneColor, sceneDepth, {});
             return;
         }
 
@@ -133,7 +131,7 @@ namespace Elixir::Materials::Rendering
 
     void Renderer::AddScenePasses(
         RenderGraphBuilder& graphBuilder,
-        const SRGImageHandle sceneColor,
+        const SRGRenderTarget& sceneColor,
         const SRGImageHandle sceneDepth,
         const std::span<const SPreparedRenderScene> scenes
     )
@@ -178,7 +176,7 @@ namespace Elixir::Materials::Rendering
             }
         );
 
-        const auto colorInfo = graphBuilder.GetImageInfo(sceneColor);
+        const auto colorInfo = graphBuilder.GetImageInfo(sceneColor.Image);
         const auto depthInfo = graphBuilder.GetImageInfo(sceneDepth);
         const STargetFormats targets{
             .RenderTarget = colorInfo->Format,
@@ -186,15 +184,12 @@ namespace Elixir::Materials::Rendering
         };
 
         SRGImageHandle sceneColorCopy;
-        const bool hasSceneColorCopy = needsSceneColorCopy &&
-            CanCopySceneColor(graphBuilder.GetImage(sceneColor));
-
-        if (hasSceneColorCopy)
+        if (needsSceneColorCopy)
             sceneColorCopy = graphBuilder.CreateImage("Scene Color Copy", *colorInfo);
 
         std::string name = "Opaque";
         SRGPassParameters parameters{
-            .RenderTarget = SRGRenderTarget{ sceneColor },
+            .RenderTarget = sceneColor,
             .DepthStencil = SRGDepthStencil{ sceneDepth, ELoadAction::Clear }
         };
 
@@ -233,8 +228,6 @@ namespace Elixir::Materials::Rendering
         {
             if (RequiresSceneColorCopy(item.Prepared))
             {
-                if (!hasSceneColorCopy) continue;
-
                 addDrawPass();
 
                 // Each layer sees opaque geometry and all transparent layers already behind it.
@@ -242,21 +235,24 @@ namespace Elixir::Materials::Rendering
                     "Copy Scene Color",
                     {
                         .Images = {
-                            { sceneColor, EResourceAccess::TransferSrc },
+                            { sceneColor.Image, EResourceAccess::TransferSrc },
                             { sceneColorCopy, EResourceAccess::TransferDst }
                         }
                     },
-                    [sceneColor, sceneColorCopy](const RenderGraphPassContext& context)
+                    [source = sceneColor.Image, sceneColorCopy](
+                        const RenderGraphPassContext& context
+                    )
                     {
-                        const auto source = context.GetImage(sceneColor);
+                        const auto image = context.GetImage(source);
                         const auto copy = context.GetImage(sceneColorCopy);
-                        if (source && copy)
-                            source->Copy(context.GetCommandBuffer(), copy);
+                        if (image && copy)
+                            image->Copy(context.GetCommandBuffer(), copy);
                     }
                 );
 
                 name = "Transparent";
                 parameters.Images = {{ sceneColorCopy, EResourceAccess::ShaderReadGraphics }};
+                parameters.RenderTarget->LoadAction = ELoadAction::Load;
                 parameters.DepthStencil->LoadAction = ELoadAction::Load;
             }
 
@@ -279,23 +275,6 @@ namespace Elixir::Materials::Rendering
 
         const auto& shader = compiled->GetShader(GetShaderVariant(item.Item->Pass));
         return shader && shader->HasBinding("sceneColorTexture");
-    }
-
-    bool Renderer::CanCopySceneColor(const Ref<Image>& colorTarget)
-    {
-        // The graph creates its images with the usage and layout that the copy needs.
-        if (!colorTarget)
-            return true;
-
-        if ((colorTarget->GetUsage() & EImageUsage::TransferSrc) &&
-            colorTarget->GetLayout() == EImageLayout::General)
-            return true;
-
-        EE_CORE_ERROR(
-            "Scene-color sampling requires a color target with TransferSrc usage and "
-            "General layout."
-        )
-        return false;
     }
 
     std::optional<SProgramKey> Renderer::GetProgramKey(

@@ -275,7 +275,7 @@ namespace
     }
 
     /**
-     * @brief Creates a depth target with the format of the graphics context.
+     * @brief Creates a depth target.
      * @param context Graphics context that owns the image.
      */
     Ref<Image> CreateDepthTarget(const VulkanGraphicsContext* context)
@@ -284,7 +284,7 @@ namespace
             .Width = TargetSize,
             .Height = TargetSize,
             .Type = EImageType::_2D,
-            .Format = context->GetDepthStencilRenderTarget()->GetFormat(),
+            .Format = EImageFormat::D32_SFLOAT,
             .Usage = EImageUsage::DepthStencil,
             .InitialLayout = EImageLayout::DepthWrite
         });
@@ -387,7 +387,7 @@ namespace
                             );
                         }
 
-                        m_Materials.AddPasses(graphBuilder, target, sceneDepth);
+                        m_Materials.AddPasses(graphBuilder, { target }, sceneDepth);
                     }
                 );
                 result = m_Materials.GetLastRenderResult();
@@ -404,6 +404,67 @@ namespace
         SRenderResult Render(const Ref<Image>& color)
         {
             return Render(color, CreateDepthTarget(m_Context));
+        }
+
+        /**
+         * @brief Renders one frame to targets that the graph creates, as the application does.
+         * @param output Image that receives a copy of the color target.
+         * @param clearColor Color that the frame clears the color target with.
+         */
+        SRenderResult RenderToCreatedTargets(
+            const Ref<Image>& output,
+            const glm::vec4& clearColor
+        )
+        {
+            SRenderResult result;
+            m_Context->RenderFrame([&]
+            {
+                m_Materials.BeginFrame();
+                m_Renderer.BeginFrame(PixelCamera(), m_Lighting);
+                EXPECT_TRUE(m_Renderer.Render(m_Mesh));
+                m_Renderer.EndFrame();
+                RecordRenderGraph(
+                    m_Context,
+                    output,
+                    [&](auto& graphBuilder, const auto target)
+                    {
+                        const auto color = graphBuilder.CreateImage(
+                            "Scene Color",
+                            { .Extent = output->GetExtent(), .Format = output->GetFormat() }
+                        );
+                        const auto depth = graphBuilder.CreateImage(
+                            "Scene Depth",
+                            {
+                                .Extent = output->GetExtent(),
+                                .Format = EImageFormat::D32_SFLOAT
+                            }
+                        );
+                        m_Materials.AddPasses(
+                            graphBuilder,
+                            { color, ELoadAction::Clear, clearColor },
+                            depth
+                        );
+                        graphBuilder.AddPass(
+                            "Copy Output",
+                            {
+                                .Images = {
+                                    { color, EResourceAccess::TransferSrc },
+                                    { target, EResourceAccess::TransferDst }
+                                }
+                            },
+                            [color, target](const auto& pass)
+                            {
+                                const auto source = pass.GetImage(color);
+                                source->Copy(pass.GetCommandBuffer(), pass.GetImage(target));
+                            }
+                        );
+                    }
+                );
+                result = m_Materials.GetLastRenderResult();
+            });
+            EXPECT_TRUE(m_Context->RunRenderTaskAndWait([] {}));
+            m_Context->WaitDeviceIdle();
+            return result;
         }
 
     private:
@@ -524,32 +585,62 @@ TEST(VulkanMaterialRendererTest, TransmissionShowsTheLayersBehindIt)
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
 }
 
-TEST(VulkanMaterialRendererTest, SkipsTransmissionWhenTheTargetCannotBeCopied)
+TEST(VulkanMaterialRendererTest, DrawsOverTheClearColorOfACreatedTarget)
 {
     const auto context = VulkanTestContext::Get().GetGraphicsContext();
     ValidationErrors errors(*context);
     LayerScene scene(context);
 
-    const auto color = CreateColorTarget(context, 102, EImageLayout::RenderTarget);
-    const auto result = scene.Render(color);
-    EXPECT_EQ(result.MaterialCount, 5u);
-    EXPECT_EQ(result.DrawCount, 3u);
+    const auto output = CreateColorTarget(context);
 
-    const auto prepareCopy = [&]
+    // The graph reuses its images, so the second frame must not keep the first color.
+    for (const auto blue : { 1.0f, 0.4f })
     {
-        const auto cmd = context->GetPrimaryCommandBuffer();
-        cmd->Begin();
-        color->Transition(cmd, EImageLayout::General);
-        cmd->Flush();
-    };
-    ASSERT_TRUE(context->RunRenderTaskAndWait(prepareCopy));
+        const auto result = scene.RenderToCreatedTargets(output, { 0.0f, 0.0f, blue, 1.0f });
+        EXPECT_EQ(result.DrawCount, 5u);
 
-    constexpr std::array expectedPixels{
-        SExpectedPixel{ "Opaque", 0, 0, { 204, 51, 26, 255 } },
-        SExpectedPixel{ "Closer opaque", 13, 3, { 26, 153, 26, 255 } },
-        SExpectedPixel{ "Translucent over opaque", 5, 8, { 102, 153, 13, 255 } },
-        SExpectedPixel{ "Only transmission", 15, 8, { 0, 0, 102, 255 } }
-    };
+        const std::array expectedPixels{
+            SExpectedPixel{ "Background", 15, 15, { 0, 0, (int)(blue * 255.0f), 255 } },
+            SExpectedPixel{ "Opaque", 0, 0, { 204, 51, 26, 255 } },
+            SExpectedPixel{ "Closer opaque", 13, 3, { 26, 153, 26, 255 } }
+        };
+        ExpectPixels(ReadPixels(context, output), expectedPixels);
+    }
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
+TEST(VulkanMaterialRendererTest, ClearsTheColorTargetWithoutScenes)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+    ShaderLoader loader(context);
+    MaterialSystem materials(context, {}, &loader);
+
+    const auto color = CreateColorTarget(context);
+    context->RenderFrame([&]
+    {
+        materials.BeginFrame();
+        RecordRenderGraph(
+            context,
+            color,
+            [&](auto& graphBuilder, const auto target)
+            {
+                const auto depth = graphBuilder.CreateImage(
+                    "Scene Depth",
+                    { .Extent = color->GetExtent(), .Format = EImageFormat::D32_SFLOAT }
+                );
+                materials.AddPasses(
+                    graphBuilder,
+                    { target, ELoadAction::Clear, glm::vec4(1.0f, 0.0f, 0.0f, 1.0f) },
+                    depth
+                );
+            }
+        );
+    });
+    ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));
+    context->WaitDeviceIdle();
+
+    constexpr std::array expectedPixels{ SExpectedPixel{ "Clear", 8, 8, { 255, 0, 0, 255 } } };
     ExpectPixels(ReadPixels(context, color), expectedPixels);
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
 }
@@ -629,7 +720,7 @@ TEST(VulkanMaterialRendererTest, DrawsVerticesThatTheGraphSkins)
                     depth,
                     ERGInitialContents::None
                 );
-                materials.AddPasses(graphBuilder, target, sceneDepth);
+                materials.AddPasses(graphBuilder, { target }, sceneDepth);
             };
             RecordRenderGraph(context, color, addPasses);
         });
@@ -685,7 +776,7 @@ TEST(VulkanMaterialRendererTest, SkinsVerticesBeforeThePassesThatDrawThem)
                 ERGInitialContents::None
             );
             if (draws)
-                materials.AddPasses(graphBuilder, target, sceneDepth);
+                materials.AddPasses(graphBuilder, { target }, sceneDepth);
             graphBuilder.MarkOutput(target);
 
             const auto graph = std::move(graphBuilder).Build();

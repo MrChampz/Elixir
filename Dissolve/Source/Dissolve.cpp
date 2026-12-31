@@ -477,8 +477,6 @@ void Dissolve::Render(
     auto& aether = GetAetherManager();
     aether.BeginFrame(frameTime);
 
-    m_GraphicsContext->Clear();
-
     UpdateAnimation(frameTime.GetSeconds());
     m_SkeletalMeshRenderer->BeginFrame(m_CameraController->GetCamera(), s_LightingSetup);
     if (m_AttachmentRenderer)

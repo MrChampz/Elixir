@@ -74,6 +74,12 @@ namespace Elixir
         static Application& Get() { return *s_Application; }
 
     protected:
+        /** Format of the HDR image that world renderers draw to. */
+        static constexpr auto SCENE_COLOR_FORMAT = EImageFormat::R16G16B16A16_SFLOAT;
+
+        /** Format of the depth image that world renderers test against. */
+        static constexpr auto SCENE_DEPTH_FORMAT = EImageFormat::D32_SFLOAT;
+
         bool OnWindowClose(WindowCloseEvent& event);
         bool OnWindowResize(WindowResizeEvent& event);
         bool OnFramebufferResize(const FramebufferResizeEvent& event);
@@ -88,14 +94,9 @@ namespace Elixir
          */
         void RenderFrame(Timestep frameTime, const Ref<const GUI::RenderBatch>& guiFrame);
 
-        // Creates the application-owned HDR target used by world renderers.
-        void CreateSceneTarget(const Extent3D& extent);
-
         Executor& m_Executor;
         Scope<Window> m_Window;
         Scope<GraphicsContext> m_GraphicsContext;
-
-        Ref<Image> m_SceneTarget;
 
         Scope<ShaderLoader> m_ShaderLoader;
         Scope<GUI::Manager> m_GUIManager;

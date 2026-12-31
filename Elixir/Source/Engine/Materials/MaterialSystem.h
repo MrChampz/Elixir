@@ -59,26 +59,27 @@ namespace Elixir::Materials
         /**
          * @brief Adds the passes that draw all scenes submitted for the current frame.
          *
-         * The passes draw over the contents of the color target. They are culled unless a
-         * later pass reads the color target or the caller marks it as an output.
-         * An invalid target handle logs an error and adds no passes.
-         *
-         * Materials that sample the scene color need a color target with TransferSrc usage and
-         * General layout. With any other target, their surfaces are skipped with an error.
+         * The passes are culled unless a later pass reads the color target or the caller
+         * marks it as an output. The first pass applies the load action of the color target
+         * even when there is nothing to draw. An invalid target handle logs an error and adds
+         * no passes.
          *
          * The draws read their geometry without declaring it. When passes of this graph write
          * it, first add them and call RenderGraphBuilder::UseExternalAccess.
          *
          * @param graphBuilder Builder of the frame graph that receives the passes.
-         * @param sceneColor Render target that the materials draw over.
+         * @param sceneColor Render target of the materials. Its load action applies before
+         * the first draw.
          * @param sceneDepth Depth-stencil target cleared before the first draw. It has the
          * same size as sceneColor.
+         * @pre An external color target has TransferSrc usage and General layout when a
+         * material samples the scene color.
          * @pre BeginFrame was called for the current graphics frame.
          * @pre The graph executes in this frame, before the next BeginFrame.
          */
         void AddPasses(
             Elixir::Renderer::RenderGraphBuilder& graphBuilder,
-            Elixir::Renderer::SRGImageHandle sceneColor,
+            const Elixir::Renderer::SRGRenderTarget& sceneColor,
             Elixir::Renderer::SRGImageHandle sceneDepth
         );
 

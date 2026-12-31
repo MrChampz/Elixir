@@ -19,10 +19,8 @@ namespace Elixir::Vulkan
     VulkanCommandBuffer::VulkanCommandBuffer(
         const GraphicsContext* context,
         const VkCommandPool pool,
-        const ECommandBufferLevel level,
-        const std::string_view name
-    ) : CommandBuffer(context, level, name),
-        m_Ended(true),
+        const ECommandBufferLevel level
+    ) : CommandBuffer(context, level),
         m_CommandPool(pool)
     {
         EE_PROFILE_ZONE_SCOPED()
@@ -38,7 +36,9 @@ namespace Elixir::Vulkan
     void VulkanCommandBuffer::Begin()
     {
         EE_PROFILE_ZONE_SCOPED()
-        if (!m_Ended) return;
+
+        if (m_State == EState::Recording)
+            return;
 
         VkCommandBufferInheritanceInfo inheritanceInfo{};
         inheritanceInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO;
@@ -50,24 +50,25 @@ namespace Elixir::Vulkan
         beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 
         VK_CHECK_RESULT(vkBeginCommandBuffer(m_CommandBuffer, &beginInfo));
-        m_Ended = false;
+        m_State = EState::Recording;
     }
 
     void VulkanCommandBuffer::End()
     {
         EE_PROFILE_ZONE_SCOPED()
 
-        if (m_Ended) return;
+        if (m_State != EState::Recording)
+            return;
 
         VK_CHECK_RESULT(vkEndCommandBuffer(m_CommandBuffer));
-        m_Ended = true;
+        m_State = EState::Executable;
     }
 
     void VulkanCommandBuffer::Reset()
     {
         EE_PROFILE_ZONE_SCOPED()
         VK_CHECK_RESULT(vkResetCommandBuffer(m_CommandBuffer, 0));
-        SetName({});
+        m_State = EState::Initial;
     }
 
     void VulkanCommandBuffer::Dispatch(
@@ -500,24 +501,53 @@ namespace Elixir::Vulkan
         );
     }
 
-    void VulkanCommandBuffer::ExecuteCommands(const std::span<Ref<CommandBuffer>> cmds)
+    void VulkanCommandBuffer::ExecuteCommands(const std::span<const Ref<CommandBuffer>> cmds)
     {
+        EE_PROFILE_ZONE_SCOPED()
         if (cmds.empty()) return;
+
+        if (!IsPrimary())
+        {
+            EE_CORE_ERROR("Only a primary command buffer can execute other command buffers.")
+            return;
+        }
 
         std::vector<VkCommandBuffer> vkCmds;
         vkCmds.reserve(cmds.size());
 
-        for (auto const& cmd : cmds)
+        for (const auto& cmd : cmds)
         {
             const auto vkCmd = std::static_pointer_cast<VulkanCommandBuffer>(cmd);
-            vkCmds.push_back(vkCmd->GetVulkanCommandBuffer());
+            if (!vkCmd || !vkCmd->IsSecondary() || vkCmd->m_State != EState::Executable)
+            {
+                EE_CORE_ERROR("Only recorded secondary command buffers can be executed, once.")
+                return;
+            }
+
+            const auto handle = vkCmd->GetVulkanCommandBuffer();
+            if (std::ranges::find(vkCmds, handle) != vkCmds.end())
+            {
+                EE_CORE_ERROR("A secondary command buffer cannot repeat in the same list.")
+                return;
+            }
+
+            vkCmds.push_back(handle);
         }
 
-        vkCmdExecuteCommands(
-            m_CommandBuffer,
-            (uint32_t)vkCmds.size(),
-            vkCmds.data()
-        );
+        vkCmdExecuteCommands(m_CommandBuffer, (uint32_t)vkCmds.size(), vkCmds.data());
+
+        // Vulkan allows only one execution of each recording.
+        for (const auto& cmd : cmds)
+        {
+            const auto vkCmd = std::static_pointer_cast<VulkanCommandBuffer>(cmd);
+            vkCmd->m_State = EState::Initial;
+        }
+
+        // The completion of other command buffers is unknown, so theirs cannot be reused.
+        if (!m_GraphicsContext->IsFrameCommandBuffer(this)) return;
+
+        for (const auto& cmd : cmds)
+            m_GraphicsContext->RecycleCommandBuffer(cmd);
     }
 
     void VulkanCommandBuffer::Flush()

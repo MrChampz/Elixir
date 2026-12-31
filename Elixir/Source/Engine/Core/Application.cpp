@@ -40,7 +40,6 @@ namespace Elixir
 
         m_GraphicsContext = GraphicsContext::Create(EGraphicsAPI::Vulkan, &m_Executor, m_Window.get());
         m_GraphicsContext->Init();
-        CreateSceneTarget(m_GraphicsContext->GetSwapchainExtent());
 
         m_ShaderLoader = CreateScope<ShaderLoader>(m_GraphicsContext.get());
         m_PostProcessor = CreateScope<PostProcessor>(
@@ -240,30 +239,36 @@ namespace Elixir
 
         RenderGraphBuilder graphBuilder(*m_GraphicsContext);
 
-        const auto sceneColor = graphBuilder.RegisterExternalImage(
+        const auto target = m_GraphicsContext->GetRenderTarget();
+
+        const auto output = graphBuilder.RegisterExternalImage("Output", target);
+        graphBuilder.MarkOutput(output);
+
+        const auto sceneColor = graphBuilder.CreateImage(
             "Scene Color",
-            m_SceneTarget
+            { .Extent = target->GetExtent(), .Format = SCENE_COLOR_FORMAT }
         );
-        const auto sceneDepth = graphBuilder.RegisterExternalImage(
+        const auto sceneDepth = graphBuilder.CreateImage(
             "Scene Depth",
-            m_GraphicsContext->GetDepthStencilRenderTarget(),
-            ERGInitialContents::None
-        );
-        const auto output = graphBuilder.RegisterExternalImage(
-            "Output",
-            m_GraphicsContext->GetRenderTarget()
+            { .Extent = target->GetExtent(), .Format = SCENE_DEPTH_FORMAT }
         );
 
         m_MaterialSystem->BeginFrame();
-        m_GraphicsContext->Clear(m_SceneTarget);
 
         Render(frameTime, graphBuilder);
 
-        m_MaterialSystem->AddPasses(graphBuilder, sceneColor, sceneDepth);
+        m_MaterialSystem->AddPasses(
+            graphBuilder,
+            {
+                .Image = sceneColor,
+                .LoadAction = ELoadAction::Clear,
+                .ClearColor = m_GraphicsContext->GetClearColor()
+            },
+            sceneDepth
+        );
+
         m_PostProcessor->AddPasses(graphBuilder, sceneColor, output);
         m_GUIManager->AddPasses(graphBuilder, output, guiFrame);
-
-        graphBuilder.MarkOutput(output);
 
         // The builder already logged the reason when it cannot produce a graph.
         const auto graph = std::move(graphBuilder).Build();
@@ -356,29 +361,12 @@ namespace Elixir
         // until each platform reports that its live resize operation has finished.
         m_GraphicsContext->EnqueueRenderTask([
             context = m_GraphicsContext.get(),
-            sceneTarget = m_SceneTarget,
             extent
         ]()
         {
             context->Resize(extent);
-            sceneTarget->Resize({ extent.Width, extent.Height, 1 });
         });
 
         return false;
-    }
-
-    void Application::CreateSceneTarget(const Extent3D& extent)
-    {
-        m_SceneTarget = Image::Create(m_GraphicsContext.get(), {
-            .Width = extent.Width,
-            .Height = extent.Height,
-            .Depth = extent.Depth,
-            .Type = EImageType::_2D,
-            .Format = EImageFormat::R16G16B16A16_SFLOAT,
-            .Usage = EImageUsage::RenderTarget | EImageUsage::Sampled |
-                EImageUsage::TransferSrc | EImageUsage::TransferDst,
-            .InitialLayout = EImageLayout::General,
-        });
-        EE_CORE_ASSERT(m_SceneTarget, "Application could not create the HDR scene target.")
     }
 }

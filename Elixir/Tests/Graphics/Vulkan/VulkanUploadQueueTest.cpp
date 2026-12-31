@@ -470,11 +470,7 @@ TEST(VulkanUploadQueueTest, FrameCommandsUseAnImageDestroyedDuringTheFrame)
     context->RenderFrame([&]
     {
         auto image = CreateImage(context, 8);
-        const auto cmd = context->GetSecondaryCommandBuffer();
-        cmd->Begin();
-        image->Transition(cmd, EImageLayout::General);
-        cmd->End();
-        context->EnqueueSecondaryCommandBuffer(cmd);
+        image->Transition(context->GetFrameCommandBuffer(), EImageLayout::General);
 
         // The frame is submitted later and still has to acquire the image.
         image.reset();

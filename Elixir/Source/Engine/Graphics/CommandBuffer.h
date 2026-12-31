@@ -15,9 +15,13 @@ namespace Elixir
     class IndexBuffer;
     class DynamicIndexBuffer;
 
+    /** Way in which the commands of a command buffer reach the GPU. */
     enum class ECommandBufferLevel : uint8_t
     {
+        /** Submitted to the GPU. */
         Primary = 0,
+
+        /** Executed by a primary command buffer. */
         Secondary
     };
 
@@ -181,7 +185,21 @@ namespace Elixir
 
         /** Submit and execution methods **/
 
-        virtual void ExecuteCommands(std::span<Ref<CommandBuffer>> cmds) = 0;
+        /**
+         * @brief Execute secondary command buffers, in order, from this primary one.
+         *
+         * Barriers are not added between them. Bind pipelines, buffers and dynamic state
+         * again before recording more draws or dispatches in this command buffer. Invalid
+         * command buffers log an error and none of the list executes.
+         *
+         * The frame command buffer returns them to their pools when the frame completes, so
+         * do not use them after this call.
+         *
+         * @param cmds Secondary command buffers. Execute each one only once.
+         * @pre This command buffer is recording, outside BeginRendering and EndRendering.
+         * Recording has ended in every command buffer of the list.
+         */
+        virtual void ExecuteCommands(std::span<const Ref<CommandBuffer>> cmds) = 0;
 
         // virtual void Submit(
         //     const Ref<Pipeline>& pipeline,
@@ -196,73 +214,28 @@ namespace Elixir
          */
         virtual void Flush() = 0;
 
-        [[nodiscard]] ECommandBufferLevel GetLevel() const { return m_Level; }
-        [[nodiscard]] bool IsPrimary() const { return m_Level == ECommandBufferLevel::Primary; }
-        [[nodiscard]] bool IsSecondary() const { return m_Level == ECommandBufferLevel::Secondary; }
+        /** @brief Get the level of this command buffer. */
+        ECommandBufferLevel GetLevel() const { return m_Level; }
 
-        /**
-         * @brief Get the name of this command buffer.
-         *
-         * The profiler shows the name on the GPU zone that times this command buffer.
-         *
-         * @return The name given when the command buffer was acquired, or the default name
-         * for its level.
-         */
-        std::string_view GetName() const { return m_Name; }
+        /** @brief Check whether this command buffer is submitted to the GPU. */
+        bool IsPrimary() const { return m_Level == ECommandBufferLevel::Primary; }
 
-        /** Name of a primary command buffer that was not given one. */
-        static constexpr std::string_view DEFAULT_PRIMARY_NAME = "Primary Command Buffer";
-
-        /** Name of a secondary command buffer that was not given one. */
-        static constexpr std::string_view DEFAULT_SECONDARY_NAME = "Secondary Command Buffer";
+        /** @brief Check whether a primary command buffer executes this one. */
+        bool IsSecondary() const { return m_Level == ECommandBufferLevel::Secondary; }
 
       protected:
         /**
          * @brief Create the API-independent state of a command buffer.
          * @param context Graphics context that owns the command buffer.
          * @param level Level of the command buffer.
-         * @param name Name shown by the profiler. It must stay valid until the command buffer
-         * is executed. Empty uses the default name for the level.
          */
-        explicit CommandBuffer(
-            const GraphicsContext* context,
-            const ECommandBufferLevel level,
-            const std::string_view name = {}
-        ) : m_Level(level), m_GraphicsContext(context)
-        {
-            SetName(name);
-        }
-
-        /**
-         * @brief Get the default name for a command buffer level.
-         * @param level Level of the command buffer.
-         * @return DEFAULT_PRIMARY_NAME or DEFAULT_SECONDARY_NAME.
-         */
-        static std::string_view GetDefaultName(const ECommandBufferLevel level)
-        {
-            if (level == ECommandBufferLevel::Primary) return DEFAULT_PRIMARY_NAME;
-            return DEFAULT_SECONDARY_NAME;
-        }
-
-        /**
-         * @brief Set the name of this command buffer.
-         *
-         * A backend uses it to rename a command buffer that it reuses.
-         *
-         * @param name Name shown by the profiler. It must stay valid until the command buffer
-         * is executed. Empty uses the default name for the level of the command buffer.
-         */
-        void SetName(const std::string_view name)
-        {
-            m_Name = name.empty() ? GetDefaultName(m_Level) : name;
-        }
+        explicit CommandBuffer(const GraphicsContext* context, const ECommandBufferLevel level)
+          : m_Level(level),
+            m_GraphicsContext(context) {}
 
         ECommandBufferLevel m_Level;
 
         const GraphicsContext* m_GraphicsContext;
-
-        /** Name shown by the profiler. It refers to a string that outlives the execution. */
-        std::string_view m_Name;
 
       private:
         /**

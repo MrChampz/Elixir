@@ -63,7 +63,7 @@ private:
     void OpenVFXAsset(const std::filesystem::path& asset);
     struct SPreview
     {
-        Ref<Image> HDRTarget, DisplayTarget, DepthTarget;
+        Ref<Image> DisplayTarget;
         Scope<Materials::MaterialSystem> Materials;
         Scope<PostProcessor> PostProcess;
     };
@@ -74,8 +74,19 @@ private:
         VFXPanel* Panel;
         int Tab;
     };
-    // Recreates preview render targets when the viewport dimensions change.
+    // Recreates the display target of a preview when the viewport dimensions change.
     bool ResizePreview(SPreview& document, const Extent3D& extent);
+    /**
+     * @brief Adds the passes that draw the submitted scenes of a preview and display them.
+     * @param graphBuilder Builder of the frame graph that receives the passes.
+     * @param preview Preview whose material frame has begun.
+     * @param active Whether the preview is visible. Otherwise, only end its material frame.
+     */
+    void AddPreviewPasses(
+        Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+        const SPreview& preview,
+        bool active
+    ) const;
     struct SMeshDocument : SPreview
     {
         std::filesystem::path Path;

@@ -119,8 +119,6 @@ namespace Elixir
 
         m_ImagePool = CreateScope<ImagePool>(*this);
 
-        SetClearColor({ 0.0f, 0.0f, 0.0f, 1.0f });
-
         EE_CORE_INFO("Vulkan Renderer:")
 		EE_CORE_INFO("  Vendor: {0}", DeviceUtils::GetVendorName(m_GPUProperties.vendorID));
 		EE_CORE_INFO("  Renderer: {0}", std::string_view{ m_GPUProperties.deviceName })
@@ -145,7 +143,6 @@ namespace Elixir
 
             m_ImagePool.reset();
             m_RenderTarget.reset();
-            m_DepthStencilRenderTarget.reset();
 
             m_DescriptorPool.reset();
             m_BindlessDescriptorPool.reset();
@@ -439,12 +436,6 @@ namespace Elixir
         return s_RenderThreadContext == this;
     }
 
-    void VulkanGraphicsContext::SetClearColor(const glm::vec4& color)
-    {
-        EE_PROFILE_ZONE_SCOPED()
-        m_ClearColor = {{ color.r, color.g, color.b, color.a }};
-    }
-
     void VulkanGraphicsContext::Resize(const Extent2D extent)
     {
         EE_PROFILE_ZONE_SCOPED()
@@ -454,32 +445,21 @@ namespace Elixir
         m_SwapchainRecreateRequested = true;
 
         m_RenderTarget->Resize(extent);
-        m_DepthStencilRenderTarget->Resize(extent);
-    }
-
-    Ref<CommandBuffer> VulkanGraphicsContext::GetSecondaryCommandBuffer(
-        const std::string_view name
-    ) const
-    {
-        return m_CommandPoolManager->GetSecondaryCommandBuffer(name);
     }
 
     Ref<CommandBuffer> VulkanGraphicsContext::GetPrimaryCommandBuffer() const
     {
-        return m_CommandPoolManager->GetPrimaryCommandBuffer();
+        return m_CommandPoolManager->GetCommandBuffer(ECommandBufferLevel::Primary);
     }
 
-    void VulkanGraphicsContext::EnqueueSecondaryCommandBuffer(const Ref<CommandBuffer>& cmd) const
+    Ref<CommandBuffer> VulkanGraphicsContext::GetSecondaryCommandBuffer() const
     {
-        m_CommandPoolManager->EnqueueSecondaryCommandBuffer(cmd);
+        return m_CommandPoolManager->GetCommandBuffer(ECommandBufferLevel::Secondary);
     }
 
-    void VulkanGraphicsContext::ExecuteSecondaryCommandBuffers() const
+    void VulkanGraphicsContext::RecycleCommandBuffer(const Ref<CommandBuffer>& cmd) const
     {
-        const auto cmd = GetFrameCommandBuffer();
-        if (!cmd) return;
-
-        m_CommandPoolManager->FlushSecondaryCommandBuffers(cmd);
+        m_CommandPoolManager->RecycleCommandBuffer(cmd);
     }
 
     Ref<CommandBuffer> VulkanGraphicsContext::GetFrameCommandBuffer() const
@@ -997,25 +977,6 @@ namespace Elixir
         m_SwapchainRecreateRequested = false;
     }
 
-    void VulkanGraphicsContext::ClearImage(const Ref<Image>& image)
-    {
-        EE_PROFILE_ZONE_SCOPED()
-        EE_CORE_ASSERT(image, "An target image is required for clearing.")
-
-        // The previous frame can still be using the image.
-        image->Barrier(m_FrameCommandBuffer.get());
-
-        const auto range = Initializers::ImageSubresourceRange(EImageAspect::Color);
-        vkCmdClearColorImage(
-            m_FrameCommandBuffer->GetVulkanCommandBuffer(),
-            TryToGetVulkanImage(image.get())->GetVulkanImage(),
-            VK_IMAGE_LAYOUT_GENERAL,
-            &m_ClearColor,
-            1,
-            &range
-        );
-    }
-
     void VulkanGraphicsContext::CreateRenderTargets()
     {
         const SImageCreateInfo colorInfo{
@@ -1028,17 +989,6 @@ namespace Elixir
             .InitialLayout = EImageLayout::General,
         };
         m_RenderTarget = Image::Create(this, colorInfo);
-
-        const SImageCreateInfo depthInfo{
-            .Width = m_SwapchainExtent.Width,
-            .Height = m_SwapchainExtent.Height,
-            .Type = EImageType::_2D,
-            .Format = EImageFormat::D32_SFLOAT,
-            .Usage = EImageUsage::Sampled | EImageUsage::DepthStencil |
-                EImageUsage::TransferSrc | EImageUsage::TransferDst,
-            .InitialLayout = EImageLayout::DepthWrite,
-        };
-        m_DepthStencilRenderTarget = Image::Create(this, depthInfo);
     }
 
     bool VulkanGraphicsContext::Prepare()
@@ -1082,7 +1032,7 @@ namespace Elixir
 
         m_CommandPoolManager->Recycle();
 
-        const auto cmd = m_CommandPoolManager->GetPrimaryCommandBuffer();
+        const auto cmd = GetPrimaryCommandBuffer();
         m_FrameCommandBuffer = std::static_pointer_cast<VulkanCommandBuffer>(cmd);
 
         VkResult result;
@@ -1124,8 +1074,6 @@ namespace Elixir
         EE_PROFILE_ZONE_SCOPED()
 
         const auto& swapchain = GetCurrentSwapchainImage();
-
-        m_CommandPoolManager->FlushSecondaryCommandBuffers(m_FrameCommandBuffer);
 
         VulkanProfilerZone zone(
             m_Profiler.get(),

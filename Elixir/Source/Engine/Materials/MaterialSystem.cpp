@@ -30,7 +30,7 @@ namespace Elixir::Materials
 
     void MaterialSystem::AddPasses(
         Elixir::Renderer::RenderGraphBuilder& graphBuilder,
-        const Elixir::Renderer::SRGImageHandle sceneColor,
+        const Elixir::Renderer::SRGRenderTarget& sceneColor,
         const Elixir::Renderer::SRGImageHandle sceneDepth
     )
     {

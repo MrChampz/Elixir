@@ -202,23 +202,21 @@ void Editor::OpenVFXAsset(const std::filesystem::path& asset)
 bool Editor::ResizePreview(SPreview& document, const Extent3D& extent)
 {
     if (!extent.Width || !extent.Height) return true;
-    if (document.HDRTarget && document.HDRTarget->GetExtent().Width == extent.Width &&
-        document.HDRTarget->GetExtent().Height == extent.Height) return true;
-    auto createImage = [this, extent](const EImageFormat format, const EImageUsage usage, const EImageLayout layout)
+    if (document.DisplayTarget && document.DisplayTarget->GetExtent().Width == extent.Width &&
+        document.DisplayTarget->GetExtent().Height == extent.Height) return true;
+    auto display = Image::Create(m_GraphicsContext.get(), {
+        .Width = extent.Width,
+        .Height = extent.Height,
+        .Depth = 1,
+        .Type = EImageType::_2D,
+        .Format = EImageFormat::R8G8B8A8_SRGB,
+        .Usage = EImageUsage::RenderTarget | EImageUsage::Sampled |
+            EImageUsage::TransferSrc | EImageUsage::TransferDst,
+        .InitialLayout = EImageLayout::General
+    });
+    if (!display)
     {
-        return Image::Create(m_GraphicsContext.get(), {
-            .Width = extent.Width, .Height = extent.Height, .Depth = 1, .Type = EImageType::_2D,
-            .Format = format, .Usage = usage, .InitialLayout = layout});
-    };
-    const auto colorUsage = EImageUsage::RenderTarget | EImageUsage::Sampled |
-        EImageUsage::TransferSrc | EImageUsage::TransferDst;
-    auto hdr = createImage(EImageFormat::R16G16B16A16_SFLOAT, colorUsage, EImageLayout::General);
-    auto display = createImage(EImageFormat::R8G8B8A8_SRGB, colorUsage, EImageLayout::General);
-    auto depth = createImage(m_GraphicsContext->GetDepthStencilRenderTarget()->GetFormat(),
-        EImageUsage::DepthStencil, EImageLayout::DepthStencilWrite);
-    if (!hdr || !display || !depth)
-    {
-        EE_CORE_ERROR("Could not create asset preview targets.");
+        EE_CORE_ERROR("Could not create the display target of an asset preview.");
         return false;
     }
     if (!document.Materials)
@@ -229,8 +227,39 @@ bool Editor::ResizePreview(SPreview& document, const Extent3D& extent)
             *m_GraphicsContext,
             m_ShaderLoader.get()
         );
-    document.HDRTarget = std::move(hdr); document.DisplayTarget = std::move(display); document.DepthTarget = std::move(depth);
+    document.DisplayTarget = std::move(display);
     return true;
+}
+
+void Editor::AddPreviewPasses(
+    Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+    const SPreview& preview,
+    const bool active
+) const
+{
+    const auto& extent = preview.DisplayTarget->GetExtent();
+    const auto sceneColor = graphBuilder.CreateImage(
+        "Preview Scene Color",
+        { .Extent = extent, .Format = SCENE_COLOR_FORMAT }
+    );
+    const auto sceneDepth = graphBuilder.CreateImage(
+        "Preview Scene Depth",
+        { .Extent = extent, .Format = SCENE_DEPTH_FORMAT }
+    );
+
+    // Without a display pass, the graph culls these passes and creates no images.
+    preview.Materials->AddPasses(
+        graphBuilder,
+        { sceneColor, ELoadAction::Clear, m_GraphicsContext->GetClearColor() },
+        sceneDepth
+    );
+    if (!active) return;
+
+    const auto output = graphBuilder.RegisterExternalImage(
+        "Preview Display",
+        preview.DisplayTarget
+    );
+    preview.PostProcess->AddPasses(graphBuilder, sceneColor, output);
 }
 
 void Editor::OnGUI(const Timestep frameTime)
@@ -288,11 +317,10 @@ void Editor::Render(
 )
 {
     EE_PROFILE_ZONE_SCOPED()
-    m_GraphicsContext->Clear();
     const bool sceneActive = IsSceneActive();
     if (sceneActive && m_SceneLightingReady && m_SceneRenderer && m_SceneCamera)
     {
-        const auto extent = m_SceneTarget->GetExtent();
+        const auto extent = m_GraphicsContext->GetRenderTarget()->GetExtent();
         if (extent.Height) m_SceneCamera->GetPerspectiveCamera().SetAspectRatio(static_cast<float>(extent.Width) / extent.Height);
         m_SceneRenderer->BeginFrame(m_SceneCamera->GetCamera(), m_SceneLighting);
         m_SceneRenderer->Render(m_SceneMesh);
@@ -305,7 +333,6 @@ void Editor::Render(
         m_StrandScene.Manager->BeginFrame(Timestep(active ? std::clamp(frameTime.GetSeconds(), 0.0f, 0.05f) : 0.0f));
         if (active)
         {
-            m_GraphicsContext->Clear(m_StrandScene.HDRTarget);
             const auto& camera = m_StrandScene.Panel->GetCamera();
             if (m_SceneLightingReady && m_StrandScene.Renderer &&
                 m_StrandScene.Panel->ShouldShowReferenceObjects())
@@ -316,73 +343,25 @@ void Editor::Render(
             }
             m_StrandScene.Manager->AddPasses(graphBuilder, camera);
         }
-        const auto sceneColor = graphBuilder.RegisterExternalImage(
-            "Strand Scene Color",
-            m_StrandScene.HDRTarget
-        );
-        const auto sceneDepth = graphBuilder.RegisterExternalImage(
-            "Strand Scene Depth",
-            m_StrandScene.DepthTarget,
-            Elixir::Renderer::ERGInitialContents::None
-        );
-        m_StrandScene.Materials->AddPasses(graphBuilder, sceneColor, sceneDepth);
-        if (active)
-        {
-            const auto output = graphBuilder.RegisterExternalImage(
-                "Strand Display",
-                m_StrandScene.DisplayTarget
-            );
-            m_StrandScene.PostProcess->AddPasses(graphBuilder, sceneColor, output);
-        }
+        AddPreviewPasses(graphBuilder, m_StrandScene, active);
     }
     for (const auto& document : m_Documents)
     {
         document.Materials->BeginFrame();
-        if (document.Panel->IsActive()) m_GraphicsContext->Clear(document.HDRTarget);
         document.Panel->Render(frameTime, graphBuilder);
-        const auto sceneColor = graphBuilder.RegisterExternalImage(
-            "Document Scene Color",
-            document.HDRTarget
-        );
-        const auto sceneDepth = graphBuilder.RegisterExternalImage(
-            "Document Scene Depth",
-            document.DepthTarget,
-            Elixir::Renderer::ERGInitialContents::None
-        );
-        document.Materials->AddPasses(graphBuilder, sceneColor, sceneDepth);
-        if (!document.Panel->IsActive()) continue;
-        const auto output = graphBuilder.RegisterExternalImage(
-            "Document Display",
-            document.DisplayTarget
-        );
-        document.PostProcess->AddPasses(graphBuilder, sceneColor, output);
+        AddPreviewPasses(graphBuilder, document, document.Panel->IsActive());
     }
     for (const auto& document : m_MeshDocuments)
     {
         if (!document.Panel->IsActive()) continue;
         document.Materials->BeginFrame();
-        m_GraphicsContext->Clear(document.HDRTarget);
         if (m_SceneLightingReady)
         {
             document.Renderer->BeginFrame(document.Panel->GetCamera(), m_SceneLighting);
             document.Renderer->Render(document.Mesh);
             document.Renderer->EndFrame();
         }
-        const auto sceneColor = graphBuilder.RegisterExternalImage(
-            "Mesh Scene Color",
-            document.HDRTarget
-        );
-        const auto sceneDepth = graphBuilder.RegisterExternalImage(
-            "Mesh Scene Depth",
-            document.DepthTarget,
-            Elixir::Renderer::ERGInitialContents::None
-        );
-        document.Materials->AddPasses(graphBuilder, sceneColor, sceneDepth);
-        const auto output = graphBuilder.RegisterExternalImage(
-            "Mesh Display",
-            document.DisplayTarget
-        );
-        document.PostProcess->AddPasses(graphBuilder, sceneColor, output);
+        AddPreviewPasses(graphBuilder, document, true);
     }
 }
 

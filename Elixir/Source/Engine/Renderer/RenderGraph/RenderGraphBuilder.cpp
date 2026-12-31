@@ -395,12 +395,6 @@ namespace Elixir::Renderer
         return resource ? resource->ImageInfo : std::nullopt;
     }
 
-    Ref<Image> RenderGraphBuilder::GetImage(const SRGImageHandle handle) const
-    {
-        const auto* resource = m_Resources.Find(handle);
-        return resource ? resource->Image : nullptr;
-    }
-
     SRGImageHandle RenderGraphBuilder::FindImage(const Ref<Image>& image) const
     {
         // The entries of buffers and created images have no image.

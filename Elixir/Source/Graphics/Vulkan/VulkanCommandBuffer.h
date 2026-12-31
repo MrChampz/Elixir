@@ -18,14 +18,11 @@ namespace Elixir::Vulkan
          * @param context Graphics context that owns the command buffer.
          * @param pool Command pool that allocates the command buffer.
          * @param level Level of the command buffer.
-         * @param name Name shown by the profiler. It must stay valid until the command buffer
-         * is executed. Empty uses the default name for the level.
          */
         explicit VulkanCommandBuffer(
             const GraphicsContext* context,
             VkCommandPool pool,
-            ECommandBufferLevel level,
-            std::string_view name = {}
+            ECommandBufferLevel level
         );
         ~VulkanCommandBuffer() override;
 
@@ -119,7 +116,7 @@ namespace Elixir::Vulkan
 
         /** Submit and execution methods **/
 
-        void ExecuteCommands(std::span<Ref<CommandBuffer>> cmds) override;
+        void ExecuteCommands(std::span<const Ref<CommandBuffer>> cmds) override;
 
         void Flush() override;
 
@@ -146,6 +143,19 @@ namespace Elixir::Vulkan
         );
 
       private:
+        /** Progress of the commands in this command buffer. */
+        enum class EState : uint8_t
+        {
+            /** Has no commands to execute. */
+            Initial = 0,
+
+            /** Records commands, between Begin and End. */
+            Recording,
+
+            /** Has recorded commands that did not execute from a primary one yet. */
+            Executable
+        };
+
         /**
          * @brief Opens a GPU timing zone when this is the command buffer of the frame.
          * @param name Name shown by the profiler, which copies it.
@@ -153,7 +163,7 @@ namespace Elixir::Vulkan
         void BeginZone(std::string_view name) override;
         void EndZone() override;
 
-        bool m_Ended;
+        EState m_State = EState::Initial;
 
         VkCommandPool m_CommandPool;
         VkCommandBuffer m_CommandBuffer;

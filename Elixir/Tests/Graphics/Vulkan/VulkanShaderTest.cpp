@@ -177,13 +177,15 @@ TEST(VulkanShaderTest, StrandEffectSimulatesAndRecordsTubeDrawsThroughAether)
                 context->GetRenderTarget(),
                 [&](auto& graphBuilder, const auto target)
                 {
-                    const auto depth = graphBuilder.RegisterExternalImage(
+                    const auto depth = graphBuilder.CreateImage(
                         "Scene Depth",
-                        context->GetDepthStencilRenderTarget(),
-                        Renderer::ERGInitialContents::None
+                        {
+                            .Extent = context->GetRenderTarget()->GetExtent(),
+                            .Format = EImageFormat::D32_SFLOAT
+                        }
                     );
                     manager.AddPasses(graphBuilder, camera);
-                    materials.AddPasses(graphBuilder, target, depth);
+                    materials.AddPasses(graphBuilder, { target }, depth);
                 }
             );
             result = materials.GetLastRenderResult();
@@ -278,13 +280,15 @@ TEST(VulkanShaderTest, AetherStepsShareOneGraphWithTheirDraws)
             context->GetRenderTarget(),
             [&](auto& graphBuilder, const auto target)
             {
-                const auto depth = graphBuilder.RegisterExternalImage(
+                const auto depth = graphBuilder.CreateImage(
                     "Scene Depth",
-                    context->GetDepthStencilRenderTarget(),
-                    Renderer::ERGInitialContents::None
+                    {
+                        .Extent = context->GetRenderTarget()->GetExtent(),
+                        .Format = EImageFormat::D32_SFLOAT
+                    }
                 );
                 manager.AddStepPasses(graphBuilder, camera, steps, 1.0f);
-                materials.AddPasses(graphBuilder, target, depth);
+                materials.AddPasses(graphBuilder, { target }, depth);
             }
         );
         result = materials.GetLastRenderResult();
@@ -337,25 +341,19 @@ TEST(VulkanShaderTest, AetherStepsUseTheirOwnDurationOnTheGPU)
                 context->GetRenderTarget(),
                 [&](auto& graphBuilder, const auto target)
                 {
-                    const auto depth = graphBuilder.RegisterExternalImage(
+                    const auto depth = graphBuilder.CreateImage(
                         "Scene Depth",
-                        context->GetDepthStencilRenderTarget(),
-                        Renderer::ERGInitialContents::None
-                    );
-                    // The target keeps the image of the previous frame otherwise.
-                    graphBuilder.AddPass(
-                        "Clear",
                         {
-                            .RenderTarget = Renderer::SRGRenderTarget{
-                                target,
-                                ELoadAction::Clear,
-                                glm::vec4(0.0f, 0.0f, 1.0f, 1.0f)
-                            }
-                        },
-                        [](const Renderer::RenderGraphPassContext&) {}
+                            .Extent = context->GetRenderTarget()->GetExtent(),
+                            .Format = EImageFormat::D32_SFLOAT
+                        }
                     );
                     manager.AddStepPasses(graphBuilder, camera, steps, 0.0f);
-                    materials.AddPasses(graphBuilder, target, depth);
+                    materials.AddPasses(
+                        graphBuilder,
+                        { target, ELoadAction::Clear, glm::vec4(0.0f, 0.0f, 1.0f, 1.0f) },
+                        depth
+                    );
                 }
             );
         });
@@ -401,13 +399,15 @@ TEST(VulkanShaderTest, ConsecutiveLongReplaysStayWithinTheProfilerLimits)
                 context->GetRenderTarget(),
                 [&](auto& graphBuilder, const auto target)
                 {
-                    const auto depth = graphBuilder.RegisterExternalImage(
+                    const auto depth = graphBuilder.CreateImage(
                         "Scene Depth",
-                        context->GetDepthStencilRenderTarget(),
-                        Renderer::ERGInitialContents::None
+                        {
+                            .Extent = context->GetRenderTarget()->GetExtent(),
+                            .Format = EImageFormat::D32_SFLOAT
+                        }
                     );
                     manager.AddStepPasses(graphBuilder, camera, steps, 0.0f);
-                    materials.AddPasses(graphBuilder, target, depth);
+                    materials.AddPasses(graphBuilder, { target }, depth);
                 }
             );
         });
@@ -450,13 +450,15 @@ TEST(VulkanShaderTest, StrandSamplesCompileAndRenderWithMovingRoots)
                     context->GetRenderTarget(),
                     [&](auto& graphBuilder, const auto target)
                     {
-                        const auto depth = graphBuilder.RegisterExternalImage(
+                        const auto depth = graphBuilder.CreateImage(
                             "Scene Depth",
-                            context->GetDepthStencilRenderTarget(),
-                            Renderer::ERGInitialContents::None
+                            {
+                                .Extent = context->GetRenderTarget()->GetExtent(),
+                                .Format = EImageFormat::D32_SFLOAT
+                            }
                         );
                         manager.AddPasses(graphBuilder, camera);
-                        materials.AddPasses(graphBuilder, target, depth);
+                        materials.AddPasses(graphBuilder, { target }, depth);
                     }
                 );
                 result = materials.GetLastRenderResult();
@@ -1017,13 +1019,15 @@ TEST(VulkanShaderTest, StrandRendererUsesDefaultsWithoutAuthoredRenderConfig)
             context->GetRenderTarget(),
             [&](auto& graphBuilder, const auto target)
             {
-                const auto depth = graphBuilder.RegisterExternalImage(
+                const auto depth = graphBuilder.CreateImage(
                     "Scene Depth",
-                    context->GetDepthStencilRenderTarget(),
-                    Renderer::ERGInitialContents::None
+                    {
+                        .Extent = context->GetRenderTarget()->GetExtent(),
+                        .Format = EImageFormat::D32_SFLOAT
+                    }
                 );
                 manager.AddPasses(graphBuilder, camera);
-                materials.AddPasses(graphBuilder, target, depth);
+                materials.AddPasses(graphBuilder, { target }, depth);
             }
         );
         result = materials.GetLastRenderResult();
@@ -1239,13 +1243,15 @@ TEST(VulkanShaderTest, MigratedEffectsRenderAdditiveAndRefractiveMaterialsThroug
                     context->GetRenderTarget(),
                     [&](auto& graphBuilder, const auto target)
                     {
-                        const auto depth = graphBuilder.RegisterExternalImage(
+                        const auto depth = graphBuilder.CreateImage(
                             "Scene Depth",
-                            context->GetDepthStencilRenderTarget(),
-                            Renderer::ERGInitialContents::None
+                            {
+                                .Extent = context->GetRenderTarget()->GetExtent(),
+                                .Format = EImageFormat::D32_SFLOAT
+                            }
                         );
                         manager.AddPasses(graphBuilder, camera);
-                        materials.AddPasses(graphBuilder, target, depth);
+                        materials.AddPasses(graphBuilder, { target }, depth);
                     }
                 );
                 result = materials.GetLastRenderResult();
