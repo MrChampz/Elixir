@@ -229,10 +229,9 @@ namespace Elixir
          * @param context Graphics context that owns the command buffer.
          * @param level Level of the command buffer.
          */
-        explicit CommandBuffer(
-            const GraphicsContext* context,
-            const ECommandBufferLevel level
-        ) : m_Level(level), m_GraphicsContext(context) {}
+        explicit CommandBuffer(const GraphicsContext* context, const ECommandBufferLevel level)
+          : m_Level(level),
+            m_GraphicsContext(context) {}
 
         ECommandBufferLevel m_Level;
 
