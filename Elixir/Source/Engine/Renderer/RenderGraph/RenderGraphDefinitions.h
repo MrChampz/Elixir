@@ -12,7 +12,7 @@ namespace Elixir::Renderer
     /** Identifies an image registered or created in one render graph. */
     using SRGImageHandle = SHandle<Image>;
 
-    /** Identifies a buffer registered in one render graph. */
+    /** Identifies a buffer registered or created in one render graph. */
     using SRGBufferHandle = SHandle<Buffer>;
 
     /** Identifies a pass declared in one render graph. */
@@ -54,6 +54,19 @@ namespace Elixir::Renderer
         }
     };
 
+    /** @brief Describes a buffer of a graph. */
+    struct SRGBufferInfo
+    {
+        /** Size in bytes. A buffer that the graph creates needs a multiple of four. */
+        size_t Size = 0;
+
+        /**
+         * @brief Compares two descriptions.
+         * @param other Description to compare with.
+         */
+        bool operator==(const SRGBufferInfo& other) const { return Size == other.Size; }
+    };
+
     /** @brief Controls whether a pass may be removed when its results are unused. */
     enum class ERGPassFlags : uint8_t
     {
@@ -80,7 +93,7 @@ namespace Elixir::Renderer
         EResourceAccess Access = EResourceAccess::None;
     };
 
-    /** @brief Declares how a pass uses a registered buffer. */
+    /** @brief Declares how a pass uses a buffer of the graph. */
     struct SRGBufferAccess
     {
         /** Buffer that the pass uses. */

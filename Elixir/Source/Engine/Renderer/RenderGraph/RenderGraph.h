@@ -5,12 +5,13 @@
 namespace Elixir
 {
     class CommandBuffer;
-    struct SPooledImage;
 }
 
 namespace Elixir::Renderer
 {
     class RenderGraph;
+    struct SPooledImage;
+    struct SPooledBuffer;
 
     /** @brief Describes a pass scheduled by a built render graph. */
     struct SRGPass
@@ -108,8 +109,8 @@ namespace Elixir::Renderer
      *
      * The graph records the barriers between passes. It does not change image layouts, so
      * images must already have a layout that allows every declared access, such as General.
-     * The graph retains resources until destruction, which returns the images that it created
-     * to their pool. Destroy it on the rendering thread when it created any.
+     * The graph retains resources until destruction, which returns those that it created to
+     * their pools. Destroy it on the rendering thread when it created any.
      *
      * @thread_safety Use this object on one thread.
      */
@@ -164,8 +165,24 @@ namespace Elixir::Renderer
             /** Name shown in error messages. */
             std::string Name;
 
-            /** Buffer storage. Null for an image. */
+            /**
+             * Description of Buffer, available even while Buffer is null. No value for an
+             * image.
+             */
+            std::optional<SRGBufferInfo> BufferInfo;
+
+            /**
+             * Buffer that passes access. An external buffer has it from registration. A buffer
+             * that the graph creates receives it from PooledBuffer in Build(), and until then
+             * has only BufferInfo. Null for an image.
+             */
             Ref<Buffer> Buffer;
+
+            /**
+             * Pool entry that owns Buffer and reserves it for this graph. Null for an external
+             * buffer, and for a created buffer that no retained pass uses.
+             */
+            Ref<SPooledBuffer> PooledBuffer;
 
             /**
              * Description of Image, available even while Image is null. No value for a buffer.
@@ -215,7 +232,7 @@ namespace Elixir::Renderer
             const SResource* Find(SRGImageHandle handle) const;
 
             /**
-             * @brief Finds a registered buffer.
+             * @brief Finds a registered or created buffer.
              * @param handle Buffer handle to resolve.
              * @return The resource, or null for an invalid, foreign, or image handle.
              */

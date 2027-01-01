@@ -1,7 +1,6 @@
 #include "epch.h"
 #include "GraphicsContext.h"
 
-#include <Engine/Graphics/ImagePool.h>
 #include <Graphics/Vulkan/VulkanGraphicsContext.h>
 
 namespace Elixir

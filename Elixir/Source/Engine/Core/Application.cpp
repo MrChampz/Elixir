@@ -15,6 +15,7 @@
 #include <Engine/Graphics/Image.h>
 #include <Engine/Graphics/TextureLoader.h>
 #include <Engine/Graphics/PostProcessor.h>
+#include <Engine/Renderer/Pools/ResourcePools.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
 #include <Engine/Materials/MaterialSystem.h>
 #include <Engine/Materials/MaterialRegistry.h>
@@ -40,6 +41,8 @@ namespace Elixir
 
         m_GraphicsContext = GraphicsContext::Create(EGraphicsAPI::Vulkan, &m_Executor, m_Window.get());
         m_GraphicsContext->Init();
+
+        ResourcePools::Initialize(*m_GraphicsContext);
 
         m_ShaderLoader = CreateScope<ShaderLoader>(m_GraphicsContext.get());
         m_PostProcessor = CreateScope<PostProcessor>(
@@ -160,6 +163,7 @@ namespace Elixir
         MeshLoaderRegistry::Shutdown();
         IconManager::Shutdown();
         FontManager::Shutdown();
+        ResourcePools::Shutdown();
         Platform::Shutdown();
         m_Running = false;
     }
@@ -236,6 +240,8 @@ namespace Elixir
     )
     {
         EE_PROFILE_ZONE_SCOPED_NAMED("Application::RenderFrame")
+
+        ResourcePools::BeginFrame();
 
         RenderGraphBuilder graphBuilder(*m_GraphicsContext);
 

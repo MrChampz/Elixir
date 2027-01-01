@@ -122,17 +122,17 @@ namespace Elixir::Renderer
         );
 
         /**
-         * @brief Checks that a buffer was created with the usage that an access needs.
+         * @brief Checks that the usages of a buffer allow an access.
          * @param pass Diagnostic pass name.
          * @param name Diagnostic resource name.
-         * @param buffer Buffer accessed by the pass.
+         * @param usage Usages of the buffer, or those that the graph deduces from the access.
          * @param access Access declared by the pass.
          * @return False when validation finds an error.
          */
         static bool ValidateBufferAccess(
             std::string_view pass,
             std::string_view name,
-            const Buffer& buffer,
+            EBufferUsage usage,
             EResourceAccess access
         );
 

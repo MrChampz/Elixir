@@ -273,14 +273,14 @@ namespace Elixir::Renderer
     bool RenderGraphValidator::ValidateBufferAccess(
         const std::string_view pass,
         const std::string_view name,
-        const Buffer& buffer,
+        const EBufferUsage usage,
         const EResourceAccess access
     )
     {
         if (!IsEnabled())
             return true;
 
-        if (AllowsAccess<EBufferUsage>(BufferRequirements, access, buffer.GetUsage()))
+        if (AllowsAccess<EBufferUsage>(BufferRequirements, access, usage))
             return true;
 
         EE_CORE_ERROR(

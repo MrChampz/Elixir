@@ -4,7 +4,7 @@
 #include <Engine/Graphics/Buffer.h>
 #include <Engine/Graphics/CommandBuffer.h>
 #include <Engine/Graphics/Image.h>
-#include <Engine/Graphics/ImagePool.h>
+#include <Engine/Renderer/Pools/ResourcePools.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphValidator.h>
 
@@ -320,7 +320,7 @@ namespace
     public:
         /**
          * @brief Creates an empty pool.
-         * @param context Context that owns the pool.
+         * @param context Context that outlives the pool.
          */
         explicit GraphImagePool(const GraphicsContext& context) : ImagePool(context) {}
 
@@ -338,23 +338,64 @@ namespace
         }
     };
 
-    /** @brief Supplies images to graphs without a GPU. */
+    /** @brief Creates pool buffers without a GPU. */
+    class GraphBufferPool final : public BufferPool
+    {
+    public:
+        /**
+         * @brief Creates an empty pool.
+         * @param context Context that outlives the pool.
+         */
+        explicit GraphBufferPool(const GraphicsContext& context) : BufferPool(context) {}
+
+        /** Makes the next buffer creations fail. */
+        bool Fails = false;
+
+    private:
+        /**
+         * @brief Creates a buffer that needs no GPU storage.
+         * @param info Description reported by the buffer.
+         */
+        Ref<Buffer> CreateBuffer(const SPooledBufferInfo& info) const override
+        {
+            if (Fails) return nullptr;
+            return CreateRef<NiceMock<GraphBuffer>>(info.Size, info.Usage);
+        }
+    };
+
+    /** @brief Supplies images and buffers to graphs without a GPU. */
     class GraphContext final : public TestGraphicsContext
     {
     public:
         GraphContext()
         {
-            m_ImagePool = CreateScope<GraphImagePool>(*this);
+            auto images = CreateScope<GraphImagePool>(*this);
+            auto buffers = CreateScope<GraphBufferPool>(*this);
+            m_Images = images.get();
+            m_Buffers = buffers.get();
+
+            // GPU tests in the same process can leave their pools installed.
+            ResourcePools::Shutdown();
+            ResourcePools::Initialize(*this, std::move(images), std::move(buffers));
         }
 
+        ~GraphContext() override { ResourcePools::Shutdown(); }
+
         /** @brief Returns the pool, whose image creations a test can make fail. */
-        GraphImagePool& GetPool() const { return static_cast<GraphImagePool&>(*m_ImagePool); }
+        GraphImagePool& GetPool() const { return *m_Images; }
+
+        /** @brief Returns the pool, whose buffer creations a test can make fail. */
+        GraphBufferPool& GetBuffers() const { return *m_Buffers; }
+
+    private:
+        GraphImagePool* m_Images = nullptr;
+        GraphBufferPool* m_Buffers = nullptr;
     };
 
-    /** @brief Returns a context for the graphs that create no images. */
+    /** @brief Returns a context for the graphs that create no resources. */
     const GraphicsContext& GetContext()
     {
-        static const GraphContext context;
+        static const TestGraphicsContext context;
         return context;
     }
 
@@ -2418,4 +2459,241 @@ TEST(RenderGraphTest, ComparesTheSizesOfCreatedTargetsWithValidation)
     };
     EXPECT_TRUE(accepts(4));
     EXPECT_FALSE(accepts(8));
+}
+
+TEST(RenderGraphTest, CreatesOnlyTheBuffersOfRetainedPasses)
+{
+    GraphContext context;
+    RenderGraphBuilder builder(context);
+    const auto output = builder.RegisterExternalBuffer("Output", CreateBuffer());
+    const auto used = builder.CreateBuffer("Used", { 64 });
+    const auto culled = builder.CreateBuffer("Culled", { 64 });
+    builder.CreateBuffer("Undeclared", { 64 });
+
+    Ref<Buffer> written;
+    Ref<Buffer> read;
+    builder.AddPass(
+        "Write",
+        { .Buffers = {{ used, Write }} },
+        [&, used](const RenderGraphPassContext& pass) { written = pass.GetBuffer(used); }
+    );
+    builder.AddPass("Culled", { .Buffers = {{ culled, Write }} }, Skip);
+    builder.AddPass(
+        "Read",
+        { .Buffers = {{ used, EResourceAccess::IndirectBuffer }, { output, Write }} },
+        [&, used](const RenderGraphPassContext& pass) { read = pass.GetBuffer(used); }
+    );
+    builder.MarkOutput(output);
+    EXPECT_EQ(context.GetBuffers().GetBufferCount(), 0u);
+
+    const auto graph = std::move(builder).Build();
+    ASSERT_TRUE(graph);
+    EXPECT_EQ(context.GetBuffers().GetBufferCount(), 1u);
+
+    // An earlier graph may have used the buffer, so the first access waits for it.
+    const auto passes = graph->GetPasses();
+    EXPECT_THAT(
+        passes[0].Barriers,
+        ElementsAre(IsBarrier(used, EResourceAccess::Unknown, Write))
+    );
+    EXPECT_THAT(
+        passes[2].Barriers,
+        ElementsAre(
+            IsBarrier(used, Write, EResourceAccess::IndirectBuffer),
+            IsBarrier(output, EResourceAccess::Unknown, Write)
+        )
+    );
+
+    graph->Execute(CreateCommandBuffer());
+    ASSERT_TRUE(written);
+    EXPECT_EQ(written, read);
+    EXPECT_EQ(written->GetSize(), 64u);
+    EXPECT_EQ(
+        written->GetUsage(),
+        EBufferUsage::StorageBuffer | EBufferUsage::IndirectBuffer
+    );
+}
+
+TEST(RenderGraphTest, DeducesTheUsageOfCreatedBuffers)
+{
+    const std::vector<std::pair<EResourceAccess, EBufferUsage>> cases{
+        { EResourceAccess::IndirectBuffer, EBufferUsage::IndirectBuffer },
+        { EResourceAccess::VertexBuffer, EBufferUsage::VertexBuffer },
+        { EResourceAccess::IndexBuffer, EBufferUsage::IndexBuffer },
+        { EResourceAccess::ConstantBuffer, EBufferUsage::UniformBuffer },
+        { EResourceAccess::ShaderReadGraphics, EBufferUsage::StorageBuffer },
+        { EResourceAccess::ShaderReadCompute, EBufferUsage::StorageBuffer },
+        { EResourceAccess::TransferSrc, EBufferUsage::TransferSrc }
+    };
+
+    for (const auto& [access, usage] : cases)
+    {
+        SCOPED_TRACE((uint32_t)access);
+
+        GraphContext context;
+        RenderGraphBuilder builder(context);
+        const auto buffer = builder.CreateBuffer("Buffer", { 16 });
+        const auto check = [buffer, expected = usage | EBufferUsage::TransferDst](
+            const RenderGraphPassContext& pass
+        )
+        {
+            EXPECT_EQ(pass.GetBuffer(buffer)->GetUsage(), expected);
+        };
+
+        const SRGPassParameters copy{ .Buffers = {{ buffer, EResourceAccess::TransferDst }} };
+        builder.AddPass("Copy", copy, Skip);
+        builder.AddPass(
+            "Read",
+            { .Buffers = {{ buffer, access }} },
+            check,
+            ERGPassFlags::NeverCull
+        );
+
+        const auto graph = std::move(builder).Build();
+        ASSERT_TRUE(graph);
+        graph->Execute(CreateCommandBuffer());
+    }
+}
+
+TEST(RenderGraphTest, ReusesCreatedBuffersAfterTheirGraphIsDestroyed)
+{
+    GraphContext context;
+    std::vector<Ref<Buffer>> buffers;
+    const auto build = [&]
+    {
+        RenderGraphBuilder builder(context);
+        const auto buffer = builder.CreateBuffer("Buffer", { 16 });
+        const auto keep = [&buffers, buffer](const RenderGraphPassContext& pass)
+        {
+            buffers.push_back(pass.GetBuffer(buffer));
+        };
+        const SRGPassParameters parameters{ .Buffers = {{ buffer, Write }} };
+        builder.AddPass("Write", parameters, keep, ERGPassFlags::NeverCull);
+
+        auto graph = std::move(builder).Build();
+        EXPECT_TRUE(graph);
+        graph->Execute(CreateCommandBuffer());
+        return graph;
+    };
+
+    auto first = build();
+    const auto concurrent = build();
+    first.reset();
+    build();
+
+    ASSERT_EQ(buffers.size(), 3u);
+    EXPECT_NE(buffers[1], buffers[0]);
+    EXPECT_EQ(buffers[2], buffers[0]);
+    EXPECT_EQ(context.GetBuffers().GetBufferCount(), 2u);
+}
+
+TEST(RenderGraphTest, DescribesExternalAndCreatedBuffers)
+{
+    GraphContext context;
+    RenderGraphBuilder builder(context);
+    const auto external = builder.RegisterExternalBuffer("External", CreateBuffer());
+    const auto created = builder.CreateBuffer("Created", { 32 });
+    const auto image = builder.CreateImage("Image", CreateColorInfo());
+
+    EXPECT_EQ(builder.GetBufferInfo(external), SRGBufferInfo{ 16 });
+    EXPECT_EQ(builder.GetBufferInfo(created), SRGBufferInfo{ 32 });
+    EXPECT_FALSE(builder.GetBufferInfo({}));
+
+    // The handle of one resource type never finds the other type.
+    EXPECT_FALSE(builder.GetBufferInfo({ image.Index, image.Generation }));
+    EXPECT_FALSE(builder.GetImageInfo({ created.Index, created.Generation }));
+}
+
+TEST(RenderGraphTest, RejectsInvalidBufferCreations)
+{
+    GraphContext context;
+    const auto creates = [&context](const size_t size)
+    {
+        RenderGraphBuilder builder(context);
+        const auto buffer = builder.CreateBuffer("Buffer", { size });
+        return buffer.IsValid() && std::move(builder).Build().has_value();
+    };
+    EXPECT_TRUE(creates(4));
+    EXPECT_FALSE(creates(0));
+    EXPECT_FALSE(creates(6));
+
+    const TestGraphicsContext uninitialized;
+    RenderGraphBuilder withoutPool(uninitialized);
+    EXPECT_FALSE(withoutPool.CreateBuffer("Buffer", { 16 }).IsValid());
+
+    RenderGraphBuilder output(context);
+    output.MarkOutput(output.CreateBuffer("Buffer", { 16 }));
+    EXPECT_FALSE(std::move(output).Build());
+
+    RenderGraphBuilder external(context);
+    external.UseExternalAccess(
+        external.CreateBuffer("Buffer", { 16 }),
+        EResourceAccess::VertexBuffer
+    );
+    EXPECT_FALSE(std::move(external).Build());
+
+    RenderGraphBuilder unwritten(context);
+    const auto buffer = unwritten.CreateBuffer("Buffer", { 16 });
+    unwritten.AddPass(
+        "Read",
+        { .Buffers = {{ buffer, Read }} },
+        Skip,
+        ERGPassFlags::NeverCull
+    );
+    EXPECT_FALSE(std::move(unwritten).Build());
+
+    context.GetBuffers().Fails = true;
+    RenderGraphBuilder failing(context);
+    const auto failed = failing.CreateBuffer("Buffer", { 16 });
+    failing.AddPass(
+        "Write",
+        { .Buffers = {{ failed, Write }} },
+        Skip,
+        ERGPassFlags::NeverCull
+    );
+    EXPECT_FALSE(std::move(failing).Build());
+}
+
+TEST(RenderGraphTest, RejectsCreatedResourcesAfterThePoolsShutDown)
+{
+    {
+        GraphContext context;
+        RenderGraphBuilder builder(context);
+        const auto image = builder.CreateImage("Image", CreateColorInfo());
+        ASSERT_TRUE(image.IsValid());
+        const SRGPassParameters parameters{ .Images = {{ image, Write }} };
+        builder.AddPass("Write", parameters, Skip, ERGPassFlags::NeverCull);
+
+        ResourcePools::Shutdown();
+        EXPECT_FALSE(std::move(builder).Build());
+    }
+
+    GraphContext context;
+    RenderGraphBuilder builder(context);
+    const auto buffer = builder.CreateBuffer("Buffer", { 16 });
+    ASSERT_TRUE(buffer.IsValid());
+    const SRGPassParameters parameters{ .Buffers = {{ buffer, Write }} };
+    builder.AddPass("Write", parameters, Skip, ERGPassFlags::NeverCull);
+
+    ResourcePools::Shutdown();
+    EXPECT_FALSE(std::move(builder).Build());
+}
+
+TEST(RenderGraphTest, RejectsAccessesThatCreatedBuffersDoNotSupport)
+{
+    const ScopedValidation validation(true);
+    if (!RenderGraphValidator::IsEnabled())
+        GTEST_SKIP() << "Dist builds have no validation.";
+
+    GraphContext context;
+    const auto accepts = [&context](const EResourceAccess access)
+    {
+        RenderGraphBuilder builder(context);
+        const auto buffer = builder.CreateBuffer("Buffer", { 16 });
+        return builder.AddPass("Pass", { .Buffers = {{ buffer, access }} }, Skip).IsValid();
+    };
+    EXPECT_TRUE(accepts(Write));
+    EXPECT_TRUE(accepts(Read | EResourceAccess::VertexBuffer));
+    EXPECT_FALSE(accepts(EResourceAccess::RenderTarget));
+    EXPECT_FALSE(accepts(Read | EResourceAccess::DepthStencilRead));
 }

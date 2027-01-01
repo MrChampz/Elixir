@@ -2,7 +2,7 @@
 
 #include <Engine/Graphics/Image.h>
 
-namespace Elixir
+namespace Elixir::Renderer
 {
     /** @brief Keeps one image of a pool in use while its user holds a reference to it. */
     struct SPooledImage
@@ -44,7 +44,7 @@ namespace Elixir
         /**
          * @brief Starts a frame and releases the images that recent frames did not use.
          *
-         * The graphics context calls it once per frame, before the frame records commands.
+         * ResourcePools calls it once per frame.
          */
         void BeginFrame();
 

@@ -2,7 +2,7 @@
 using namespace testing;
 
 #include <Engine/Graphics/CommandBuffer.h>
-#include <Engine/Graphics/ImagePool.h>
+#include <Engine/Renderer/Pools/ResourcePools.h>
 #include <Engine/Graphics/PostProcessor.h>
 #include <Engine/Graphics/Shader/ShaderLoader.h>
 #include <Graphics/Vulkan/VulkanBuffer.h>
@@ -260,8 +260,9 @@ TEST(VulkanPostProcessorTest, FollowsTheSceneSizeWhileFramesAreInFlight)
     PostProcessor postProcessor(*context, &loader);
 
     // Frames without graphs release the images that other tests left in the pool.
-    for (uint64_t frame = 0; frame <= ImagePool::UNUSED_FRAMES; ++frame)
-        context->RenderFrame([] {});
+    using Elixir::Renderer::ResourcePools;
+    for (uint64_t frame = 0; frame <= Elixir::Renderer::ImagePool::UNUSED_FRAMES; ++frame)
+        context->RenderFrame([] { ResourcePools::BeginFrame(); });
 
     std::vector<size_t> imageCounts;
 
@@ -275,6 +276,8 @@ TEST(VulkanPostProcessorTest, FollowsTheSceneSizeWhileFramesAreInFlight)
 
         context->RenderFrame([&, scene, target]
         {
+            ResourcePools::BeginFrame();
+
             Elixir::Renderer::RenderGraphBuilder graphBuilder(*context);
             const auto sceneColor = graphBuilder.RegisterExternalImage("Scene", scene);
             const auto output = graphBuilder.RegisterExternalImage("Output", target);
@@ -284,7 +287,9 @@ TEST(VulkanPostProcessorTest, FollowsTheSceneSizeWhileFramesAreInFlight)
             const auto graph = std::move(graphBuilder).Build();
             ASSERT_TRUE(graph);
             graph->Execute(context->GetFrameCommandBuffer());
-            imageCounts.push_back(context->GetImagePool()->GetImageCount());
+
+            const auto* pool = ResourcePools::GetImagePool(*context);
+            imageCounts.push_back(pool->GetImageCount());
         });
     }
     ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));

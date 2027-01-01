@@ -3,8 +3,8 @@
 
 #include <Engine/Graphics/Buffer.h>
 #include <Engine/Graphics/Image.h>
-#include <Engine/Graphics/ImagePool.h>
 #include <Engine/Graphics/Utils.h>
+#include <Engine/Renderer/Pools/ResourcePools.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphValidator.h>
 
 namespace Elixir::Renderer
@@ -226,7 +226,7 @@ namespace Elixir::Renderer
          * @brief Returns the usages that an image needs for an access.
          * @param access Access declared by a pass.
          */
-        EImageUsage GetRequiredUsage(const EResourceAccess access)
+        EImageUsage GetRequiredImageUsage(const EResourceAccess access)
         {
             constexpr auto shaderReads = EResourceAccess::ShaderReadGraphics |
                 EResourceAccess::ShaderReadCompute;
@@ -242,6 +242,35 @@ namespace Elixir::Renderer
                 usage |= EImageUsage::TransferSrc;
             if (HasAnyFlags(access, EResourceAccess::TransferDst))
                 usage |= EImageUsage::TransferDst;
+            return usage;
+        }
+
+        /**
+         * @brief Returns the usages that a buffer needs for an access.
+         * @param access Access declared by a pass.
+         */
+        EBufferUsage GetRequiredBufferUsage(const EResourceAccess access)
+        {
+            constexpr auto shaderAccesses = EResourceAccess::ShaderReadGraphics |
+                EResourceAccess::ShaderReadCompute |
+                EResourceAccess::ShaderWriteGraphics |
+                EResourceAccess::ShaderWriteCompute;
+
+            auto usage = (EBufferUsage)0;
+            if (HasAnyFlags(access, EResourceAccess::IndirectBuffer))
+                usage |= EBufferUsage::IndirectBuffer;
+            if (HasAnyFlags(access, EResourceAccess::VertexBuffer))
+                usage |= EBufferUsage::VertexBuffer;
+            if (HasAnyFlags(access, EResourceAccess::IndexBuffer))
+                usage |= EBufferUsage::IndexBuffer;
+            if (HasAnyFlags(access, EResourceAccess::ConstantBuffer))
+                usage |= EBufferUsage::UniformBuffer;
+            if (HasAnyFlags(access, shaderAccesses))
+                usage |= EBufferUsage::StorageBuffer;
+            if (HasAnyFlags(access, EResourceAccess::TransferSrc))
+                usage |= EBufferUsage::TransferSrc;
+            if (HasAnyFlags(access, EResourceAccess::TransferDst))
+                usage |= EBufferUsage::TransferDst;
             return usage;
         }
 
@@ -380,8 +409,11 @@ namespace Elixir::Renderer
 
         const auto index = (uint32_t)entries.size();
 
+        const SRGBufferInfo info{ .Size = buffer->GetSize() };
+
         entries.push_back({
             .Name = std::move(name),
+            .BufferInfo = info,
             .Buffer = std::move(buffer),
             .Image = {},
             .Contents = contents
@@ -395,10 +427,10 @@ namespace Elixir::Renderer
         if (m_Failed)
             return {};
 
-        if (!m_Context.GetImagePool())
+        if (!ResourcePools::GetImagePool(m_Context))
         {
             EE_CORE_ERROR(
-                "Render graph: Creating image '{}' requires an initialized graphics context.",
+                "Render graph: Creating image '{}' requires initialized resource pools.",
                 name
             )
             m_Failed = true;
@@ -441,12 +473,69 @@ namespace Elixir::Renderer
         return { index, m_Resources.Generation };
     }
 
+    SRGBufferHandle RenderGraphBuilder::CreateBuffer(
+        std::string name,
+        const SRGBufferInfo& info
+    )
+    {
+        if (m_Failed)
+            return {};
+
+        if (!ResourcePools::GetBufferPool(m_Context))
+        {
+            EE_CORE_ERROR(
+                "Render graph: Creating buffer '{}' requires initialized resource pools.",
+                name
+            )
+            m_Failed = true;
+            return {};
+        }
+
+        if (info.Size == 0 || info.Size % sizeof(uint32_t) != 0)
+        {
+            EE_CORE_ERROR(
+                "Render graph: Buffer '{}' requires a size that is a multiple of four.",
+                name
+            )
+            m_Failed = true;
+            return {};
+        }
+
+        auto& entries = m_Resources.Entries;
+        if (entries.size() >= UINT32_MAX)
+        {
+            EE_CORE_ERROR("Render graph: Too many resources to create '{}'.", name)
+            m_Failed = true;
+            return {};
+        }
+
+        const auto index = (uint32_t)entries.size();
+
+        entries.push_back({
+            .Name = std::move(name),
+            .BufferInfo = info,
+            .Buffer = {},
+            .Image = {},
+            .Contents = ERGInitialContents::None
+        });
+
+        return { index, m_Resources.Generation };
+    }
+
     std::optional<SRGImageInfo> RenderGraphBuilder::GetImageInfo(
         const SRGImageHandle handle
     ) const
     {
         const auto* resource = m_Resources.Find(handle);
         return resource ? resource->ImageInfo : std::nullopt;
+    }
+
+    std::optional<SRGBufferInfo> RenderGraphBuilder::GetBufferInfo(
+        const SRGBufferHandle handle
+    ) const
+    {
+        const auto* resource = m_Resources.Find(handle);
+        return resource ? resource->BufferInfo : std::nullopt;
     }
 
     SRGImageHandle RenderGraphBuilder::FindImage(const Ref<Image>& image) const
@@ -487,6 +576,17 @@ namespace Elixir::Renderer
         {
             EE_CORE_ERROR(
                 "Render graph: UseExternalAccess requires a buffer handle from this graph."
+            )
+            m_Failed = true;
+            return;
+        }
+
+        if (!resource->Buffer)
+        {
+            EE_CORE_ERROR(
+                "Render graph: Created buffer '{}' cannot have external access, because it "
+                "exists only in this graph.",
+                resource->Name
             )
             m_Failed = true;
             return;
@@ -639,7 +739,7 @@ namespace Elixir::Renderer
             // A created image gets only the usages that the graph deduces from its accesses.
             const auto usage = resource.Image
                 ? resource.Image->GetUsage()
-                : GetRequiredUsage(access.Access);
+                : GetRequiredImageUsage(access.Access);
 
             if (!RenderGraphValidator::ValidateImageAccess(
                 name,
@@ -656,10 +756,16 @@ namespace Elixir::Renderer
         for (const auto& access : parameters.Buffers)
         {
             const auto& resource = m_Resources.Entries[access.Buffer.Index];
+
+            // A created buffer gets only the usages that the graph deduces from its accesses.
+            const auto usage = resource.Buffer
+                ? resource.Buffer->GetUsage()
+                : GetRequiredBufferUsage(access.Access);
+
             if (!RenderGraphValidator::ValidateBufferAccess(
                 name,
                 resource.Name,
-                *resource.Buffer,
+                usage,
                 access.Access
             ))
             {
@@ -877,7 +983,7 @@ namespace Elixir::Renderer
 
         RetainPasses(std::move(roots));
 
-        if (!AcquireImages())
+        if (!AcquireImages() || !AcquireBuffers())
             return std::nullopt;
 
         PlanBarriers();
@@ -920,6 +1026,7 @@ namespace Elixir::Renderer
     bool RenderGraphBuilder::AcquireImages()
     {
         auto& entries = m_Resources.Entries;
+        auto* pool = ResourcePools::GetImagePool(m_Context);
 
         std::vector usages(entries.size(), (EImageUsage)0);
         for (const auto& pass : m_Passes)
@@ -929,7 +1036,7 @@ namespace Elixir::Renderer
 
             for (const auto& access : pass.Parameters.Images)
             {
-                usages[access.Image.Index] |= GetRequiredUsage(access.Access);
+                usages[access.Image.Index] |= GetRequiredImageUsage(access.Access);
             }
 
             for (const auto& target : pass.Parameters.RenderTargets)
@@ -947,8 +1054,17 @@ namespace Elixir::Renderer
             if (entry.Image || usages[index] == (EImageUsage)0)
                 continue;
 
+            if (!pool)
+            {
+                EE_CORE_ERROR(
+                    "Render graph: Creating image '{}' requires initialized resource pools.",
+                    entry.Name
+                )
+                return false;
+            }
+
             const auto& info = *entry.ImageInfo;
-            entry.PooledImage = m_Context.GetImagePool()->Acquire({
+            entry.PooledImage = pool->Acquire({
                 .Width = info.Extent.Width,
                 .Height = info.Extent.Height,
                 .Depth = info.Extent.Depth,
@@ -964,6 +1080,55 @@ namespace Elixir::Renderer
             }
 
             entry.Image = entry.PooledImage->Image;
+        }
+
+        return true;
+    }
+
+    bool RenderGraphBuilder::AcquireBuffers()
+    {
+        auto& entries = m_Resources.Entries;
+        auto* pool = ResourcePools::GetBufferPool(m_Context);
+
+        std::vector usages(entries.size(), (EBufferUsage)0);
+        for (const auto& pass : m_Passes)
+        {
+            if (!pass.Retained)
+                continue;
+
+            for (const auto& access : pass.Parameters.Buffers)
+                usages[access.Buffer.Index] |= GetRequiredBufferUsage(access.Access);
+        }
+
+        for (size_t index = 0; index < entries.size(); ++index)
+        {
+            auto& entry = entries[index];
+
+            // External buffers already have storage. Images and unused buffers have no usages.
+            if (entry.Buffer || usages[index] == (EBufferUsage)0)
+                continue;
+
+            if (!pool)
+            {
+                EE_CORE_ERROR(
+                    "Render graph: Creating buffer '{}' requires initialized resource pools.",
+                    entry.Name
+                )
+                return false;
+            }
+
+            entry.PooledBuffer = pool->Acquire({
+                .Size = entry.BufferInfo->Size,
+                .Usage = usages[index]
+            });
+
+            if (!entry.PooledBuffer)
+            {
+                EE_CORE_ERROR("Render graph: Buffer '{}' could not be created.", entry.Name)
+                return false;
+            }
+
+            entry.Buffer = entry.PooledBuffer->Buffer;
         }
 
         return true;
@@ -1043,11 +1208,11 @@ namespace Elixir::Renderer
             return;
         }
 
-        if (resource->ImageInfo && !resource->Image)
+        if (!resource->Image && !resource->Buffer)
         {
             EE_CORE_ERROR(
-                "Render graph: Created image '{}' cannot be an output, because its contents "
-                "are lost after the graph executes.",
+                "Render graph: Created resource '{}' cannot be an output, because its "
+                "contents are lost after the graph executes.",
                 resource->Name
             )
             m_Failed = true;

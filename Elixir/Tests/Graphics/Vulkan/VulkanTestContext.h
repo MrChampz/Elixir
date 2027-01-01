@@ -2,6 +2,7 @@
 
 #include <Engine/Core/Executor/Executor.h>
 #include <Engine/Core/Window.h>
+#include <Engine/Renderer/Pools/ResourcePools.h>
 #include <Graphics/Vulkan/VulkanGraphicsContext.h>
 
 using namespace Elixir;
@@ -17,7 +18,17 @@ public:
 
     Vulkan::VulkanGraphicsContext* GetGraphicsContext() const
     {
+        // Tests without a GPU in the same process replace the pools.
+        if (!Elixir::Renderer::ResourcePools::IsInitialized(*m_Context))
+            Elixir::Renderer::ResourcePools::Initialize(*m_Context);
+
         return static_cast<Vulkan::VulkanGraphicsContext*>(m_Context.get());
+    }
+
+    ~VulkanTestContext()
+    {
+        m_Context->DrainRenderQueue();
+        Elixir::Renderer::ResourcePools::Shutdown();
     }
 
 private:

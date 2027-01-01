@@ -1,7 +1,7 @@
 #include "epch.h"
 #include "ImagePool.h"
 
-namespace Elixir
+namespace Elixir::Renderer
 {
     namespace
     {

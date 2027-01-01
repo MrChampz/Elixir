@@ -1,7 +1,6 @@
 #include "epch.h"
 #include "VulkanGraphicsContext.h"
 
-#include <Engine/Graphics/ImagePool.h>
 #include <Engine/Instrumentation/GraphicsStats.h>
 
 #include <Graphics/SpirV/SpirVShaderBackend.h>
@@ -117,8 +116,6 @@ namespace Elixir
         InitProfiler();
         CreateRenderTargets();
 
-        m_ImagePool = CreateScope<ImagePool>(*this);
-
         EE_CORE_INFO("Vulkan Renderer:")
 		EE_CORE_INFO("  Vendor: {0}", DeviceUtils::GetVendorName(m_GPUProperties.vendorID));
 		EE_CORE_INFO("  Renderer: {0}", std::string_view{ m_GPUProperties.deviceName })
@@ -141,7 +138,6 @@ namespace Elixir
             m_UploadQueue.reset();
             m_CommandPoolManager.reset();
 
-            m_ImagePool.reset();
             m_RenderTarget.reset();
 
             m_DescriptorPool.reset();
@@ -1061,7 +1057,6 @@ namespace Elixir
 
         m_FrameCommandBuffer->Begin();
         m_Profiler->BeginFrame(m_FrameCommandBuffer->GetVulkanCommandBuffer());
-        m_ImagePool->BeginFrame();
 
         m_RenderTarget->Transition(m_FrameCommandBuffer, EImageLayout::General);
         m_IsFrameRecording = true;

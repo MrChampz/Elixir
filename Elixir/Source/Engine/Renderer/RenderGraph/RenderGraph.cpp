@@ -206,12 +206,10 @@ namespace Elixir::Renderer
         const SRGBufferHandle handle
     ) const
     {
-        if (handle.Index >= Entries.size() || !Entries[handle.Index].Buffer)
+        if (handle.Index >= Entries.size() || handle.Generation != Generation)
             return nullptr;
 
-        if (handle.Generation != Generation)
-            return nullptr;
-
-        return &Entries[handle.Index];
+        const auto& entry = Entries[handle.Index];
+        return entry.BufferInfo ? &entry : nullptr;
     }
 }

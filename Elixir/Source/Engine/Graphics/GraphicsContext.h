@@ -12,7 +12,6 @@ namespace Elixir
     class Executor;
     class Window;
     class Image;
-    class ImagePool;
     class CommandBuffer;
     class Pipeline;
     struct SBufferUpload;
@@ -234,13 +233,6 @@ namespace Elixir
         /** Returns the frame's render target as an image resource. */
         Ref<Image> GetRenderTarget() const { return m_RenderTarget; }
 
-        /**
-         * @brief Returns the pool of images that are needed only for a short time.
-         * @return The pool, or null before Init() and after Shutdown().
-         * @pre Use the pool on the rendering thread.
-         */
-        ImagePool* GetImagePool() const { return m_ImagePool.get(); }
-
         virtual Extent3D GetSwapchainExtent() const = 0;
 
         /** @brief Get the largest byte range that can be bound as one storage buffer. */
@@ -271,7 +263,6 @@ namespace Elixir
         Ref<Image> m_RenderTarget;
         glm::vec4 m_ClearColor{ 0.0f, 0.0f, 0.0f, 1.0f };
         Scope<ShaderBackend> m_ShaderBackend = nullptr;
-        Scope<ImagePool> m_ImagePool;
 
         bool m_VSyncEnabled = false;
     };
