@@ -4,7 +4,7 @@
 
 #include "UI/EditorUI.h"
 #include "VFX/EditorVFXManager.h"
-#include <Engine/Graphics/PostProcessor.h>
+#include <Engine/Renderer/PostProcessor.h>
 #include <Engine/Materials/MaterialSystem.h>
 #include <Engine/Camera/ArcBallCameraController.h>
 #include <Engine/Mesh/StaticMeshRenderer.h>

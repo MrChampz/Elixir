@@ -8,10 +8,8 @@
 #include <Engine/Graphics/Shader/ShaderLoader.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
 
-namespace Elixir
+namespace Elixir::Renderer
 {
-    using namespace Renderer;
-
     namespace
     {
         constexpr auto BloomFormat = EImageFormat::R16G16B16A16_SFLOAT;

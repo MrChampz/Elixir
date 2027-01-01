@@ -2,9 +2,9 @@
 using namespace testing;
 
 #include <Engine/Graphics/CommandBuffer.h>
-#include <Engine/Renderer/Pools/ResourcePools.h>
-#include <Engine/Graphics/PostProcessor.h>
 #include <Engine/Graphics/Shader/ShaderLoader.h>
+#include <Engine/Renderer/PostProcessor.h>
+#include <Engine/Renderer/Pools/ResourcePools.h>
 #include <Graphics/Vulkan/VulkanBuffer.h>
 #include <Graphics/Vulkan/VulkanCommandBuffer.h>
 #include <Graphics/Vulkan/VulkanImage.h>
@@ -17,6 +17,7 @@ using namespace testing;
 #include "VulkanTestContext.h"
 
 using namespace Elixir::Vulkan;
+using Elixir::Renderer::PostProcessor;
 
 namespace
 {
