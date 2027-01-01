@@ -20,7 +20,6 @@ namespace Elixir::Aether::Simulation
         struct alignas(16) SParamsData
         {
             glm::vec4 Time{};
-            glm::vec4 Viewport{};
         };
 
         struct alignas(16) SGPUEmitter
@@ -283,7 +282,6 @@ namespace Elixir::Aether::Simulation
         const auto instances = ResolveSubmittedInstances(submission);
         auto batches = BuildSimulationBatches(instances);
         const auto batchCount = batches.size();
-        const auto extent = m_GraphicsContext->GetRenderTarget()->GetExtent();
 
         std::vector<SParamsData> parameters;
         parameters.reserve(steps.size());
@@ -293,8 +291,7 @@ namespace Elixir::Aether::Simulation
         {
             elapsed += step;
             parameters.push_back({
-                .Time = { step, elapsed, 0, 0 },
-                .Viewport = { (float)extent.Width, (float)extent.Height, 0, 0 }
+                .Time = { step, elapsed, 0, 0 }
             });
         }
 

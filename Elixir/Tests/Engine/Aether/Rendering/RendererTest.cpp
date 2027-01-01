@@ -16,11 +16,11 @@ namespace
     concept RendersFrameSubmission = requires(
         T& renderer,
         const FrameSubmission& submission,
-        const Camera& camera,
+        const Elixir::Renderer::SSceneView& view,
         const Ref<CommandBuffer>& cmd
     )
     {
-        renderer.Render(submission, camera, cmd);
+        renderer.Render(submission, view, cmd);
     };
 }
 

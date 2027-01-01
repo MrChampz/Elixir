@@ -7,12 +7,13 @@
 #include <Engine/Mesh/StaticMesh.h>
 #include <Engine/Materials/Rendering/MaterialRenderScene.h>
 
+namespace Elixir::Renderer { struct SSceneView; }
+
 namespace Elixir
 {
     namespace Materials { class MaterialSystem; }
     using namespace Materials;
 
-    class Camera;
     class GraphicsContext;
     class ShaderLoader;
     class GeometryPool;
@@ -45,12 +46,12 @@ namespace Elixir
          * Updates camera and lighting data and binds the shared geometry buffers.
          * The geometry pool must be valid and use the SStaticMeshVertex stride.
          *
-         * @param camera Supplies view, projection, position, and section sorting depths.
+         * @param view Supplies the matrices, the position, and the section sorting depths.
          * @param lighting Surface lighting and environment; light direction must be nonzero.
          * @pre The previous frame was closed and the current slot's GPU work completed.
          */
         void BeginFrame(
-            const Camera& camera,
+            const Elixir::Renderer::SSceneView& view,
             const SMeshLighting& lighting
         );
 

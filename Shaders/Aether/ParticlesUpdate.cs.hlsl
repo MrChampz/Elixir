@@ -5,7 +5,6 @@
 cbuffer cbParams : register(b0)
 {
     float4 TimeData;     // x = delta time, y = total time, z = total particle count, w = max particle count
-    float4 ViewportData; // x = viewport width, y = viewport height, z = unused, w = unused
 };
 
 struct PushConstants {

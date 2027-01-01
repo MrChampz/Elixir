@@ -10,6 +10,7 @@
 #include "Assets/MeshAssets.h"
 #include <Engine/Mesh/MeshLoaderRegistry.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
+#include <Engine/Renderer/SceneView.h>
 #include "Environment.h"
 #include <iostream>
 
@@ -322,7 +323,8 @@ void Editor::Render(
     {
         const auto extent = m_GraphicsContext->GetRenderTarget()->GetExtent();
         if (extent.Height) m_SceneCamera->GetPerspectiveCamera().SetAspectRatio(static_cast<float>(extent.Width) / extent.Height);
-        m_SceneRenderer->BeginFrame(m_SceneCamera->GetCamera(), m_SceneLighting);
+        const auto view = Elixir::Renderer::CreateSceneView(m_SceneCamera->GetCamera());
+        m_SceneRenderer->BeginFrame(view, m_SceneLighting);
         m_SceneRenderer->Render(m_SceneMesh);
         m_SceneRenderer->EndFrame();
     }
@@ -333,15 +335,17 @@ void Editor::Render(
         m_StrandScene.Manager->BeginFrame(Timestep(active ? std::clamp(frameTime.GetSeconds(), 0.0f, 0.05f) : 0.0f));
         if (active)
         {
-            const auto& camera = m_StrandScene.Panel->GetCamera();
+            const auto view = Elixir::Renderer::CreateSceneView(
+                m_StrandScene.Panel->GetCamera()
+            );
             if (m_SceneLightingReady && m_StrandScene.Renderer &&
                 m_StrandScene.Panel->ShouldShowReferenceObjects())
             {
-                m_StrandScene.Renderer->BeginFrame(camera, m_SceneLighting);
+                m_StrandScene.Renderer->BeginFrame(view, m_SceneLighting);
                 m_StrandScene.Renderer->Render(m_StrandScene.Mesh);
                 m_StrandScene.Renderer->EndFrame();
             }
-            m_StrandScene.Manager->AddPasses(graphBuilder, camera);
+            m_StrandScene.Manager->AddPasses(graphBuilder, view);
         }
         AddPreviewPasses(graphBuilder, m_StrandScene, active);
     }
@@ -357,7 +361,8 @@ void Editor::Render(
         document.Materials->BeginFrame();
         if (m_SceneLightingReady)
         {
-            document.Renderer->BeginFrame(document.Panel->GetCamera(), m_SceneLighting);
+            const auto view = Elixir::Renderer::CreateSceneView(document.Panel->GetCamera());
+            document.Renderer->BeginFrame(view, m_SceneLighting);
             document.Renderer->Render(document.Mesh);
             document.Renderer->EndFrame();
         }

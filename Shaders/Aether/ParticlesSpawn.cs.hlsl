@@ -6,7 +6,6 @@
 cbuffer cbParams : register(b0)
 {
     float4 TimeData;
-    float4 ViewportData;
 };
 
 struct PushConstants {

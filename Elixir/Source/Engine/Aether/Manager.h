@@ -5,7 +5,6 @@
 
 namespace Elixir
 {
-    class Camera;
     class GraphicsContext;
     class ShaderLoader;
     class Timestep;
@@ -22,7 +21,11 @@ namespace Elixir
         }
     }
 
-    namespace Renderer { class RenderGraphBuilder; }
+    namespace Renderer
+    {
+        class RenderGraphBuilder;
+        struct SSceneView;
+    }
 
     namespace Aether
     {
@@ -172,7 +175,7 @@ namespace Elixir::Aether
          * the draws, so call MaterialSystem::AddPasses() afterwards on the same graph.
          *
          * @param graphBuilder Graph that receives the simulation passes.
-         * @param camera Camera used to render particle geometry.
+         * @param view Point of view used to render particle geometry.
          *
          * @pre BeginFrame() was called for the current frame.
          * @pre The graph has no passes of this manager yet.
@@ -180,7 +183,7 @@ namespace Elixir::Aether
          */
         void AddPasses(
             Elixir::Renderer::RenderGraphBuilder& graphBuilder,
-            const Camera& camera
+            const Elixir::Renderer::SSceneView& view
         );
 
         /**
@@ -201,7 +204,7 @@ namespace Elixir::Aether
         /**
          * @brief Adds ordered simulation steps and submits draws only for their final result.
          * @param graphBuilder Graph that receives the simulation passes.
-         * @param camera Camera used to prepare the final particle rendering.
+         * @param view Point of view used to prepare the final particle rendering.
          * @param steps Finite, nonnegative step durations in seconds, in execution order.
          * An empty span uses the current frame timestep.
          * @param initialTime Finite, nonnegative time before the first explicit step.
@@ -212,7 +215,7 @@ namespace Elixir::Aether
          */
         void AddStepPasses(
             Elixir::Renderer::RenderGraphBuilder& graphBuilder,
-            const Camera& camera,
+            const Elixir::Renderer::SSceneView& view,
             std::span<const float> steps,
             float initialTime
         );

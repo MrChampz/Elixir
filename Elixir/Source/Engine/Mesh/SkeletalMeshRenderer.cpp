@@ -1,13 +1,12 @@
 #include "epch.h"
 #include "SkeletalMeshRenderer.h"
 
-#include <Engine/Camera/Camera.h>
 #include <Engine/Graphics/GraphicsContext.h>
 #include <Engine/Mesh/StaticMesh.h>
 #include <Engine/Materials/MaterialInstance.h>
 #include <Engine/Materials/MaterialSystem.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
-
+#include <Engine/Renderer/SceneView.h>
 
 namespace Elixir
 {
@@ -26,9 +25,6 @@ namespace Elixir
             float EnvMaxLod = 0.0f;
             uint32_t SceneColorIndex = UINT32_MAX;
             uint32_t DebugView = 0;
-            float ScreenWidth = 1.0f;
-            float ScreenHeight = 1.0f;
-            glm::vec2 Padding{};
             glm::vec4 LightDirection{};
             glm::vec4 LightColor{};
         };
@@ -90,7 +86,10 @@ namespace Elixir
         }
     }
 
-    void SkeletalMeshRenderer::BeginFrame(const Camera& camera, const SMeshLighting& lighting)
+    void SkeletalMeshRenderer::BeginFrame(
+        const Elixir::Renderer::SSceneView& view,
+        const SMeshLighting& lighting
+    )
     {
         EE_PROFILE_ZONE_SCOPED_NAMED("SkeletalMeshRenderer::BeginFrame")
         if (m_Recording)
@@ -120,21 +119,18 @@ namespace Elixir
         );
 
         m_Recording = true;
-        const auto extent = m_Context.GetRenderTarget()->GetExtent();
-        m_View = camera.GetViewMatrix();
+        m_View = view.ViewMatrix;
 
         const auto lightDirection = glm::normalize(lighting.DirectionalLightDirection);
 
         const SSurfaceFrameData frameData{
             .View = m_View,
-            .Proj = camera.GetProjectionMatrix(),
-            .ViewProj = camera.GetViewProjectionMatrix(),
-            .CameraPos = camera.GetPosition(),
+            .Proj = view.ProjectionMatrix,
+            .ViewProj = view.ViewProjectionMatrix,
+            .CameraPos = view.Position,
             .EnvIntensity = lighting.Environment.Intensity,
             .EnvMaxLod = lighting.Environment.MaxLod,
             .DebugView = (uint32_t)lighting.DebugView,
-            .ScreenWidth = (float)extent.Width,
-            .ScreenHeight = (float)extent.Height,
             .LightDirection = glm::vec4(lightDirection, 0.0f),
             .LightColor = glm::vec4(
                 lighting.DirectionalLightColor,

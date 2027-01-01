@@ -26,6 +26,7 @@
 #include <Engine/Materials/MaterialSystem.h>
 #include <Engine/Materials/MaterialRegistry.h>
 #include <Engine/Camera/PerspectiveCamera.h>
+#include <Engine/Renderer/SceneView.h>
 #include <Engine/Core/Timer.h>
 #include <Engine/GUI/Renderer/DebugRenderPass.h>
 #include <Engine/GUI/Renderer/QuadRenderPass.h>
@@ -43,6 +44,7 @@
 #include <Engine/Graphics/TextureLoader.h>
 using namespace Elixir;
 using namespace Elixir::Vulkan;
+using Elixir::Renderer::CreateSceneView;
 
 namespace
 {
@@ -164,6 +166,7 @@ TEST(VulkanShaderTest, StrandEffectSimulatesAndRecordsTubeDrawsThroughAether)
     ASSERT_TRUE(manager.Add(instance));
     PerspectiveCamera camera(45, 16.0f / 9, 0.01f, 100);
     camera.SetPosition({0, 0, 3});
+    const auto view = CreateSceneView(camera);
     Materials::Rendering::SRenderResult result;
     for (int frame = 0; frame < 3; ++frame)
     {
@@ -184,7 +187,7 @@ TEST(VulkanShaderTest, StrandEffectSimulatesAndRecordsTubeDrawsThroughAether)
                             .Format = EImageFormat::D32_SFLOAT
                         }
                     );
-                    manager.AddPasses(graphBuilder, camera);
+                    manager.AddPasses(graphBuilder, view);
                     materials.AddPasses(graphBuilder, { target }, depth);
                 }
             );
@@ -269,6 +272,7 @@ TEST(VulkanShaderTest, AetherStepsShareOneGraphWithTheirDraws)
     const auto instance = system->CreateInstance();
     ASSERT_TRUE(manager.Add(instance));
     PerspectiveCamera camera(45, 1, 0.01f, 100);
+    const auto view = CreateSceneView(camera);
     const std::array steps{ 0.25f, 0.5f, 0.125f };
     Materials::Rendering::SRenderResult result;
     context->RenderFrame([&]
@@ -287,7 +291,7 @@ TEST(VulkanShaderTest, AetherStepsShareOneGraphWithTheirDraws)
                         .Format = EImageFormat::D32_SFLOAT
                     }
                 );
-                manager.AddStepPasses(graphBuilder, camera, steps, 1.0f);
+                manager.AddStepPasses(graphBuilder, view, steps, 1.0f);
                 materials.AddPasses(graphBuilder, { target }, depth);
             }
         );
@@ -316,6 +320,7 @@ TEST(VulkanShaderTest, AetherStepsUseTheirOwnDurationOnTheGPU)
     ShaderLoader loader(context);
     PerspectiveCamera camera(45, 1, 0.01f, 100);
     camera.SetPosition({ 0, 0, 3 });
+    const auto view = CreateSceneView(camera);
 
     const auto renderCenter = [&](const uint32_t particleCount, const float lifetime)
     {
@@ -348,7 +353,7 @@ TEST(VulkanShaderTest, AetherStepsUseTheirOwnDurationOnTheGPU)
                             .Format = EImageFormat::D32_SFLOAT
                         }
                     );
-                    manager.AddStepPasses(graphBuilder, camera, steps, 0.0f);
+                    manager.AddStepPasses(graphBuilder, view, steps, 0.0f);
                     materials.AddPasses(
                         graphBuilder,
                         { target, ELoadAction::Clear, glm::vec4(0.0f, 0.0f, 1.0f, 1.0f) },
@@ -385,6 +390,7 @@ TEST(VulkanShaderTest, ConsecutiveLongReplaysStayWithinTheProfilerLimits)
     const auto instance = system->CreateInstance();
     ASSERT_TRUE(manager.Add(instance));
     PerspectiveCamera camera(45, 1, 0.01f, 100);
+    const auto view = CreateSceneView(camera);
 
     // The Editor replays up to five seconds in one frame, every frame while the user seeks.
     const std::vector<float> steps(300, 1.0f / 60);
@@ -406,7 +412,7 @@ TEST(VulkanShaderTest, ConsecutiveLongReplaysStayWithinTheProfilerLimits)
                             .Format = EImageFormat::D32_SFLOAT
                         }
                     );
-                    manager.AddStepPasses(graphBuilder, camera, steps, 0.0f);
+                    manager.AddStepPasses(graphBuilder, view, steps, 0.0f);
                     materials.AddPasses(graphBuilder, { target }, depth);
                 }
             );
@@ -437,6 +443,7 @@ TEST(VulkanShaderTest, StrandSamplesCompileAndRenderWithMovingRoots)
         ASSERT_TRUE(manager.Add(instance));
         PerspectiveCamera camera(45, 16.0f / 9, 0.01f, 100);
         camera.SetPosition({0, 0, 3});
+        const auto view = CreateSceneView(camera);
         Materials::Rendering::SRenderResult result;
         for (int frame = 0; frame < 12; ++frame)
         {
@@ -457,7 +464,7 @@ TEST(VulkanShaderTest, StrandSamplesCompileAndRenderWithMovingRoots)
                                 .Format = EImageFormat::D32_SFLOAT
                             }
                         );
-                        manager.AddPasses(graphBuilder, camera);
+                        manager.AddPasses(graphBuilder, view);
                         materials.AddPasses(graphBuilder, { target }, depth);
                     }
                 );
@@ -1009,6 +1016,7 @@ TEST(VulkanShaderTest, StrandRendererUsesDefaultsWithoutAuthoredRenderConfig)
     const auto instance = system->CreateInstance();
     ASSERT_TRUE(manager.Add(instance));
     PerspectiveCamera camera(45, 1, 0.01f, 100);
+    const auto view = CreateSceneView(camera);
     Materials::Rendering::SRenderResult result;
     context->RenderFrame([&]()
     {
@@ -1026,7 +1034,7 @@ TEST(VulkanShaderTest, StrandRendererUsesDefaultsWithoutAuthoredRenderConfig)
                         .Format = EImageFormat::D32_SFLOAT
                     }
                 );
-                manager.AddPasses(graphBuilder, camera);
+                manager.AddPasses(graphBuilder, view);
                 materials.AddPasses(graphBuilder, { target }, depth);
             }
         );
@@ -1230,6 +1238,7 @@ TEST(VulkanShaderTest, MigratedEffectsRenderAdditiveAndRefractiveMaterialsThroug
         ASSERT_TRUE(manager.Add(instance));
         PerspectiveCamera camera(45, 16.0f / 9, 0.01f, 100);
         camera.SetPosition({0, 0, 4});
+        const auto view = CreateSceneView(camera);
         Materials::Rendering::SRenderResult result;
         // Run beyond the authored three-second burst intervals.
         for (int frame = 0; frame < 100; ++frame)
@@ -1250,7 +1259,7 @@ TEST(VulkanShaderTest, MigratedEffectsRenderAdditiveAndRefractiveMaterialsThroug
                                 .Format = EImageFormat::D32_SFLOAT
                             }
                         );
-                        manager.AddPasses(graphBuilder, camera);
+                        manager.AddPasses(graphBuilder, view);
                         materials.AddPasses(graphBuilder, { target }, depth);
                     }
                 );

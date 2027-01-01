@@ -28,8 +28,6 @@ cbuffer cbFrame : register(b0)
     float EnvMaxLod;
     uint SceneColorIndex;
     uint DebugView;
-    float ScreenWidth;
-    float ScreenHeight;
     float4 LightDirection;
     float4 LightColor;
 };

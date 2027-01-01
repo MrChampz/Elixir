@@ -18,6 +18,7 @@
 #include <Engine/Materials/Nodes/Multiply.h>
 #include <Engine/Materials/Nodes/TextureSample.h>
 #include <Engine/Materials/Nodes/Panner.h>
+#include <Engine/Renderer/SceneView.h>
 
 using namespace Elixir::Materials::Nodes;
 
@@ -478,11 +479,17 @@ void Dissolve::Render(
     aether.BeginFrame(frameTime);
 
     UpdateAnimation(frameTime.GetSeconds());
-    m_SkeletalMeshRenderer->BeginFrame(m_CameraController->GetCamera(), s_LightingSetup);
+
+    const auto view = Elixir::Renderer::CreateSceneView(m_CameraController->GetCamera());
+    m_SkeletalMeshRenderer->BeginFrame(view, s_LightingSetup);
+
     if (m_AttachmentRenderer)
-        m_AttachmentRenderer->BeginFrame(m_CameraController->GetCamera(), s_LightingSetup);
+        m_AttachmentRenderer->BeginFrame(view, s_LightingSetup);
+
     DrawGeometry();
+
     m_SkeletalMeshRenderer->AddPasses(graphBuilder);
+
     if (m_AttachmentRenderer)
         m_AttachmentRenderer->EndFrame();
 

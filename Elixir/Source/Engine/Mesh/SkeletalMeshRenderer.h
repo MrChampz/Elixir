@@ -8,14 +8,16 @@
 #include <Engine/Mesh/Sorter.h>
 #include <Engine/Materials/Rendering/MaterialRenderScene.h>
 
-namespace Elixir::Renderer { class RenderGraphBuilder; }
+namespace Elixir::Renderer
+{
+    class RenderGraphBuilder;
+    struct SSceneView;
+}
 
 namespace Elixir
 {
     namespace Materials { class MaterialSystem; }
     using namespace Materials;
-
-    class Camera;
 
     /** Defines persistent source capacity and per-frame output and bone limits. */
     struct SSkeletalMeshRendererConfig
@@ -93,12 +95,12 @@ namespace Elixir
          * updates camera and lighting data. Releases source allocations for expired assets.
          * Instance animation must be advanced by the caller before Render.
          *
-         * @param camera Supplies view, projection, position, and section sorting depths.
+         * @param view Supplies the matrices, the position, and the section sorting depths.
          * @param lighting Surface lighting and environment; light direction must be nonzero.
          * @pre The previous frame was closed and the current slot's GPU work completed.
          */
         void BeginFrame(
-            const Camera& camera,
+            const Elixir::Renderer::SSceneView& view,
             const SMeshLighting& lighting
         );
 
