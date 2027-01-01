@@ -17,10 +17,14 @@ namespace
          * @brief Creates a buffer with the given description.
          * @param info Description reported by the buffer.
          */
-        explicit PoolBuffer(const SPooledBufferInfo& info) : Buffer(nullptr, {
-            .Buffer = SBuffer(info.Size),
-            .Usage = info.Usage
-        }) {}
+        explicit PoolBuffer(const SPooledBufferInfo& info)
+            : Buffer(
+                nullptr,
+                {
+                    .Buffer = SBuffer(info.Size),
+                    .Usage = info.Usage
+                }
+            ) {}
 
         void Fill(const Ref<CommandBuffer>&, uint32_t, size_t, size_t) override {}
         void Barrier(const CommandBuffer*, EPipelineStage, EPipelineAccess) override {}
