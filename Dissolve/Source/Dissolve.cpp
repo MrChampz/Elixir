@@ -290,8 +290,6 @@ Dissolve::Dissolve()
         .SetSize({1100, 30});
     m_GUIManager->SetRoot(panel);
 
-    m_GraphicsContext->SetClearColor({0.015f, 0.025f, 0.06f, 1.0f});
-
     // Start the demo clock after loading assets so the first animation remains visible.
     m_Timer = Timer{};
 }
@@ -347,6 +345,8 @@ void Dissolve::Prepare(const Timestep frameTime)
 {
     EE_PROFILE_ZONE_SCOPED()
     Application::Prepare(frameTime);
+
+    m_CameraController->Update(frameTime);
 
     const auto transition = InputManager::IsKeyPressed(EE_KEY_T);
     if (transition && !m_TransitionKeyPressed)
@@ -466,21 +466,27 @@ void Dissolve::Prepare(const Timestep frameTime)
     m_RequestedStrafe.store(requested.x, std::memory_order_relaxed);
 }
 
+Elixir::Renderer::SSceneView Dissolve::CreateView() const
+{
+    auto view = Elixir::Renderer::CreateSceneView(m_CameraController->GetCamera());
+    view.BackgroundColor = {0.015f, 0.025f, 0.06f, 1.0f};
+    return view;
+}
+
 void Dissolve::Render(
     const Timestep frameTime,
+    const Elixir::Renderer::SSceneView& view,
     Elixir::Renderer::RenderGraphBuilder& graphBuilder
 )
 {
     EE_PROFILE_ZONE_SCOPED()
-    Application::Render(frameTime, graphBuilder);
+    Application::Render(frameTime, view, graphBuilder);
 
-    m_CameraController->Update(frameTime);
     auto& aether = GetAetherManager();
     aether.BeginFrame(frameTime);
 
     UpdateAnimation(frameTime.GetSeconds());
 
-    const auto view = Elixir::Renderer::CreateSceneView(m_CameraController->GetCamera());
     m_SkeletalMeshRenderer->BeginFrame(view, s_LightingSetup);
 
     if (m_AttachmentRenderer)

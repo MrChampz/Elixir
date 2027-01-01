@@ -34,3 +34,12 @@ TEST(SceneViewTest, KeepsItsValuesWhenTheCameraChanges)
     EXPECT_EQ(view.ViewProjectionMatrix, viewProjectionMatrix);
     EXPECT_EQ(view.Position, position);
 }
+
+TEST(SceneViewTest, HasAnOpaqueBlackBackgroundByDefault)
+{
+    const PerspectiveCamera camera(60.0f, 2.0f, 0.1f, 100.0f);
+    const glm::vec4 black{ 0.0f, 0.0f, 0.0f, 1.0f };
+
+    EXPECT_EQ(SSceneView{}.BackgroundColor, black);
+    EXPECT_EQ(CreateSceneView(camera).BackgroundColor, black);
+}

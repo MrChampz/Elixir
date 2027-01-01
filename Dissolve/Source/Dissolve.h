@@ -12,8 +12,10 @@ public:
 
     void OnGUI(Timestep frameTime) override;
     void Prepare(Timestep frameTime) override;
+    Elixir::Renderer::SSceneView CreateView() const override;
     void Render(
         Timestep frameTime,
+        const Elixir::Renderer::SSceneView& view,
         Elixir::Renderer::RenderGraphBuilder& graphBuilder
     ) override;
 

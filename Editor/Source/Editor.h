@@ -26,12 +26,24 @@ public:
     /** @brief Updates the active editor panel. */
     void OnGUI(Timestep frameTime) override;
     /**
+     * @brief Fit the camera of the default scene to the window.
+     * @param frameTime Elapsed application frame time.
+     */
+    void Prepare(Timestep frameTime) override;
+    /**
+     * @brief Create the view of the default scene.
+     * @return The view of the scene camera, or a default one when no scene is loaded.
+     */
+    Elixir::Renderer::SSceneView CreateView() const override;
+    /**
      * @brief Render document previews into their own targets on the rendering thread.
      * @param frameTime Elapsed application frame time.
+     * @param view View of the default scene. Each preview creates its own.
      * @param graphBuilder Builder of the frame graph that receives the preview passes.
      */
     void Render(
         Timestep frameTime,
+        const Elixir::Renderer::SSceneView& view,
         Elixir::Renderer::RenderGraphBuilder& graphBuilder
     ) override;
 
@@ -80,11 +92,13 @@ private:
      * @brief Adds the passes that draw the submitted scenes of a preview and display them.
      * @param graphBuilder Builder of the frame graph that receives the passes.
      * @param preview Preview whose material frame has begun.
+     * @param view View of the preview, which supplies its background color.
      * @param active Whether the preview is visible. Otherwise, only end its material frame.
      */
     void AddPreviewPasses(
         Elixir::Renderer::RenderGraphBuilder& graphBuilder,
         const SPreview& preview,
+        const Elixir::Renderer::SSceneView& view,
         bool active
     ) const;
     struct SMeshDocument : SPreview

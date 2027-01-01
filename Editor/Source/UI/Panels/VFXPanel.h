@@ -30,15 +30,22 @@ public:
     /**
      * @brief Simulates the preview on the rendering thread.
      * @param frameTime Time elapsed since the previous frame.
+     * @param view View used to render the preview.
      * @param graphBuilder Graph of the frame that receives the simulation passes.
      */
-    void Render(Timestep frameTime, Elixir::Renderer::RenderGraphBuilder& graphBuilder);
+    void Render(
+        Timestep frameTime,
+        const Elixir::Renderer::SSceneView& view,
+        Elixir::Renderer::RenderGraphBuilder& graphBuilder
+    );
     /** @brief Displays the document's tone-mapped preview image. */
     void SetPreviewImage(const Ref<Image>& image);
     /** @brief Returns physical pixel dimensions, or zero width and height before layout. */
     Extent3D GetPreviewExtent() const;
     /** @brief Returns whether this document is currently visible. */
     bool IsActive() const { return m_Active; }
+    /** @brief Returns the camera of the preview. */
+    const Camera& GetCamera() const { return m_Camera.GetCamera(); }
     /** @brief Routes camera input and authoring shortcuts within the active workspace. */
     void ProcessEvent(Event& event, bool popupOpen);
     /** @brief Opens the asset in this document window on the next UI update. */

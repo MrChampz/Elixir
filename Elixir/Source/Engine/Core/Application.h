@@ -9,6 +9,7 @@
 #include <Engine/Event/WindowEvent.h>
 #include <Engine/Graphics/GraphicsContext.h>
 #include <Engine/GUI/Manager.h>
+#include <Engine/Renderer/SceneView.h>
 
 namespace Elixir
 {
@@ -48,6 +49,18 @@ namespace Elixir
         virtual void Prepare(Timestep frameTime) {}
 
         /**
+         * @brief Create the view that the frame renders the scene from.
+         *
+         * The application calls this method on its thread, after Prepare, and passes a copy
+         * of the view to the rendering thread. Later changes of the camera do not affect
+         * the frame.
+         *
+         * @return The view of the frame. The default view has identity matrices and a black
+         * background.
+         */
+        virtual SSceneView CreateView() const { return {}; }
+
+        /**
          * @brief Submit world rendering on the rendering thread.
          *
          * The application adds its material, post-process, and GUI passes after this call.
@@ -55,11 +68,16 @@ namespace Elixir
          * this method run before all of its passes.
          *
          * @param frameTime Elapsed application frame time captured for this callback.
+         * @param view View created by CreateView for this frame.
          * @param graphBuilder Builder of the frame graph. Resources used by its passes must
          * stay valid until the graph executes, after this method returns.
          * @pre Consume retained animation results instead of reading mutable playback state.
          */
-        virtual void Render(Timestep frameTime, RenderGraphBuilder& graphBuilder) {}
+        virtual void Render(
+            Timestep frameTime,
+            const SSceneView& view,
+            RenderGraphBuilder& graphBuilder
+        ) {}
 
         virtual void OnEvent(Event& event);
 
@@ -93,9 +111,14 @@ namespace Elixir
          * When the graph cannot be built, log an error and execute none of its passes.
          *
          * @param frameTime Elapsed application frame time captured for this frame.
+         * @param view View that the frame renders the scene from.
          * @param guiFrame GUI commands captured for this frame, or null.
          */
-        void RenderFrame(Timestep frameTime, const Ref<const GUI::RenderBatch>& guiFrame);
+        void RenderFrame(
+            Timestep frameTime,
+            const SSceneView& view,
+            const Ref<const GUI::RenderBatch>& guiFrame
+        );
 
         Executor& m_Executor;
         Scope<Window> m_Window;

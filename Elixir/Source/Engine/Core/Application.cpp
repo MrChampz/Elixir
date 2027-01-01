@@ -220,11 +220,12 @@ namespace Elixir
 
             AnimationManager::Get().Update(frameTime);
 
+            const auto view = CreateView();
             const auto guiFrame = m_GUIManager->CaptureFrame();
 
-            m_GraphicsContext->RenderFrame([this, frameTime, guiFrame]()
+            m_GraphicsContext->RenderFrame([this, frameTime, view, guiFrame]()
             {
-                RenderFrame(frameTime, guiFrame);
+                RenderFrame(frameTime, view, guiFrame);
             });
 
             EE_PROFILE_FRAME_MARK_NAMED(EE_PROFILE_MAIN_LOOP)
@@ -236,6 +237,7 @@ namespace Elixir
 
     void Application::RenderFrame(
         const Timestep frameTime,
+        const SSceneView& view,
         const Ref<const GUI::RenderBatch>& guiFrame
     )
     {
@@ -261,14 +263,14 @@ namespace Elixir
 
         m_MaterialSystem->BeginFrame();
 
-        Render(frameTime, graphBuilder);
+        Render(frameTime, view, graphBuilder);
 
         m_MaterialSystem->AddPasses(
             graphBuilder,
             {
                 .Image = sceneColor,
                 .LoadAction = ELoadAction::Clear,
-                .ClearColor = m_GraphicsContext->GetClearColor()
+                .ClearColor = view.BackgroundColor
             },
             sceneDepth
         );
