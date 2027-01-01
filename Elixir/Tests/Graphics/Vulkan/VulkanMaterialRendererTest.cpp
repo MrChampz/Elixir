@@ -9,6 +9,7 @@ using namespace testing;
 #include <Engine/Mesh/GeometryPool.h>
 #include <Engine/Mesh/SkeletalMeshRenderer.h>
 #include <Engine/Mesh/StaticMeshRenderer.h>
+#include <Engine/Renderer/SceneView.h>
 #include <Graphics/Vulkan/VulkanBuffer.h>
 #include <Graphics/Vulkan/VulkanCommandBuffer.h>
 #include <Graphics/Vulkan/VulkanImage.h>
@@ -19,6 +20,7 @@ using namespace testing;
 #include "VulkanTestContext.h"
 
 using namespace Elixir::Vulkan;
+using Elixir::Renderer::CreateSceneView;
 using Elixir::Renderer::ERGInitialContents;
 using Elixir::Renderer::RenderGraphBuilder;
 using Elixir::Renderer::SRGBufferHandle;
@@ -369,7 +371,7 @@ namespace
             m_Context->RenderFrame([&]
             {
                 m_Materials.BeginFrame();
-                m_Renderer.BeginFrame(PixelCamera(), m_Lighting);
+                m_Renderer.BeginFrame(CreateSceneView(PixelCamera()), m_Lighting);
                 EXPECT_TRUE(m_Renderer.Render(m_Mesh));
                 m_Renderer.EndFrame();
                 RecordRenderGraph(
@@ -420,7 +422,7 @@ namespace
             m_Context->RenderFrame([&]
             {
                 m_Materials.BeginFrame();
-                m_Renderer.BeginFrame(PixelCamera(), m_Lighting);
+                m_Renderer.BeginFrame(CreateSceneView(PixelCamera()), m_Lighting);
                 EXPECT_TRUE(m_Renderer.Render(m_Mesh));
                 m_Renderer.EndFrame();
                 RecordRenderGraph(
@@ -709,7 +711,7 @@ TEST(VulkanMaterialRendererTest, DrawsVerticesThatTheGraphSkins)
         context->RenderFrame([&]
         {
             materials.BeginFrame();
-            renderer.BeginFrame(PixelCamera(), lighting);
+            renderer.BeginFrame(CreateSceneView(PixelCamera()), lighting);
             EXPECT_TRUE(renderer.Render(*instance, pose));
 
             const auto addPasses = [&](auto& graphBuilder, const auto target)
@@ -764,7 +766,7 @@ TEST(VulkanMaterialRendererTest, SkinsVerticesBeforeThePassesThatDrawThem)
         context->RenderFrame([&]
         {
             materials.BeginFrame();
-            renderer.BeginFrame(PixelCamera(), lighting);
+            renderer.BeginFrame(CreateSceneView(PixelCamera()), lighting);
             EXPECT_TRUE(renderer.Render(*instance));
 
             RenderGraphBuilder graphBuilder(*context);

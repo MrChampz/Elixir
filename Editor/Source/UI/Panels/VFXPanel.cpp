@@ -13,6 +13,7 @@
 #include <Engine/GUI/Renderer/RenderBatch.h>
 #include <Engine/Input/InputCodes.h>
 #include <Engine/Input/InputManager.h>
+#include <Engine/Renderer/SceneView.h>
 #include <algorithm>
 #include <format>
 #include <cctype>
@@ -1099,9 +1100,10 @@ void VFXPanel::Render(
     m_Manager.BeginFrame(Timestep(seconds));
     if (m_Active && m_Instance && m_PreviewRect.Size.x > 0 && m_PreviewRect.Size.y > 0)
     {
+        const auto view = Elixir::Renderer::CreateSceneView(m_Camera.GetCamera());
         if (const auto replayTime = std::exchange(m_ReplayTime, std::nullopt))
-            m_Manager.Replay(graphBuilder, m_Camera.GetCamera(), *replayTime);
-        else m_Manager.AddPasses(graphBuilder, m_Camera.GetCamera());
+            m_Manager.Replay(graphBuilder, view, *replayTime);
+        else m_Manager.AddPasses(graphBuilder, view);
     }
 }
 void VFXPanel::ProcessEvent(Event& event, const bool popupOpen)

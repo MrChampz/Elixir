@@ -57,15 +57,15 @@ namespace Elixir::Aether
 
     void Manager::AddPasses(
         Elixir::Renderer::RenderGraphBuilder& graphBuilder,
-        const Camera& camera
+        const Elixir::Renderer::SSceneView& view
     )
     {
-        AddStepPasses(graphBuilder, camera, {}, 0);
+        AddStepPasses(graphBuilder, view, {}, 0);
     }
 
     void Manager::AddStepPasses(
         Elixir::Renderer::RenderGraphBuilder& graphBuilder,
-        const Camera& camera,
+        const Elixir::Renderer::SSceneView& view,
         const std::span<const float> steps,
         const float initialTime
     )
@@ -80,7 +80,7 @@ namespace Elixir::Aether
             : GetSimulator().AddStepPasses(graphBuilder, *submission, steps, initialTime);
         if (!frame) return;
 
-        const MaterialRenderScene scene = GetRenderer().BuildRenderScene(*frame, camera);
+        const MaterialRenderScene scene = GetRenderer().BuildRenderScene(*frame, view);
         m_MaterialSystem.Submit(scene);
     }
 

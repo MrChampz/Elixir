@@ -56,10 +56,10 @@ namespace
     concept HasReplay = requires(
         T& manager,
         Elixir::Renderer::RenderGraphBuilder& graphBuilder,
-        const Camera& camera
+        const Elixir::Renderer::SSceneView& view
     )
     {
-        manager.Replay(graphBuilder, camera, 1.0f);
+        manager.Replay(graphBuilder, view, 1.0f);
     };
 
     template <typename T>
@@ -76,10 +76,10 @@ namespace
     concept HasPublicStepPasses = requires(
         T& manager,
         Elixir::Renderer::RenderGraphBuilder& graphBuilder,
-        const Camera& camera
+        const Elixir::Renderer::SSceneView& view
     )
     {
-        manager.AddStepPasses(graphBuilder, camera, std::span<const float>{}, 0.0f);
+        manager.AddStepPasses(graphBuilder, view, std::span<const float>{}, 0.0f);
     };
 
     class ExtendedManager final : public Aether::Manager

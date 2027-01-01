@@ -30,7 +30,6 @@ StructuredBuffer<SGPUSystemSchedulerState> schedulerStates;
 cbuffer cbParams : register(b0)
 {
     float4 Time;
-    float4 Viewport;
 };
 
 struct PushConstants

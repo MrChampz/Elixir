@@ -74,19 +74,19 @@ namespace Elixir::Aether::Rendering
 
     MaterialRenderScene Renderer::BuildRenderScene(
         const RenderFrame& frame,
-        const Camera& camera
+        const Elixir::Renderer::SSceneView& view
     )
     {
         m_LastMetrics = { .SubmissionSerial = frame.GetSubmissionSerial() };
 
-        m_FrameData.View = camera.GetViewMatrix();
-        m_FrameData.Proj = camera.GetProjectionMatrix();
-        m_FrameData.ViewProj = camera.GetViewProjectionMatrix();
-        m_FrameData.CameraPos = camera.GetPosition();
+        m_FrameData.View = view.ViewMatrix;
+        m_FrameData.Proj = view.ProjectionMatrix;
+        m_FrameData.ViewProj = view.ViewProjectionMatrix;
+        m_FrameData.CameraPos = view.Position;
         m_FrameData.Time = frame.GetElapsedTimeSeconds();
         m_FrameConstantBuffer->UpdateData(&m_FrameData, sizeof(m_FrameData));
 
-        auto scene = BuildScene(frame, camera);
+        auto scene = BuildScene(frame, view);
         m_LastMetrics.SubmittedMaterialCount = scene.GetItems().size();
 
         return scene;
@@ -230,12 +230,10 @@ namespace Elixir::Aether::Rendering
 
     MaterialRenderScene Renderer::BuildScene(
         const RenderFrame& frame,
-        const Camera& camera
+        const Elixir::Renderer::SSceneView& view
     ) const
     {
         MaterialRenderScene scene;
-
-        const auto view = camera.GetViewMatrix();
 
         static const BufferLayout ribbonVertexLayout;
 
@@ -341,7 +339,7 @@ namespace Elixir::Aether::Rendering
             if (!geometry) continue;
 
             const float sortDepth = -(
-                view * item.WorldTransform *
+                view.ViewMatrix * item.WorldTransform *
                 glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)
             ).z;
 

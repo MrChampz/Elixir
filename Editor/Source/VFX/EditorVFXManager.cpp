@@ -6,7 +6,7 @@
 
 void EditorVFXManager::Replay(
     Elixir::Renderer::RenderGraphBuilder& graphBuilder,
-    const Elixir::Camera& camera,
+    const Elixir::Renderer::SSceneView& view,
     const float targetSeconds
 )
 {
@@ -23,5 +23,5 @@ void EditorVFXManager::Replay(
     if (remainder > 0.000001f) steps.push_back(remainder);
     if (steps.empty()) steps.push_back(0);
 
-    AddStepPasses(graphBuilder, camera, steps, 0);
+    AddStepPasses(graphBuilder, view, steps, 0);
 }

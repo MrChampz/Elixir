@@ -1,0 +1,33 @@
+#pragma once
+
+namespace Elixir { class Camera; }
+
+namespace Elixir::Renderer
+{
+    /**
+     * @brief Describes the point of view used to render a scene in one frame.
+     *
+     * The view is a copy, so it does not follow later changes of the camera.
+     */
+    struct SSceneView
+    {
+        /** Transforms world space to view space. */
+        glm::mat4 ViewMatrix{ 1.0f };
+
+        /** Transforms view space to clip space. */
+        glm::mat4 ProjectionMatrix{ 1.0f };
+
+        /** Transforms world space to clip space. */
+        glm::mat4 ViewProjectionMatrix{ 1.0f };
+
+        /** Position of the viewer in world space. */
+        glm::vec3 Position{ 0.0f };
+    };
+
+    /**
+     * @brief Creates a view with the current state of a camera.
+     * @param camera Camera that supplies the matrices and the position.
+     * @return A view that does not depend on the camera after this call.
+     */
+    ELIXIR_API SSceneView CreateSceneView(const Camera& camera);
+}

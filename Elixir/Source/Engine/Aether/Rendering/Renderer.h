@@ -1,8 +1,8 @@
 #pragma once
 
-#include <Engine/Camera/Camera.h>
 #include <Engine/Graphics/Buffer.h>
 #include <Engine/Materials/Rendering/MaterialRenderScene.h>
+#include <Engine/Renderer/SceneView.h>
 #include <Engine/Aether/Core/ParticleStateLayout.h>
 #include <Engine/Aether/Simulation/RenderFrame.h>
 
@@ -71,12 +71,12 @@ namespace Elixir::Aether::Rendering
          * and returns it to the application-owned material system.
          *
          * @param frame Particle data produced by Simulator.
-         * @param camera Camera used to transform and project the particles.
+         * @param view Point of view used to transform and project the particles.
          * @return Material render scene.
          */
         MaterialRenderScene BuildRenderScene(
             const RenderFrame& frame,
-            const Camera& camera
+            const Elixir::Renderer::SSceneView& view
         );
 
         /**
@@ -119,7 +119,7 @@ namespace Elixir::Aether::Rendering
         // Converts particle render items into material geometry and draw commands.
         MaterialRenderScene BuildScene(
             const RenderFrame& frame,
-            const Camera& camera
+            const Elixir::Renderer::SSceneView& view
         ) const;
 
         SFrameData m_FrameData{};
