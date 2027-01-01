@@ -903,3 +903,104 @@ TEST(VulkanRenderGraphTest, SynchronizesGraphsThatShareACreatedImage)
     if (!ReportsMissingBarriers(context))
         GTEST_SKIP() << "Requires Vulkan synchronization validation to check the barriers.";
 }
+
+TEST(VulkanRenderGraphTest, SynchronizesGraphsThatShareCreatedBuffers)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+    const auto run = [context]
+    {
+        ShaderLoader loader(context);
+        const auto shader = loader.LoadShader(
+            ELIXIR_TEST_SHADER_DIR,
+            "BufferBindings",
+            EShaderStage::Compute
+        );
+        ASSERT_TRUE(shader);
+        const auto pipeline = ComputePipeline::Create(context, { .Shader = shader });
+        ASSERT_TRUE(pipeline);
+
+        std::array<Ref<Buffer>, 2> buffers;
+        const std::array readbacks{
+            CreateReadback(context, sizeof(uint32_t)),
+            CreateReadback(context, sizeof(uint32_t))
+        };
+        constexpr std::array values{ 21u, 5u };
+
+        const auto cmd = context->GetPrimaryCommandBuffer();
+        cmd->Begin();
+
+        for (size_t index = 0; index < readbacks.size(); ++index)
+        {
+            RenderGraphBuilder builder(*context);
+            const auto readback = builder.RegisterExternalBuffer("Readback", readbacks[index]);
+            const auto input = builder.CreateBuffer("Input", { 4 * sizeof(uint32_t) });
+            const auto output = builder.CreateBuffer("Output", { sizeof(uint32_t) });
+
+            builder.AddPass(
+                "Fill",
+                { .Buffers = {{ input, EResourceAccess::TransferDst }} },
+                [&buffers, &values, index, input](const RenderGraphPassContext& pass)
+                {
+                    buffers[index] = pass.GetBuffer(input);
+                    buffers[index]->Fill(pass.GetCommandBuffer(), values[index]);
+                }
+            );
+            builder.AddPass(
+                "Sum",
+                {
+                    .Buffers = {
+                        {
+                            input,
+                            EResourceAccess::ConstantBuffer |
+                                EResourceAccess::ShaderReadCompute
+                        },
+                        { output, EResourceAccess::ShaderWriteCompute }
+                    }
+                },
+                [&shader, &pipeline, input, output](const RenderGraphPassContext& pass)
+                {
+                    shader->BindConstantBuffer("constants", pass.GetBuffer(input));
+                    shader->BindStorageBuffer("inputValues", pass.GetBuffer(input));
+                    shader->BindStorageBuffer("outputValues", pass.GetBuffer(output));
+                    pipeline->Bind(pass.GetCommandBuffer());
+                    pass.GetCommandBuffer()->Dispatch(1);
+                }
+            );
+            builder.AddPass(
+                "Copy",
+                {
+                    .Buffers = {
+                        { output, EResourceAccess::TransferSrc },
+                        { readback, EResourceAccess::TransferDst }
+                    }
+                },
+                [output, readback](const RenderGraphPassContext& pass)
+                {
+                    const auto source = pass.GetBuffer(output);
+                    source->Copy(pass.GetCommandBuffer(), pass.GetBuffer(readback));
+                }
+            );
+            builder.MarkOutput(readback);
+
+            const auto graph = std::move(builder).Build();
+            ASSERT_TRUE(graph);
+            graph->Execute(cmd);
+        }
+
+        // The second graph uses the buffers of the first one in the same command buffer.
+        ASSERT_TRUE(buffers[0]);
+        EXPECT_EQ(buffers[0], buffers[1]);
+
+        MakeCopiesVisibleToHost(cmd);
+        cmd->Flush();
+
+        EXPECT_EQ(ReadFirstValue(readbacks[0]), 42u);
+        EXPECT_EQ(ReadFirstValue(readbacks[1]), 10u);
+    };
+    ASSERT_TRUE(context->RunRenderTaskAndWait(run));
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+
+    if (!ReportsMissingBarriers(context))
+        GTEST_SKIP() << "Requires Vulkan synchronization validation to check the barriers.";
+}

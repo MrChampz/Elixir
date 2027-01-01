@@ -1,10 +1,11 @@
 #include <gtest/gtest.h>
 
-#include <Engine/Graphics/ImagePool.h>
+#include <Engine/Renderer/Pools/ImagePool.h>
 
-#include "TestGraphicsContext.h"
+#include "../../Graphics/TestGraphicsContext.h"
 
 using namespace Elixir;
+using namespace Elixir::Renderer;
 
 namespace
 {

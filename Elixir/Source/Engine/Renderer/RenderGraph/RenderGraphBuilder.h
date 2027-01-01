@@ -22,8 +22,8 @@ namespace Elixir::Renderer
     public:
         /**
          * @brief Creates an empty builder with its own handle generation.
-         * @param context Initialized graphics context that supplies the images of
-         * CreateImage.
+         * @param context Initialized graphics context that supplies the resources of
+         * CreateImage and CreateBuffer.
          */
         explicit RenderGraphBuilder(const GraphicsContext& context);
 
@@ -56,7 +56,7 @@ namespace Elixir::Renderer
         /**
          * @brief Declares an image that exists only while this graph uses it.
          *
-         * Build() takes the image from the graphics context when a retained pass uses it. The
+         * Build() takes the image from a pool when a retained pass uses it. The
          * declared accesses determine its usage, with shader reads as sampled reads. Its
          * contents are undefined until a pass writes it, and are lost after the graph
          * executes, so it cannot be an output.
@@ -69,11 +69,32 @@ namespace Elixir::Renderer
         SRGImageHandle CreateImage(std::string name, const SRGImageInfo& info);
 
         /**
+         * @brief Declares a buffer that exists only while this graph uses it.
+         *
+         * Build() takes the buffer from a pool when a retained pass uses it. The
+         * declared accesses determine its usage, with shader reads and writes as storage
+         * buffer accesses. Its contents are undefined until a pass writes it, and are lost
+         * after the graph executes, so it cannot be an output or have external access.
+         *
+         * @param name Diagnostic resource name.
+         * @param info Description with a size that is a non-zero multiple of four.
+         * @return A graph-local handle, or an invalid handle on failure.
+         */
+        SRGBufferHandle CreateBuffer(std::string name, const SRGBufferInfo& info);
+
+        /**
          * @brief Returns the extent and format of an external or created image.
          * @param handle Image handle belonging to this builder.
          * @return The description, or no value for an invalid or foreign handle.
          */
         std::optional<SRGImageInfo> GetImageInfo(SRGImageHandle handle) const;
+
+        /**
+         * @brief Returns the size of an external or created buffer.
+         * @param handle Buffer handle belonging to this builder.
+         * @return The description, or no value for an invalid or foreign handle.
+         */
+        std::optional<SRGBufferInfo> GetBufferInfo(SRGBufferHandle handle) const;
 
         /**
          * @brief Finds the handle of an image that is already registered.
@@ -93,8 +114,8 @@ namespace Elixir::Renderer
         void MarkOutput(SRGImageHandle handle);
 
         /**
-         * @brief Preserves the final written version of a buffer.
-         * @param handle Buffer whose final contents are observable after execution.
+         * @brief Preserves the final written version of an external buffer.
+         * @param handle External buffer whose final contents are observable after execution.
          */
         void MarkOutput(SRGBufferHandle handle);
 
@@ -106,7 +127,7 @@ namespace Elixir::Renderer
          * pass as a reader, so it keeps the writers and synchronizes them with those reads.
          * Declaring the buffer in a later pass is an error.
          *
-         * @param handle Buffer that the later passes can read.
+         * @param handle External buffer that the later passes can read.
          * @param access Reads that those passes can make.
          */
         void UseExternalAccess(SRGBufferHandle handle, EResourceAccess access);
@@ -181,6 +202,12 @@ namespace Elixir::Renderer
          * @return False after logging an error when an image cannot be created.
          */
         bool AcquireImages();
+
+        /**
+         * @brief Takes the created buffers that retained passes use from the pool.
+         * @return False after logging an error when a buffer cannot be created.
+         */
+        bool AcquireBuffers();
 
         /** @brief Plans the barriers of retained passes. Culled passes have no effect. */
         void PlanBarriers();

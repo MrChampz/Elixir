@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <Engine/Graphics/CommandBuffer.h>
+#include <Engine/Renderer/Pools/ResourcePools.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
 #include <Graphics/Vulkan/VulkanGraphicsContext.h>
 
@@ -21,6 +22,8 @@ inline void RecordRenderGraph(
     )>& addPasses
 )
 {
+    Elixir::Renderer::ResourcePools::BeginFrame();
+
     Elixir::Renderer::RenderGraphBuilder graphBuilder(*context);
     const auto handle = graphBuilder.RegisterExternalImage("Test Output", output);
     addPasses(graphBuilder, handle);
