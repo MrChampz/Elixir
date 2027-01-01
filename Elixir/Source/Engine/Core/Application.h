@@ -9,7 +9,7 @@
 #include <Engine/Event/WindowEvent.h>
 #include <Engine/Graphics/GraphicsContext.h>
 #include <Engine/GUI/Manager.h>
-#include <Engine/Renderer/SceneView.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphDefinitions.h>
 
 namespace Elixir
 {
@@ -49,35 +49,23 @@ namespace Elixir
         virtual void Prepare(Timestep frameTime) {}
 
         /**
-         * @brief Create the view that the frame renders the scene from.
+         * @brief Render everything that the application displays in this frame.
          *
-         * The application calls this method on its thread, after Prepare, and passes a copy
-         * of the view to the rendering thread. Later changes of the camera do not affect
-         * the frame.
+         * The application prepares the frame before this call, which runs on the rendering
+         * thread. Create one view for each scene and call AddScenePasses for it. The passes
+         * must write every pixel of the output. The application then adds the GUI and
+         * executes the graph.
          *
-         * @return The view of the frame. The default view has identity matrices and a black
-         * background.
-         */
-        virtual SSceneView CreateView() const { return {}; }
-
-        /**
-         * @brief Submit world rendering on the rendering thread.
-         *
-         * The application adds its material, post-process, and GUI passes after this call.
-         * The graph executes after every pass was added, so commands recorded directly by
-         * this method run before all of its passes.
-         *
-         * @param frameTime Elapsed application frame time captured for this callback.
-         * @param view View created by CreateView for this frame.
+         * @param frameTime Elapsed application frame time.
          * @param graphBuilder Builder of the frame graph. Resources used by its passes must
          * stay valid until the graph executes, after this method returns.
-         * @pre Consume retained animation results instead of reading mutable playback state.
+         * @param output Image shown in the window.
          */
         virtual void Render(
             Timestep frameTime,
-            const SSceneView& view,
-            RenderGraphBuilder& graphBuilder
-        ) {}
+            RenderGraphBuilder& graphBuilder,
+            SRGImageHandle output
+        ) = 0;
 
         virtual void OnEvent(Event& event);
 
@@ -95,12 +83,6 @@ namespace Elixir
         static Application& Get() { return *s_Application; }
 
     protected:
-        /** Format of the HDR image that world renderers draw to. */
-        static constexpr auto SCENE_COLOR_FORMAT = EImageFormat::R16G16B16A16_SFLOAT;
-
-        /** Format of the depth image that world renderers test against. */
-        static constexpr auto SCENE_DEPTH_FORMAT = EImageFormat::D32_SFLOAT;
-
         bool OnWindowClose(WindowCloseEvent& event);
         bool OnWindowResize(WindowResizeEvent& event);
         bool OnFramebufferResize(const FramebufferResizeEvent& event);
@@ -111,14 +93,9 @@ namespace Elixir
          * When the graph cannot be built, log an error and execute none of its passes.
          *
          * @param frameTime Elapsed application frame time captured for this frame.
-         * @param view View that the frame renders the scene from.
          * @param guiFrame GUI commands captured for this frame, or null.
          */
-        void RenderFrame(
-            Timestep frameTime,
-            const SSceneView& view,
-            const Ref<const GUI::RenderBatch>& guiFrame
-        );
+        void RenderFrame(Timestep frameTime, const Ref<const GUI::RenderBatch>& guiFrame);
 
         Executor& m_Executor;
         Scope<Window> m_Window;

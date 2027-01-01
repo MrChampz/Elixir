@@ -18,6 +18,7 @@
 #include <Engine/Materials/Nodes/Multiply.h>
 #include <Engine/Materials/Nodes/TextureSample.h>
 #include <Engine/Materials/Nodes/Panner.h>
+#include <Engine/Renderer/ScenePasses.h>
 #include <Engine/Renderer/SceneView.h>
 
 using namespace Elixir::Materials::Nodes;
@@ -466,21 +467,16 @@ void Dissolve::Prepare(const Timestep frameTime)
     m_RequestedStrafe.store(requested.x, std::memory_order_relaxed);
 }
 
-Elixir::Renderer::SSceneView Dissolve::CreateView() const
-{
-    auto view = Elixir::Renderer::CreateSceneView(m_CameraController->GetCamera());
-    view.BackgroundColor = {0.015f, 0.025f, 0.06f, 1.0f};
-    return view;
-}
-
 void Dissolve::Render(
     const Timestep frameTime,
-    const Elixir::Renderer::SSceneView& view,
-    Elixir::Renderer::RenderGraphBuilder& graphBuilder
+    Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+    const Elixir::Renderer::SRGImageHandle output
 )
 {
     EE_PROFILE_ZONE_SCOPED()
-    Application::Render(frameTime, view, graphBuilder);
+
+    auto view = Elixir::Renderer::CreateSceneView(m_CameraController->GetCamera());
+    view.BackgroundColor = { 0.015f, 0.025f, 0.06f, 1.0f };
 
     auto& aether = GetAetherManager();
     aether.BeginFrame(frameTime);
@@ -500,6 +496,14 @@ void Dissolve::Render(
         m_AttachmentRenderer->EndFrame();
 
     // Keep particle effects out of the locomotion comparison.
+
+    Elixir::Renderer::AddScenePasses(
+        graphBuilder,
+        view,
+        *m_MaterialSystem,
+        *m_PostProcessor,
+        output
+    );
 }
 
 void Dissolve::OnEvent(Event& event)

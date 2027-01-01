@@ -12,11 +12,17 @@ public:
 
     void OnGUI(Timestep frameTime) override;
     void Prepare(Timestep frameTime) override;
-    Elixir::Renderer::SSceneView CreateView() const override;
+
+    /**
+     * @brief Render the scene and the GPU attachments of the character.
+     * @param frameTime Elapsed application frame time.
+     * @param graphBuilder Builder of the frame graph that receives the passes.
+     * @param output Image that receives the display-ready scene.
+     */
     void Render(
         Timestep frameTime,
-        const Elixir::Renderer::SSceneView& view,
-        Elixir::Renderer::RenderGraphBuilder& graphBuilder
+        Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+        Elixir::Renderer::SRGImageHandle output
     ) override;
 
     void OnEvent(Event& event) override;

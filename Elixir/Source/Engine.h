@@ -52,6 +52,7 @@
 #include <Engine/Graphics/Shader/ShaderLoader.h>
 #include <Engine/Graphics/RenderableSnapshot.h>
 
+#include <Engine/Renderer/ScenePasses.h>
 #include <Engine/Renderer/SceneView.h>
 
 #include <Engine/Font/Font.h>

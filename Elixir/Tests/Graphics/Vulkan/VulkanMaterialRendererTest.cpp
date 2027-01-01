@@ -9,6 +9,8 @@ using namespace testing;
 #include <Engine/Mesh/GeometryPool.h>
 #include <Engine/Mesh/SkeletalMeshRenderer.h>
 #include <Engine/Mesh/StaticMeshRenderer.h>
+#include <Engine/Renderer/PostProcessor.h>
+#include <Engine/Renderer/ScenePasses.h>
 #include <Engine/Renderer/SceneView.h>
 #include <Graphics/Vulkan/VulkanBuffer.h>
 #include <Graphics/Vulkan/VulkanCommandBuffer.h>
@@ -20,11 +22,14 @@ using namespace testing;
 #include "VulkanTestContext.h"
 
 using namespace Elixir::Vulkan;
+using Elixir::Renderer::AddScenePasses;
 using Elixir::Renderer::CreateSceneView;
 using Elixir::Renderer::ERGInitialContents;
+using Elixir::Renderer::PostProcessor;
 using Elixir::Renderer::RenderGraphBuilder;
 using Elixir::Renderer::SRGBufferHandle;
 using Elixir::Renderer::SRGImageHandle;
+using Elixir::Renderer::SSceneView;
 
 namespace
 {
@@ -644,6 +649,52 @@ TEST(VulkanMaterialRendererTest, ClearsTheColorTargetWithoutScenes)
 
     constexpr std::array expectedPixels{ SExpectedPixel{ "Clear", 8, 8, { 255, 0, 0, 255 } } };
     ExpectPixels(ReadPixels(context, color), expectedPixels);
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
+TEST(VulkanMaterialRendererTest, DisplaysSeveralViewsInOneGraph)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+    const ShaderLoader loader(context);
+
+    MaterialSystem redMaterials(context, {}, &loader);
+    MaterialSystem blueMaterials(context, {}, &loader);
+    PostProcessor redProcessor(*context, &loader);
+    PostProcessor blueProcessor(*context, &loader);
+
+    const SSceneView redView{ .BackgroundColor = { 1.0f, 0.0f, 0.0f, 1.0f } };
+    const SSceneView blueView{ .BackgroundColor = { 0.0f, 0.0f, 1.0f, 1.0f } };
+
+    constexpr auto layout = EImageLayout::General;
+    constexpr auto format = EImageFormat::R8G8B8A8_SRGB;
+    const auto red = CreateColorTarget(context, 102, layout, format);
+    const auto blue = CreateColorTarget(context, 102, layout, format);
+
+    context->RenderFrame([&]
+    {
+        redMaterials.BeginFrame();
+        blueMaterials.BeginFrame();
+        RecordRenderGraph(context, red, [&](auto& graphBuilder, const auto redOutput)
+        {
+            const auto blueOutput = graphBuilder.RegisterExternalImage("Blue", blue);
+            graphBuilder.MarkOutput(blueOutput);
+
+            // An invalid output must not fail the graph that other views share.
+            AddScenePasses(graphBuilder, redView, redMaterials, redProcessor, {});
+
+            AddScenePasses(graphBuilder, redView, redMaterials, redProcessor, redOutput);
+            AddScenePasses(graphBuilder, blueView, blueMaterials, blueProcessor, blueOutput);
+        });
+    });
+    ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));
+    context->WaitDeviceIdle();
+
+    constexpr auto center = 8 * TargetSize + 8;
+    const auto redPixel = ReadPixels(context, red)[center];
+    const auto bluePixel = ReadPixels(context, blue)[center];
+    EXPECT_GT(redPixel[0], redPixel[2]);
+    EXPECT_GT(bluePixel[2], bluePixel[0]);
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
 }
 

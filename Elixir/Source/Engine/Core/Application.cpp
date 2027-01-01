@@ -220,12 +220,11 @@ namespace Elixir
 
             AnimationManager::Get().Update(frameTime);
 
-            const auto view = CreateView();
             const auto guiFrame = m_GUIManager->CaptureFrame();
 
-            m_GraphicsContext->RenderFrame([this, frameTime, view, guiFrame]()
+            m_GraphicsContext->RenderFrame([this, frameTime, guiFrame]()
             {
-                RenderFrame(frameTime, view, guiFrame);
+                RenderFrame(frameTime, guiFrame);
             });
 
             EE_PROFILE_FRAME_MARK_NAMED(EE_PROFILE_MAIN_LOOP)
@@ -237,7 +236,6 @@ namespace Elixir
 
     void Application::RenderFrame(
         const Timestep frameTime,
-        const SSceneView& view,
         const Ref<const GUI::RenderBatch>& guiFrame
     )
     {
@@ -252,30 +250,10 @@ namespace Elixir
         const auto output = graphBuilder.RegisterExternalImage("Output", target);
         graphBuilder.MarkOutput(output);
 
-        const auto sceneColor = graphBuilder.CreateImage(
-            "Scene Color",
-            { .Extent = target->GetExtent(), .Format = SCENE_COLOR_FORMAT }
-        );
-        const auto sceneDepth = graphBuilder.CreateImage(
-            "Scene Depth",
-            { .Extent = target->GetExtent(), .Format = SCENE_DEPTH_FORMAT }
-        );
-
         m_MaterialSystem->BeginFrame();
 
-        Render(frameTime, view, graphBuilder);
+        Render(frameTime, graphBuilder, output);
 
-        m_MaterialSystem->AddPasses(
-            graphBuilder,
-            {
-                .Image = sceneColor,
-                .LoadAction = ELoadAction::Clear,
-                .ClearColor = view.BackgroundColor
-            },
-            sceneDepth
-        );
-
-        m_PostProcessor->AddPasses(graphBuilder, sceneColor, output);
         m_GUIManager->AddPasses(graphBuilder, output, guiFrame);
 
         // The builder already logged the reason when it cannot produce a graph.
