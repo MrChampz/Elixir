@@ -12,7 +12,12 @@
 
 namespace Elixir
 {
-    namespace Renderer { class RenderGraphBuilder; }
+    namespace Renderer
+    {
+        class PostProcessor;
+        class RenderGraphBuilder;
+    }
+
     namespace Aether { class Manager; }
     namespace GUI { class TextBlock; }
 
@@ -21,8 +26,6 @@ namespace Elixir
         class MaterialSystem;
         class MaterialRegistry;
     }
-
-    class PostProcessor;
 }
 
 namespace Elixir

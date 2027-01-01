@@ -11,8 +11,11 @@ namespace Elixir
     class Shader;
     class ShaderLoader;
     class UniformBuffer;
+}
 
-    namespace Renderer { class RenderGraphBuilder; }
+namespace Elixir::Renderer
+{
+    class RenderGraphBuilder;
 
     /** @brief Configures HDR bloom, exposure, and tone mapping. */
     struct SPostProcessSettings
@@ -58,9 +61,9 @@ namespace Elixir
          * @pre The graph executes in this frame, and this is the only call in the frame.
          */
         void AddPasses(
-            Elixir::Renderer::RenderGraphBuilder& graphBuilder,
-            Elixir::Renderer::SRGImageHandle sceneColor,
-            Elixir::Renderer::SRGImageHandle output
+            RenderGraphBuilder& graphBuilder,
+            SRGImageHandle sceneColor,
+            SRGImageHandle output
         );
 
         /** @brief Returns the settings used by future post-process passes. */

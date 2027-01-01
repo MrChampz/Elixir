@@ -14,7 +14,7 @@
 #include <Engine/Font/FontManager.h>
 #include <Engine/Graphics/Image.h>
 #include <Engine/Graphics/TextureLoader.h>
-#include <Engine/Graphics/PostProcessor.h>
+#include <Engine/Renderer/PostProcessor.h>
 #include <Engine/Renderer/Pools/ResourcePools.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
 #include <Engine/Materials/MaterialSystem.h>
