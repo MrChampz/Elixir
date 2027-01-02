@@ -352,8 +352,11 @@ namespace Elixir
         /** What draws can do with depth and stencil. Ignored without a target. */
         EDepthStencilAccess DepthStencilAccess = EDepthStencilAccess::Write;
 
-        /** Depth used only by ELoadAction::Clear, which also clears stencil to zero. */
-        float ClearDepth = 1.0f;
+        /**
+         * Depth used only by ELoadAction::Clear, which also clears stencil to zero. Cameras
+         * give a depth of zero to the far plane.
+         */
+        float ClearDepth = 0.0f;
 
         /** Area to render, which must fit in every target. */
         Extent2D RenderArea;

@@ -10,7 +10,7 @@ VS_OUTPUT main(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
 
     // Later instances are farther away.
     VS_OUTPUT output;
-    output.Position = float4(position * 2 - 1, 0.25f * (instance + 1), 1);
+    output.Position = float4(position * 2 - 1, 0.75f - 0.25f * instance, 1);
     output.Instance = instance;
     return output;
 }

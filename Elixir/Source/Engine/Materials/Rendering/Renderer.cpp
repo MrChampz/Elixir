@@ -682,7 +682,7 @@ namespace Elixir::Materials::Rendering
 
             info.DepthStencil.DepthTestEnable = true;
             info.DepthStencil.DepthWriteEnable = depthWrite;
-            info.DepthStencil.DepthCompareOp = ECompareOp::LessOrEqual;
+            info.DepthStencil.DepthCompareOp = ECompareOp::GreaterOrEqual;
         }
 
         const auto pipeline = GraphicsPipeline::Create(m_Context, info);

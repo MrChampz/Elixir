@@ -126,7 +126,7 @@ namespace
         auto info = builder.GetCreateInfo();
         info.DepthStencil.DepthTestEnable = true;
         info.DepthStencil.DepthWriteEnable = writes;
-        info.DepthStencil.DepthCompareOp = ECompareOp::LessOrEqual;
+        info.DepthStencil.DepthCompareOp = ECompareOp::GreaterOrEqual;
         return GraphicsPipeline::Create(context, info);
     }
 
@@ -665,7 +665,7 @@ TEST(VulkanRenderGraphTest, TestsAndSamplesReadOnlyDepthInOnePass)
         const auto depth = builder.CreateImage("Depth", { extent, EImageFormat::D32_SFLOAT });
         const auto output = builder.CreateImage("Output", { extent, colorFormat });
 
-        // The first triangle has a depth of 0.25.
+        // The first triangle has a depth of 0.75.
         const auto drawDepth = [&](const RenderGraphPassContext& pass)
         {
             depthPipeline->Bind(pass.GetCommandBuffer());
@@ -714,7 +714,7 @@ TEST(VulkanRenderGraphTest, TestsAndSamplesReadOnlyDepthInOnePass)
         cmd->Flush();
 
         // Red is the sampled depth. Green is one only where the second triangle was drawn.
-        EXPECT_EQ(ReadFirstValue(readback), 0xff000040u);
+        EXPECT_EQ(ReadFirstValue(readback), 0xff0000bfu);
     };
     ASSERT_TRUE(context->RunRenderTaskAndWait(run));
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
