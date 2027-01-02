@@ -37,11 +37,11 @@ namespace Elixir::Renderer
         /**
          * @brief Adds the passes that draw a scene and display it in an image.
          *
-         * The passes also draw everything already submitted to the material system in this
-         * frame, such as skeletal meshes and particles. They replace every pixel of the
-         * output, even when there is nothing to draw. They are culled unless a later pass
-         * reads the output or the caller marks it as an output of the graph. An invalid
-         * output logs an error and adds no passes.
+         * The passes skip the objects that are outside the view. They also draw everything
+         * already submitted to the material system in this frame, such as skeletal meshes and
+         * particles. They replace every pixel of the output, even when there is nothing to
+         * draw. They are culled unless a later pass reads the output or the caller marks it
+         * as an output of the graph. An invalid output logs an error and adds no passes.
          *
          * @param graphBuilder Builder of the frame graph that receives the passes.
          * @param scene Scene to draw. Its objects need an environment to be drawn.
@@ -66,9 +66,9 @@ namespace Elixir::Renderer
 
     private:
         /**
-         * @brief Submits the objects of a scene to the material system.
+         * @brief Submits the objects that a view can see to the material system.
          * @param scene Scene that contains the objects.
-         * @param view View used to draw and sort them.
+         * @param view View used to select, draw and sort them.
          */
         void SubmitObjects(const Scene& scene, const SSceneView& view);
 

@@ -7,11 +7,13 @@ namespace Elixir::Renderer
 {
     SSceneView CreateSceneView(const Camera& camera)
     {
+        const auto viewProjectionMatrix = camera.GetViewProjectionMatrix();
         return {
             .ViewMatrix = camera.GetViewMatrix(),
             .ProjectionMatrix = camera.GetProjectionMatrix(),
-            .ViewProjectionMatrix = camera.GetViewProjectionMatrix(),
-            .Position = camera.GetPosition()
+            .ViewProjectionMatrix = viewProjectionMatrix,
+            .Position = camera.GetPosition(),
+            .ViewFrustum = Frustum(viewProjectionMatrix)
         };
     }
 }

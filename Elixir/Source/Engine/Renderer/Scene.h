@@ -2,6 +2,7 @@
 
 #include <Engine/Core/Handle.h>
 #include <Engine/Mesh/MeshLighting.h>
+#include <Engine/Renderer/Frustum.h>
 
 namespace Elixir
 {
@@ -22,6 +23,13 @@ namespace Elixir::Renderer
          * objects far from the origin keep their exact position.
          */
         glm::dmat4 Transform{ 1.0 };
+
+        /**
+         * Box that contains the object in mesh-local space. Views skip the object when this
+         * box is outside them. Leave it empty to use the bounds of the mesh. In that case, an
+         * object whose materials move vertices is never skipped, because its size is unknown.
+         */
+        std::optional<SMeshBounds> LocalBounds;
     };
 
     /** @brief Describes a new transform for one object of a scene. */
@@ -39,6 +47,9 @@ namespace Elixir::Renderer
     {
         /** Objects indexed by their handles. A slot without an object has no mesh. */
         std::vector<SSceneObject> Objects;
+
+        /** World-space box of each object, at the same index as the object. */
+        std::vector<SWorldBounds> Bounds;
 
         /** Light and environment shared by all objects. */
         SMeshLighting Lighting;

@@ -70,9 +70,13 @@ namespace Elixir::Renderer
 
         m_StaticMeshRenderer.BeginFrame(view, data.Lighting);
 
-        for (const auto& object : data.Objects)
+        for (size_t i = 0; i < data.Objects.size(); ++i)
         {
+            if (!view.ViewFrustum.Intersects(data.Bounds[i]))
+                continue;
+
             // Slots of removed objects stay empty until another object uses them.
+            const auto& object = data.Objects[i];
             if (object.Mesh)
                 m_StaticMeshRenderer.Render(object.Mesh, glm::mat4(object.Transform));
         }
