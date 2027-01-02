@@ -64,6 +64,7 @@ private:
     void DrawGeometry();
 
     Scope<Environment> m_Environment;
+    Scope<Elixir::Renderer::Scene> m_Scene;
 
     Scope<SkeletalMeshRenderer> m_SkeletalMeshRenderer;
     Scope<GeometryPool> m_AttachmentGeometryPool;

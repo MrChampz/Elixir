@@ -10,7 +10,6 @@
 #include "Assets/MeshAssets.h"
 #include <Engine/Mesh/MeshLoaderRegistry.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
-#include <Engine/Renderer/ScenePasses.h>
 #include <Engine/Renderer/SceneView.h>
 #include "Environment.h"
 #include <iostream>
@@ -63,6 +62,7 @@ Editor::Editor(std::filesystem::path asset, bool openStrands)
     m_EditorUI->SetContentBrowser(CreateScope<ContentBrowserPanel>(std::filesystem::path(ELIXIR_EDITOR_PROJECT_ROOT),
         [this](const std::filesystem::path& path) { m_OpenRequests.push_back(path); }));
 
+    LoadSceneLighting();
     LoadDefaultScene();
     LoadStrandScene();
     m_EditorUI->AddTab("Animation Graph", false);
@@ -78,11 +78,7 @@ void Editor::LoadStrandScene()
         GetMaterialRegistry(), *m_StrandScene.Materials);
     const auto root = std::filesystem::path(ELIXIR_EDITOR_PROJECT_ROOT);
     if (auto mesh = MeshLoaderRegistry::LoadStaticMesh(root / "Assets/Meshes/StrandScene/StrandScene.gltf"))
-    {
         m_StrandScene.Mesh = *mesh;
-        m_StrandScene.Renderer = CreateScope<StaticMeshRenderer>(*m_GraphicsContext,
-            *m_StrandScene.Materials, *MeshLoaderRegistry::GetGeometryPool());
-    }
     else EE_CORE_ERROR("Could not load the strand scene reference objects.");
     auto panel = CreateScope<StrandsPanel>(*m_StrandScene.Manager, *m_GraphicsContext,
         root / "Assets/VFX/StrandPlayground.json");
@@ -92,7 +88,7 @@ void Editor::LoadStrandScene()
     m_StrandScene.Panel->SetPreviewImage(m_StrandScene.DisplayTarget);
 }
 
-void Editor::LoadDefaultScene()
+void Editor::LoadSceneLighting()
 {
     const auto environment = Environment::Load(
         *m_GraphicsContext,
@@ -115,23 +111,40 @@ void Editor::LoadDefaultScene()
             .Intensity = 1.5f,
             .MaxLod = Environment::GetMaxLod(),
         },
-        .DirectionalLightDirection = glm::normalize(glm::vec3{-0.5f, 0.65f, -0.55f}),
-        .DirectionalLightColor = {1.0f, 0.96f, 0.9f},
-        .DirectionalLightIntensity = 2.2f,
-        .DebugView = ESurfaceDebugView::Composite,
+        .DirectionalLight = {
+            .Direction = glm::normalize(glm::vec3{-0.5f, 0.65f, -0.55f}),
+            .Color = {1.0f, 0.96f, 0.9f},
+            .Intensity = 2.2f,
+        },
     };
     m_SceneLightingReady = true;
+}
+
+Scope<Elixir::Renderer::Scene> Editor::CreateEditorScene() const
+{
+    auto scene = CreateScope<Elixir::Renderer::Scene>(*m_GraphicsContext);
+    if (m_SceneLightingReady)
+    {
+        scene->SetEnvironment(m_SceneLighting.Environment);
+        scene->SetDirectionalLight(m_SceneLighting.DirectionalLight);
+    }
+    return scene;
+}
+
+void Editor::LoadDefaultScene()
+{
+    m_Scene = CreateEditorScene();
+    m_EmptyScene = CreateEditorScene();
 
     const auto scenePath = std::filesystem::path(ELIXIR_EDITOR_PROJECT_ROOT) /
         "Assets" / "Meshes" / "Sponza" / "glTF" / "Sponza.gltf";
     if (auto loaded = MeshLoaderRegistry::LoadStaticMesh(scenePath))
     {
-        m_SceneMesh = std::move(*loaded);
-        m_SceneRenderer = CreateScope<StaticMeshRenderer>(*m_GraphicsContext,
-            GetMaterialSystem(), *MeshLoaderRegistry::GetGeometryPool());
+        const auto& mesh = *loaded;
+        m_Scene->AddObject({ .Mesh = mesh });
         const auto extent = m_Window->GetFramebufferExtent();
         const float aspect = extent.Height ? static_cast<float>(extent.Width) / extent.Height : 1.0f;
-        const auto& bounds = m_SceneMesh->GetLocalBounds();
+        const auto& bounds = mesh->GetLocalBounds();
         const auto size = bounds.Max - bounds.Min;
         const auto center = (bounds.Min + bounds.Max) * 0.5f;
         m_SceneCamera = CreateScope<ArcBallCameraController>(65.0f, aspect);
@@ -149,11 +162,10 @@ Editor::~Editor()
     m_EditorUI.reset();
     m_Documents.clear();
     m_MeshDocuments.clear();
-    m_StrandScene.Renderer.reset();
+    m_StrandScene.Scene.reset();
     m_StrandScene.Mesh.reset();
     m_StrandScene.Manager.reset();
-    m_SceneRenderer.reset();
-    m_SceneMesh.reset();
+    m_Scene.reset();
 }
 
 void Editor::OpenAsset(const std::filesystem::path& asset)
@@ -177,11 +189,9 @@ void Editor::OpenMeshAsset(const std::filesystem::path& asset)
     }
     SMeshDocument document{};
     document.Path = asset;
-    document.Mesh = *loaded;
     if (!ResizePreview(document, {512, 512, 1})) return;
-    document.Renderer = CreateScope<StaticMeshRenderer>(*m_GraphicsContext,
-        *document.Materials, *MeshLoaderRegistry::GetGeometryPool());
-    auto panel = CreateScope<MeshPanel>(*m_GraphicsContext, document.Mesh, asset);
+    document.Scene->AddObject({ .Mesh = *loaded });
+    auto panel = CreateScope<MeshPanel>(*m_GraphicsContext, *loaded, asset);
     document.Panel = panel.get();
     document.Tab = m_EditorUI->AddDocument(std::move(panel), asset.stem().string(),
         [this](int index) { m_CloseRequests.push_back(index); });
@@ -240,10 +250,13 @@ bool Editor::ResizePreview(SPreview& document, const Extent3D& extent)
     if (!document.Materials)
         document.Materials = CreateScope<Materials::MaterialSystem>(m_GraphicsContext.get(),
             Materials::SMaterialSystemConfig{}, m_ShaderLoader.get());
-    if (!document.PostProcess)
-        document.PostProcess = CreateScope<PostProcessor>(
+    if (!document.Scene) document.Scene = CreateEditorScene();
+    if (!document.Renderer)
+        document.Renderer = CreateScope<Elixir::Renderer::SceneRenderer>(
             *m_GraphicsContext,
-            m_ShaderLoader.get()
+            m_ShaderLoader.get(),
+            *document.Materials,
+            *MeshLoaderRegistry::GetGeometryPool()
         );
     document.DisplayTarget = std::move(display);
     return true;
@@ -259,13 +272,26 @@ void Editor::AddPreviewPasses(
         "Preview Display",
         preview.DisplayTarget
     );
-    Elixir::Renderer::AddScenePasses(
-        graphBuilder,
-        view,
-        *preview.Materials,
-        *preview.PostProcess,
-        output
-    );
+    preview.Renderer->Render(graphBuilder, *preview.Scene, view, output);
+}
+
+void Editor::UpdateReferenceObjects()
+{
+    if (!m_StrandScene.Panel || !m_StrandScene.Mesh) return;
+
+    const auto visible = m_StrandScene.Panel->ShouldShowReferenceObjects();
+    auto& objects = m_StrandScene.ReferenceObjects;
+    if (visible == objects.IsValid()) return;
+
+    if (visible)
+    {
+        objects = m_StrandScene.Scene->AddObject({ .Mesh = m_StrandScene.Mesh });
+    }
+    else
+    {
+        m_StrandScene.Scene->RemoveObject(objects);
+        objects = {};
+    }
 }
 
 void Editor::OnGUI(const Timestep frameTime)
@@ -289,6 +315,7 @@ void Editor::OnGUI(const Timestep frameTime)
         m_StrandScene.Panel->SetInputBlocked(m_GUIManager->GetPopupCount() > 0 ||
             m_EditorUI->IsContentBrowserHovered());
     m_EditorUI->Update(frameTime);
+    UpdateReferenceObjects();
     for (const auto& path : m_OpenRequests) OpenAsset(path);
     m_OpenRequests.clear();
     for (auto& document : m_Documents)
@@ -349,20 +376,8 @@ void Editor::Render(
     Elixir::Renderer::SSceneView view{ .BackgroundColor = BackgroundColor };
     if (m_SceneCamera) view = CreateEditorView(m_SceneCamera->GetCamera());
 
-    if (IsSceneActive() && m_SceneLightingReady && m_SceneRenderer)
-    {
-        m_SceneRenderer->BeginFrame(view, m_SceneLighting);
-        m_SceneRenderer->Render(m_SceneMesh);
-        m_SceneRenderer->EndFrame();
-    }
-
-    Elixir::Renderer::AddScenePasses(
-        graphBuilder,
-        view,
-        *m_MaterialSystem,
-        *m_PostProcessor,
-        output
-    );
+    const auto& scene = IsSceneActive() ? *m_Scene : *m_EmptyScene;
+    m_SceneRenderer->Render(graphBuilder, scene, view, output);
 }
 
 void Editor::RenderStrandScene(
@@ -377,13 +392,6 @@ void Editor::RenderStrandScene(
 
     const auto view = CreateEditorView(m_StrandScene.Panel->GetCamera());
     m_StrandScene.Materials->BeginFrame();
-    if (m_SceneLightingReady && m_StrandScene.Renderer &&
-        m_StrandScene.Panel->ShouldShowReferenceObjects())
-    {
-        m_StrandScene.Renderer->BeginFrame(view, m_SceneLighting);
-        m_StrandScene.Renderer->Render(m_StrandScene.Mesh);
-        m_StrandScene.Renderer->EndFrame();
-    }
     m_StrandScene.Manager->AddPasses(graphBuilder, view);
     AddPreviewPasses(graphBuilder, m_StrandScene, view);
 }
@@ -407,12 +415,6 @@ void Editor::RenderMeshDocument(
 {
     const auto view = CreateEditorView(document.Panel->GetCamera());
     document.Materials->BeginFrame();
-    if (m_SceneLightingReady)
-    {
-        document.Renderer->BeginFrame(view, m_SceneLighting);
-        document.Renderer->Render(document.Mesh);
-        document.Renderer->EndFrame();
-    }
     AddPreviewPasses(graphBuilder, document, view);
 }
 

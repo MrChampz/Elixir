@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Engine/Mesh/MeshLighting.h>
+
 namespace Elixir { class Camera; }
 
 namespace Elixir::Renderer
@@ -25,6 +27,9 @@ namespace Elixir::Renderer
 
         /** Linear RGBA color shown where the scene draws nothing. */
         glm::vec4 BackgroundColor{ 0.0f, 0.0f, 0.0f, 1.0f };
+
+        /** Surface lighting contribution to display for diagnostics. */
+        ESurfaceDebugView DebugView = ESurfaceDebugView::Composite;
     };
 
     /**

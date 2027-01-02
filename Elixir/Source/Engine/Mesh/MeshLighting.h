@@ -57,23 +57,27 @@ namespace Elixir
         ClearCoat,
     };
 
+    /** @brief Describes a light whose rays are parallel, such as the sun. */
+    struct SDirectionalLight
+    {
+        /** Nonzero direction from the shaded point toward the light. */
+        glm::vec3 Direction{ -0.5f, 0.65f, -0.55f };
+
+        /** Linear RGB color. */
+        glm::vec3 Color{ 1.0f, 0.96f, 0.9f };
+
+        /** Intensity multiplier. */
+        float Intensity = 2.2f;
+    };
+
     /** @brief Stores frame lighting used by mesh Surface materials. */
     struct SMeshLighting
     {
         /** Image-based lighting resources for the frame. */
         SSurfaceEnvironment Environment;
 
-        /** Direction from the shared point toward the directional light. */
-        glm::vec3 DirectionalLightDirection{ -0.5f, 0.65f, -0.55f };
-
-        /** Linear RGB color of the directional light. */
-        glm::vec3 DirectionalLightColor{ 1.0f, 0.96f, 0.9f };
-
-        /** Intensity multiplier of the directional light. */
-        float DirectionalLightIntensity = 2.2f;
-
-        /** Surface lighting contribution to display for diagnostics. */
-        ESurfaceDebugView DebugView = ESurfaceDebugView::Composite;
+        /** Directional light of the frame. */
+        SDirectionalLight DirectionalLight;
     };
 
 }

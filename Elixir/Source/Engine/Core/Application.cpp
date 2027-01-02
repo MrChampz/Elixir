@@ -14,7 +14,7 @@
 #include <Engine/Font/FontManager.h>
 #include <Engine/Graphics/Image.h>
 #include <Engine/Graphics/TextureLoader.h>
-#include <Engine/Renderer/PostProcessor.h>
+#include <Engine/Renderer/SceneRenderer.h>
 #include <Engine/Renderer/Pools/ResourcePools.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
 #include <Engine/Materials/MaterialSystem.h>
@@ -45,10 +45,6 @@ namespace Elixir
         ResourcePools::Initialize(*m_GraphicsContext);
 
         m_ShaderLoader = CreateScope<ShaderLoader>(m_GraphicsContext.get());
-        m_PostProcessor = CreateScope<PostProcessor>(
-            *m_GraphicsContext,
-            m_ShaderLoader.get()
-        );
 
         TextureLoader::Initialize(m_GraphicsContext.get());
         FontManager::Initialize(m_GraphicsContext.get());
@@ -62,6 +58,13 @@ namespace Elixir
         );
 
         MeshLoaderRegistry::Initialize(*m_GraphicsContext);
+
+        m_SceneRenderer = CreateScope<SceneRenderer>(
+            *m_GraphicsContext,
+            m_ShaderLoader.get(),
+            *m_MaterialSystem,
+            *MeshLoaderRegistry::GetGeometryPool()
+        );
 
         m_GUIManager = CreateScope<GUI::Manager>();
         m_GUIManager->Initialize(

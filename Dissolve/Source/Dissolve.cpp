@@ -18,7 +18,8 @@
 #include <Engine/Materials/Nodes/Multiply.h>
 #include <Engine/Materials/Nodes/TextureSample.h>
 #include <Engine/Materials/Nodes/Panner.h>
-#include <Engine/Renderer/ScenePasses.h>
+#include <Engine/Renderer/Scene.h>
+#include <Engine/Renderer/SceneRenderer.h>
 #include <Engine/Renderer/SceneView.h>
 
 using namespace Elixir::Materials::Nodes;
@@ -90,11 +91,14 @@ Dissolve::Dissolve()
             .Intensity = 1.5f,
             .MaxLod = Environment::GetMaxLod(),
         },
-        .DirectionalLightDirection = glm::normalize(glm::vec3{ -0.5f, 0.65f, -0.55f }),
-        .DirectionalLightColor = { 1.0f, 0.96f, 0.9f },
-        .DirectionalLightIntensity = 2.2f,
-        .DebugView = ESurfaceDebugView::Composite,
+        .DirectionalLight = {
+            .Direction = glm::normalize(glm::vec3{ -0.5f, 0.65f, -0.55f }),
+            .Color = { 1.0f, 0.96f, 0.9f },
+            .Intensity = 2.2f,
+        },
     };
+
+    m_Scene = CreateScope<Elixir::Renderer::Scene>(*m_GraphicsContext);
 
     m_ParticleSystems[0] = GetAetherManager().LoadEffect("./Assets/VFX/FireAndFireworks.json");
     EE_CORE_ASSERT(m_ParticleSystems[0], "Could not resolve FireAndFireworks effect.")
@@ -497,13 +501,7 @@ void Dissolve::Render(
 
     // Keep particle effects out of the locomotion comparison.
 
-    Elixir::Renderer::AddScenePasses(
-        graphBuilder,
-        view,
-        *m_MaterialSystem,
-        *m_PostProcessor,
-        output
-    );
+    m_SceneRenderer->Render(graphBuilder, *m_Scene, view, output);
 }
 
 void Dissolve::OnEvent(Event& event)
