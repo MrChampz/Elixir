@@ -15,6 +15,9 @@ namespace Elixir
      * (where the camera is and what it looks at) and a projection matrix
      * (how the 3D world is mapped to 2D screen space). Derived classes
      * implement specific projection types.
+     *
+     * Visible depth goes from 0 at the near plane to 1 at the far plane, after the division
+     * by w. Vulkan and Direct3D use this range.
      */
     class ELIXIR_API Camera
     {

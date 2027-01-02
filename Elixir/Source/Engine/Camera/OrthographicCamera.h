@@ -9,6 +9,8 @@ namespace Elixir
      *
      * Projects the scene using parallel projection — objects maintain their
      * size regardless of distance. Ideal for UI, 2D games, and top-down views.
+     *
+     * The camera sees objects up to one unit in front of it and one unit behind it.
      */
     class ELIXIR_API OrthographicCamera final : public Camera
     {
