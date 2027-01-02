@@ -53,10 +53,7 @@ namespace Elixir::Renderer
         return handles;
     }
 
-    void Scene::SetTransform(
-        const SHandle<SSceneObject> object,
-        const glm::dmat4& transform
-    )
+    void Scene::SetTransform(const SHandle<SSceneObject> object, const glm::dmat4& transform)
     {
         const SSceneObjectTransform change{ object, transform };
         SetTransforms({ &change, 1 });

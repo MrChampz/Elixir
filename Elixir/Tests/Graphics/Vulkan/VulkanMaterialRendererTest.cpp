@@ -772,22 +772,22 @@ TEST_F(VulkanSceneRendererTest, KeepsObjectsUntilTheSceneChanges)
     const auto object = m_Scene.AddObject({ .Mesh = m_Mesh });
     RenderFrame({{ &viewport, view }});
     RenderFrame({{ &viewport, view }});
-    auto [left, right] = ReadHalves(viewport);
-    EXPECT_TRUE(IsGreen(left));
-    EXPECT_FALSE(IsGreen(right));
+    const auto [addedLeft, addedRight] = ReadHalves(viewport);
+    EXPECT_TRUE(IsGreen(addedLeft));
+    EXPECT_FALSE(IsGreen(addedRight));
 
     const auto toTheRight = glm::translate(glm::dmat4(1.0), { 8.0, 0.0, 0.0 });
     m_Scene.SetTransform(object, toTheRight);
     RenderFrame({{ &viewport, view }});
-    std::tie(left, right) = ReadHalves(viewport);
-    EXPECT_FALSE(IsGreen(left));
-    EXPECT_TRUE(IsGreen(right));
+    const auto [movedLeft, movedRight] = ReadHalves(viewport);
+    EXPECT_FALSE(IsGreen(movedLeft));
+    EXPECT_TRUE(IsGreen(movedRight));
 
     m_Scene.RemoveObject(object);
     RenderFrame({{ &viewport, view }});
-    std::tie(left, right) = ReadHalves(viewport);
-    EXPECT_FALSE(IsGreen(left));
-    EXPECT_FALSE(IsGreen(right));
+    const auto [removedLeft, removedRight] = ReadHalves(viewport);
+    EXPECT_FALSE(IsGreen(removedLeft));
+    EXPECT_FALSE(IsGreen(removedRight));
 
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
 }

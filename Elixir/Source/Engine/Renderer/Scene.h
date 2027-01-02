@@ -52,7 +52,8 @@ namespace Elixir::Renderer
      * before it was queued and none made after it. A skipped frame loses no changes.
      *
      * The scene does not know about cameras. One scene can be drawn from several views.
-     * Change a scene from one thread at a time.
+     * Change a scene only from the thread that queues its frames. The render queue does not
+     * keep the order of tasks that come from different threads, even when they synchronize.
      *
      * Before destroying a scene, wait for the queued frames that draw it. Queued changes do
      * not need this wait, because they keep the contents alive.
