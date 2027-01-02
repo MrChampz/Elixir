@@ -69,11 +69,12 @@ namespace Elixir
 
     void PerspectiveCamera::RecalculateProjectionMatrix()
     {
+        // Swap the planes, so the near one has a depth of one and the far one of zero.
         m_ProjectionMatrix = glm::perspectiveRH_ZO(
             glm::radians(m_FOV),
             m_AspectRatio,
-            m_NearPlane,
-            m_FarPlane
+            m_FarPlane,
+            m_NearPlane
         );
         m_ProjectionMatrix[1][1] *= -1.0f;
     }

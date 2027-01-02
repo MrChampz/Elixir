@@ -132,8 +132,11 @@ namespace Elixir::Renderer
          */
         ELoadAction LoadAction = ELoadAction::Load;
 
-        /** Depth used only by ELoadAction::Clear, which also clears stencil to zero. */
-        float ClearDepth = 1.0f;
+        /**
+         * Depth used only by ELoadAction::Clear, which also clears stencil to zero. Cameras
+         * give a depth of zero to the far plane.
+         */
+        float ClearDepth = 0.0f;
 
         /**
          * What the pass can do with depth and stencil. With EDepthStencilAccess::Read, it can

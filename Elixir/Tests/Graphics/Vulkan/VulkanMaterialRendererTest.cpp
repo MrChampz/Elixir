@@ -2,6 +2,7 @@
 using namespace testing;
 
 #include <Engine/Camera/Camera.h>
+#include <Engine/Camera/PerspectiveCamera.h>
 #include <Engine/Graphics/CommandBuffer.h>
 #include <Engine/Graphics/Shader/ShaderLoader.h>
 #include <Engine/Materials/MaterialSystem.h>
@@ -63,8 +64,8 @@ namespace
             m_ProjectionMatrix = glm::mat4(
                 scale, 0.0f, 0.0f, 0.0f,
                 0.0f, scale, 0.0f, 0.0f,
-                0.0f, 0.0f, -1.0f, 0.0f,
-                -1.0f, -1.0f, 0.0f, 1.0f
+                0.0f, 0.0f, 1.0f, 0.0f,
+                -1.0f, -1.0f, 1.0f, 1.0f
             );
             RecalculateViewProjectionMatrix();
         }
@@ -348,21 +349,27 @@ namespace
         std::array<int, 4> Color;
     };
 
-    /** @brief Renders the overlapping layers through the material system. */
+    /** @brief Renders rectangles through the material system. */
     class LayerScene final
     {
     public:
         /**
-         * @brief Uploads the layers.
+         * @brief Uploads the rectangles.
          * @param context Graphics context that renders them.
+         * @param rectangles Rectangles to render, in the order of their draws.
+         * @param camera Camera that sees them.
          */
-        explicit LayerScene(VulkanGraphicsContext* context)
-          : m_Context(context),
+        explicit LayerScene(
+            VulkanGraphicsContext* context,
+            const std::vector<SRectangle>& rectangles = CreateLayers(),
+            const Camera& camera = PixelCamera()
+        ) : m_Context(context),
             m_Loader(context),
             m_Materials(context, {}, &m_Loader),
             m_Pool(*context, { .VertexCapacity = 64, .IndexCapacity = 64 }),
             m_Renderer(*context, m_Materials, m_Pool),
-            m_Mesh(CreateMesh(m_Pool, CreateLayers())),
+            m_Mesh(CreateMesh(m_Pool, rectangles)),
+            m_View(CreateSceneView(camera)),
             m_Lighting(CreateBlackLighting(context)) {}
 
         /**
@@ -376,7 +383,7 @@ namespace
             m_Context->RenderFrame([&]
             {
                 m_Materials.BeginFrame();
-                m_Renderer.BeginFrame(CreateSceneView(PixelCamera()), m_Lighting);
+                m_Renderer.BeginFrame(m_View, m_Lighting);
                 EXPECT_TRUE(m_Renderer.Render(m_Mesh));
                 m_Renderer.EndFrame();
                 RecordRenderGraph(
@@ -427,7 +434,7 @@ namespace
             m_Context->RenderFrame([&]
             {
                 m_Materials.BeginFrame();
-                m_Renderer.BeginFrame(CreateSceneView(PixelCamera()), m_Lighting);
+                m_Renderer.BeginFrame(m_View, m_Lighting);
                 EXPECT_TRUE(m_Renderer.Render(m_Mesh));
                 m_Renderer.EndFrame();
                 RecordRenderGraph(
@@ -481,6 +488,7 @@ namespace
         GeometryPool m_Pool;
         StaticMeshRenderer m_Renderer;
         Ref<StaticMesh> m_Mesh;
+        SSceneView m_View;
         SMeshLighting m_Lighting;
     };
 
@@ -588,6 +596,41 @@ TEST(VulkanMaterialRendererTest, TransmissionShowsTheLayersBehindIt)
         const auto pixels = ReadPixels(context, color);
         ExpectPixels(pixels, expectedPixels);
         ExpectPixels(pixels, backgroundPixels);
+    }
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
+TEST(VulkanMaterialRendererTest, ShowsTheClosestOfTwoDistantSurfaces)
+{
+    const auto context = VulkanTestContext::Get().GetGraphicsContext();
+    ValidationErrors errors(*context);
+
+    using enum EMaterialBlendMode;
+    using enum EMaterialShadingModel;
+    const glm::vec2 corner(5'000.0f);
+    const SRectangle closest{
+        -corner, corner, 4'000.0f,
+        CreateMaterial(Unlit, Opaque, { 0.0f, 1.0f, 0.0f, 1.0f })
+    };
+    const SRectangle farthest{
+        -corner, corner, 4'001.0f,
+        CreateMaterial(Unlit, Opaque, { 1.0f, 0.0f, 0.0f, 1.0f })
+    };
+
+    // The result must not depend on which surface is drawn last.
+    const PerspectiveCamera camera(45.0f, 1.0f, 0.05f, 10'000.0f);
+    const std::array orders{
+        std::vector{ closest, farthest },
+        std::vector{ farthest, closest }
+    };
+    for (const auto& rectangles : orders)
+    {
+        LayerScene scene(context, rectangles, camera);
+        const auto color = CreateColorTarget(context);
+        scene.Render(color);
+
+        for (const auto& pixel : ReadPixels(context, color))
+            EXPECT_EQ(pixel, (Pixel{ 0, 255, 0, 255 }));
     }
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
 }

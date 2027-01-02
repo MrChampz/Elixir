@@ -58,13 +58,14 @@ namespace Elixir
 
     void OrthographicCamera::RecalculateProjectionMatrix()
     {
+        // Swap the planes, so the near one has a depth of one and the far one of zero.
         m_ProjectionMatrix = glm::orthoRH_ZO(
             m_Left * m_ZoomLevel,
             m_Right * m_ZoomLevel,
             m_Bottom * m_ZoomLevel,
             m_Top * m_ZoomLevel,
-            -1.0f,
-            1.0f
+            1.0f,
+            -1.0f
         );
         m_ProjectionMatrix[1][1] *= -1.0f;
     }

@@ -16,8 +16,9 @@ namespace Elixir
      * (how the 3D world is mapped to 2D screen space). Derived classes
      * implement specific projection types.
      *
-     * Visible depth goes from 0 at the near plane to 1 at the far plane, after the division
-     * by w. Vulkan and Direct3D use this range.
+     * Visible depth goes from 1 at the near plane to 0 at the far plane, after the division
+     * by w. Floating-point numbers are more precise close to zero, so this reversed order
+     * keeps distant surfaces apart. Clear depth to 0 and keep the greater value in tests.
      */
     class ELIXIR_API Camera
     {
