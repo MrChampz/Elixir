@@ -15,8 +15,8 @@ namespace Elixir
 {
     namespace Renderer
     {
-        class PostProcessor;
         class RenderGraphBuilder;
+        class SceneRenderer;
     }
 
     namespace Aether { class Manager; }
@@ -52,7 +52,7 @@ namespace Elixir
          * @brief Render everything that the application displays in this frame.
          *
          * The application prepares the frame before this call, which runs on the rendering
-         * thread. Create one view for each scene and call AddScenePasses for it. The passes
+         * thread. Create the views and call SceneRenderer::Render for each one. The passes
          * must write every pixel of the output. The application then adds the GUI and
          * executes the graph.
          *
@@ -109,7 +109,7 @@ namespace Elixir
 
         Scope<Aether::Manager> m_AetherManager;
 
-        Scope<PostProcessor> m_PostProcessor;
+        Scope<SceneRenderer> m_SceneRenderer;
 
         Timer m_Timer;
         FrameProfiler m_Profiler;

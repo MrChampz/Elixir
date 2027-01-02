@@ -121,7 +121,7 @@ namespace Elixir
         m_Recording = true;
         m_View = view.ViewMatrix;
 
-        const auto lightDirection = glm::normalize(lighting.DirectionalLightDirection);
+        const auto lightDirection = glm::normalize(lighting.DirectionalLight.Direction);
 
         const SSurfaceFrameData frameData{
             .View = m_View,
@@ -130,11 +130,11 @@ namespace Elixir
             .CameraPos = view.Position,
             .EnvIntensity = lighting.Environment.Intensity,
             .EnvMaxLod = lighting.Environment.MaxLod,
-            .DebugView = (uint32_t)lighting.DebugView,
+            .DebugView = (uint32_t)view.DebugView,
             .LightDirection = glm::vec4(lightDirection, 0.0f),
             .LightColor = glm::vec4(
-                lighting.DirectionalLightColor,
-                lighting.DirectionalLightIntensity
+                lighting.DirectionalLight.Color,
+                lighting.DirectionalLight.Intensity
             ),
         };
         const auto& frameBuffer = m_FrameBuffers.GetCurrent();

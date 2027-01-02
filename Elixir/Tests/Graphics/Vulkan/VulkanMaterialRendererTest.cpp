@@ -9,8 +9,8 @@ using namespace testing;
 #include <Engine/Mesh/GeometryPool.h>
 #include <Engine/Mesh/SkeletalMeshRenderer.h>
 #include <Engine/Mesh/StaticMeshRenderer.h>
-#include <Engine/Renderer/PostProcessor.h>
-#include <Engine/Renderer/ScenePasses.h>
+#include <Engine/Renderer/Scene.h>
+#include <Engine/Renderer/SceneRenderer.h>
 #include <Engine/Renderer/SceneView.h>
 #include <Graphics/Vulkan/VulkanBuffer.h>
 #include <Graphics/Vulkan/VulkanCommandBuffer.h>
@@ -22,11 +22,11 @@ using namespace testing;
 #include "VulkanTestContext.h"
 
 using namespace Elixir::Vulkan;
-using Elixir::Renderer::AddScenePasses;
 using Elixir::Renderer::CreateSceneView;
 using Elixir::Renderer::ERGInitialContents;
-using Elixir::Renderer::PostProcessor;
 using Elixir::Renderer::RenderGraphBuilder;
+using Elixir::Renderer::Scene;
+using Elixir::Renderer::SceneRenderer;
 using Elixir::Renderer::SRGBufferHandle;
 using Elixir::Renderer::SRGImageHandle;
 using Elixir::Renderer::SSceneView;
@@ -204,7 +204,7 @@ namespace
                 .Sampler = Sampler::Create(context, {}),
                 .Intensity = 0.0f
             },
-            .DirectionalLightIntensity = 0.0f
+            .DirectionalLight = { .Intensity = 0.0f }
         };
     }
 
@@ -652,49 +652,205 @@ TEST(VulkanMaterialRendererTest, ClearsTheColorTargetWithoutScenes)
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
 }
 
-TEST(VulkanMaterialRendererTest, DisplaysSeveralViewsInOneGraph)
+/** @brief Displays a scene with one object that covers the left half of the image. */
+class VulkanSceneRendererTest : public Test
 {
-    const auto context = VulkanTestContext::Get().GetGraphicsContext();
-    ValidationErrors errors(*context);
-    const ShaderLoader loader(context);
-
-    MaterialSystem redMaterials(context, {}, &loader);
-    MaterialSystem blueMaterials(context, {}, &loader);
-    PostProcessor redProcessor(*context, &loader);
-    PostProcessor blueProcessor(*context, &loader);
-
-    const SSceneView redView{ .BackgroundColor = { 1.0f, 0.0f, 0.0f, 1.0f } };
-    const SSceneView blueView{ .BackgroundColor = { 0.0f, 0.0f, 1.0f, 1.0f } };
-
-    constexpr auto layout = EImageLayout::General;
-    constexpr auto format = EImageFormat::R8G8B8A8_SRGB;
-    const auto red = CreateColorTarget(context, 102, layout, format);
-    const auto blue = CreateColorTarget(context, 0, layout, format);
-
-    context->RenderFrame([&]
+protected:
+    /** @brief Owns what one view needs to display a scene. */
+    struct SViewport
     {
-        redMaterials.BeginFrame();
-        blueMaterials.BeginFrame();
-        RecordRenderGraph(context, red, [&](auto& graphBuilder, const auto redOutput)
+        /**
+         * @brief Creates the renderer and a black output image.
+         * @param test Test that supplies the shared resources.
+         */
+        explicit SViewport(VulkanSceneRendererTest& test)
+          : Materials(test.m_Context, {}, &test.m_Loader),
+            Renderer(*test.m_Context, &test.m_Loader, Materials, test.m_Pool),
+            Output(CreateColorTarget(
+                test.m_Context,
+                0,
+                EImageLayout::General,
+                EImageFormat::R8G8B8A8_SRGB
+            ))
         {
-            const auto blueOutput = graphBuilder.RegisterExternalImage("Blue", blue);
-            graphBuilder.MarkOutput(blueOutput);
+            // Bloom would spread the object over the pixels that it does not cover.
+            Renderer.GetPostProcessSettings().BloomIntensity = 0.0f;
+        }
 
-            // An invalid output must not fail the graph that other views share.
-            AddScenePasses(graphBuilder, redView, redMaterials, redProcessor, {});
+        MaterialSystem Materials;
+        SceneRenderer Renderer;
+        Ref<Image> Output;
+    };
 
-            AddScenePasses(graphBuilder, redView, redMaterials, redProcessor, redOutput);
-            AddScenePasses(graphBuilder, blueView, blueMaterials, blueProcessor, blueOutput);
+    /** @brief Creates a scene lit by its object only. */
+    VulkanSceneRendererTest()
+      : m_Context(VulkanTestContext::Get().GetGraphicsContext()),
+        m_Loader(m_Context),
+        m_Pool(*m_Context, { .VertexCapacity = 64, .IndexCapacity = 64 }),
+        m_Scene(*m_Context)
+    {
+        const auto lighting = CreateBlackLighting(m_Context);
+        m_Scene.SetEnvironment(lighting.Environment);
+        m_Scene.SetDirectionalLight(lighting.DirectionalLight);
+
+        const auto green = CreateMaterial(
+            EMaterialShadingModel::Unlit,
+            EMaterialBlendMode::Opaque,
+            { 0.0f, 0.0f, 0.0f, 1.0f },
+            { 0.0f, 1.0f, 0.0f }
+        );
+        m_Mesh = CreateMesh(m_Pool, {{ { 0, 0 }, { 8, 16 }, 0.5f, green }});
+    }
+
+    /**
+     * @brief Queues a frame that displays the scene in each viewport.
+     * @param viewports Viewports and the views that they display.
+     */
+    void RenderFrame(const std::vector<std::pair<SViewport*, SSceneView>>& viewports)
+    {
+        m_Context->RenderFrame([this, viewports]
+        {
+            const auto addPasses = [&](auto& graphBuilder, const auto firstOutput)
+            {
+                for (const auto& [viewport, view] : viewports)
+                {
+                    auto output = firstOutput;
+                    if (viewport != viewports.front().first)
+                    {
+                        output = graphBuilder.RegisterExternalImage(
+                            "Viewport",
+                            viewport->Output
+                        );
+                        graphBuilder.MarkOutput(output);
+                    }
+
+                    viewport->Materials.BeginFrame();
+                    viewport->Renderer.Render(graphBuilder, m_Scene, view, output);
+                }
+            };
+            RecordRenderGraph(m_Context, viewports.front().first->Output, addPasses);
         });
-    });
-    ASSERT_TRUE(context->RunRenderTaskAndWait([] {}));
-    context->WaitDeviceIdle();
+    }
 
-    constexpr auto center = 8 * TargetSize + 8;
-    const auto redPixel = ReadPixels(context, red)[center];
-    const auto bluePixel = ReadPixels(context, blue)[center];
-    EXPECT_GT(redPixel[0], redPixel[2]);
-    EXPECT_GT(bluePixel[2], bluePixel[0]);
+    /**
+     * @brief Waits for the queued frames and reads the middle of both halves of an image.
+     * @param viewport Viewport that owns the image.
+     * @return Pixels of the left half and of the right half.
+     */
+    std::array<Pixel, 2> ReadHalves(const SViewport& viewport) const
+    {
+        EXPECT_TRUE(m_Context->RunRenderTaskAndWait([] {}));
+        m_Context->WaitDeviceIdle();
+
+        const auto pixels = ReadPixels(m_Context, viewport.Output);
+        constexpr auto row = 8 * TargetSize;
+        return { pixels[row + 4], pixels[row + 12] };
+    }
+
+    /**
+     * @brief Checks whether a pixel shows the green object.
+     * @param pixel Pixel to check.
+     */
+    static bool IsGreen(const Pixel& pixel)
+    {
+        return pixel[1] > pixel[0] && pixel[1] > pixel[2];
+    }
+
+    VulkanGraphicsContext* m_Context;
+    ShaderLoader m_Loader;
+    GeometryPool m_Pool;
+    Ref<StaticMesh> m_Mesh;
+    Scene m_Scene;
+};
+
+TEST_F(VulkanSceneRendererTest, KeepsObjectsUntilTheSceneChanges)
+{
+    ValidationErrors errors(*m_Context);
+    SViewport viewport(*this);
+    const auto view = CreateSceneView(PixelCamera());
+
+    const auto object = m_Scene.AddObject({ .Mesh = m_Mesh });
+    RenderFrame({{ &viewport, view }});
+    RenderFrame({{ &viewport, view }});
+    auto [left, right] = ReadHalves(viewport);
+    EXPECT_TRUE(IsGreen(left));
+    EXPECT_FALSE(IsGreen(right));
+
+    const auto toTheRight = glm::translate(glm::dmat4(1.0), { 8.0, 0.0, 0.0 });
+    m_Scene.SetTransform(object, toTheRight);
+    RenderFrame({{ &viewport, view }});
+    std::tie(left, right) = ReadHalves(viewport);
+    EXPECT_FALSE(IsGreen(left));
+    EXPECT_TRUE(IsGreen(right));
+
+    m_Scene.RemoveObject(object);
+    RenderFrame({{ &viewport, view }});
+    std::tie(left, right) = ReadHalves(viewport);
+    EXPECT_FALSE(IsGreen(left));
+    EXPECT_FALSE(IsGreen(right));
+
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
+TEST_F(VulkanSceneRendererTest, IgnoresChangesMadeAfterTheFrameWasQueued)
+{
+    ValidationErrors errors(*m_Context);
+    SViewport viewport(*this);
+
+    const auto object = m_Scene.AddObject({ .Mesh = m_Mesh });
+    RenderFrame({{ &viewport, CreateSceneView(PixelCamera()) }});
+    m_Scene.RemoveObject(object);
+
+    EXPECT_TRUE(IsGreen(ReadHalves(viewport)[0]));
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
+TEST_F(VulkanSceneRendererTest, DisplaysOneSceneFromSeveralViews)
+{
+    ValidationErrors errors(*m_Context);
+    SViewport first(*this);
+    SViewport second(*this);
+
+    auto redView = CreateSceneView(PixelCamera());
+    redView.BackgroundColor = { 1.0f, 0.0f, 0.0f, 1.0f };
+    auto blueView = CreateSceneView(PixelCamera());
+    blueView.BackgroundColor = { 0.0f, 0.0f, 1.0f, 1.0f };
+
+    m_Scene.AddObject({ .Mesh = m_Mesh });
+    RenderFrame({{ &first, redView }, { &second, blueView }});
+
+    const auto [firstLeft, firstRight] = ReadHalves(first);
+    const auto [secondLeft, secondRight] = ReadHalves(second);
+    EXPECT_TRUE(IsGreen(firstLeft));
+    EXPECT_GT(firstRight[0], firstRight[2]);
+    EXPECT_TRUE(IsGreen(secondLeft));
+    EXPECT_GT(secondRight[2], secondRight[0]);
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
+TEST_F(VulkanSceneRendererTest, ShowsOnlyTheBackgroundWithoutAnEnvironment)
+{
+    ValidationErrors errors(*m_Context);
+    SViewport viewport(*this);
+    Scene scene(*m_Context);
+    scene.AddObject({ .Mesh = m_Mesh });
+
+    const SSceneView view{ .BackgroundColor = { 0.0f, 0.0f, 1.0f, 1.0f } };
+    m_Context->RenderFrame([&]
+    {
+        viewport.Materials.BeginFrame();
+        const auto addPasses = [&](auto& graphBuilder, const auto output)
+        {
+            // An invalid output must not fail the graph that other views share.
+            viewport.Renderer.Render(graphBuilder, scene, view, {});
+            viewport.Renderer.Render(graphBuilder, scene, view, output);
+        };
+        RecordRenderGraph(m_Context, viewport.Output, addPasses);
+    });
+
+    const auto left = ReadHalves(viewport)[0];
+    EXPECT_FALSE(IsGreen(left));
+    EXPECT_GT(left[2], left[0]);
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
 }
 

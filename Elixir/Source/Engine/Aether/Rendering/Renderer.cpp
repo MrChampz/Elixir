@@ -59,12 +59,12 @@ namespace Elixir::Aether::Rendering
 
         const SMeshLighting lighting;
         m_FrameData.LightDirection = glm::vec4(
-            glm::normalize(lighting.DirectionalLightDirection),
+            glm::normalize(lighting.DirectionalLight.Direction),
             0.0f
         );
         m_FrameData.LightColor = glm::vec4(
-            lighting.DirectionalLightColor,
-            lighting.DirectionalLightIntensity
+            lighting.DirectionalLight.Color,
+            lighting.DirectionalLight.Intensity
         );
 
         CreateCoreV1GraphicsLayout();

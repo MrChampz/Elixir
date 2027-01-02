@@ -4,10 +4,11 @@
 
 #include "UI/EditorUI.h"
 #include "VFX/EditorVFXManager.h"
-#include <Engine/Renderer/PostProcessor.h>
+#include <Engine/Renderer/Scene.h>
+#include <Engine/Renderer/SceneRenderer.h>
 #include <Engine/Materials/MaterialSystem.h>
 #include <Engine/Camera/ArcBallCameraController.h>
-#include <Engine/Mesh/StaticMeshRenderer.h>
+#include <Engine/Mesh/StaticMesh.h>
 
 class VFXPanel;
 class MeshPanel;
@@ -48,12 +49,17 @@ public:
 private:
     // Creates the persistent strand playground and its scene resources.
     void LoadStrandScene();
-    /** @brief Initializes shared preview lighting and loads Sponza with its camera. */
+    /** @brief Initializes the lighting shared by the editor scenes. */
+    void LoadSceneLighting();
+    /** @brief Creates the default scene and loads Sponza with its camera. */
     void LoadDefaultScene();
+    /** @brief Creates an empty scene with the lighting shared by the editor scenes. */
+    Scope<Elixir::Renderer::Scene> CreateEditorScene() const;
     // Routes orbit, pan and zoom input outside scene controls.
     void ProcessSceneCameraEvent(Event& event, bool inputBlocked);
-    Ref<StaticMesh> m_SceneMesh;
-    Scope<StaticMeshRenderer> m_SceneRenderer;
+    Scope<Elixir::Renderer::Scene> m_Scene;
+    // Shown in the window while an asset tab hides the default scene.
+    Scope<Elixir::Renderer::Scene> m_EmptyScene;
     Scope<ArcBallCameraController> m_SceneCamera;
     ViewportPanel* m_ScenePanel = nullptr;
     bool m_SceneOrbitDragging = false, m_ScenePanDragging = false;
@@ -72,7 +78,8 @@ private:
     {
         Ref<Image> DisplayTarget;
         Scope<Materials::MaterialSystem> Materials;
-        Scope<PostProcessor> PostProcess;
+        Scope<Elixir::Renderer::Scene> Scene;
+        Scope<Elixir::Renderer::SceneRenderer> Renderer;
     };
     struct SDocument : SPreview
     {
@@ -84,7 +91,7 @@ private:
     // Recreates the display target of a preview when the viewport dimensions change.
     bool ResizePreview(SPreview& document, const Extent3D& extent);
     /**
-     * @brief Adds the passes that draw the submitted scenes of a preview and display them.
+     * @brief Adds the passes that draw the scene of a preview and display it.
      * @param graphBuilder Builder of the frame graph that receives the passes.
      * @param preview Preview whose material frame has begun.
      * @param view View that the preview is rendered from.
@@ -97,8 +104,6 @@ private:
     struct SMeshDocument : SPreview
     {
         std::filesystem::path Path;
-        Ref<StaticMesh> Mesh;
-        Scope<StaticMeshRenderer> Renderer;
         MeshPanel* Panel = nullptr;
         int Tab = -1;
     };
@@ -106,9 +111,12 @@ private:
     {
         Scope<Aether::Manager> Manager;
         Ref<StaticMesh> Mesh;
-        Scope<StaticMeshRenderer> Renderer;
+        /** Reference objects, or an invalid handle while they are hidden. */
+        SHandle<Elixir::Renderer::SSceneObject> ReferenceObjects;
         StrandsPanel* Panel = nullptr;
     };
+    /** @brief Adds or removes the reference objects when their visibility changes. */
+    void UpdateReferenceObjects();
     /**
      * @brief Advances the strand scene and renders it when its tab is active.
      * @param frameTime Elapsed application frame time.
