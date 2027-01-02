@@ -2,6 +2,7 @@
 using namespace testing;
 
 #include <Engine/Camera/Camera.h>
+#include <Engine/Camera/OrthographicCamera.h>
 #include <Engine/Graphics/CommandBuffer.h>
 #include <Engine/Graphics/Shader/ShaderLoader.h>
 #include <Engine/Materials/MaterialSystem.h>
@@ -29,6 +30,7 @@ using Elixir::Renderer::Scene;
 using Elixir::Renderer::SceneRenderer;
 using Elixir::Renderer::SRGBufferHandle;
 using Elixir::Renderer::SRGImageHandle;
+using Elixir::Renderer::SSceneObject;
 using Elixir::Renderer::SSceneView;
 
 namespace
@@ -851,6 +853,82 @@ TEST_F(VulkanSceneRendererTest, ShowsOnlyTheBackgroundWithoutAnEnvironment)
     const auto left = ReadHalves(viewport)[0];
     EXPECT_FALSE(IsGreen(left));
     EXPECT_GT(left[2], left[0]);
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
+TEST_F(VulkanSceneRendererTest, SkipsObjectsOutsideEachView)
+{
+    ValidationErrors errors(*m_Context);
+    SViewport first(*this);
+    SViewport second(*this);
+
+    const auto move = [](const double x)
+    {
+        return glm::translate(glm::dmat4(1.0), glm::dvec3(x, 0.0, 0.0));
+    };
+    const std::array objects{
+        SSceneObject{ .Mesh = m_Mesh },
+        SSceneObject{ .Mesh = m_Mesh, .Transform = move(8.0) },
+        SSceneObject{ .Mesh = m_Mesh, .Transform = move(100.0) }
+    };
+    m_Scene.AddObjects(objects);
+
+    // The second view looks at the last object only.
+    const auto firstView = CreateSceneView(PixelCamera());
+    OrthographicCamera secondCamera(-8.0f, 8.0f, -8.0f, 8.0f);
+    secondCamera.SetPosition({ 108.0f, 8.0f, 0.0f });
+    const auto secondView = CreateSceneView(secondCamera);
+    RenderFrame({{ &first, firstView }, { &second, secondView }});
+
+    const auto firstHalves = ReadHalves(first);
+    const auto secondHalves = ReadHalves(second);
+    EXPECT_TRUE(IsGreen(firstHalves[0]));
+    EXPECT_TRUE(IsGreen(firstHalves[1]));
+    EXPECT_TRUE(IsGreen(secondHalves[0]));
+    EXPECT_FALSE(IsGreen(secondHalves[1]));
+    EXPECT_EQ(first.Materials.GetLastRenderResult().DrawCount, 2);
+    EXPECT_EQ(second.Materials.GetLastRenderResult().DrawCount, 1);
+    EXPECT_EQ(errors.Get(), std::vector<std::string>{});
+}
+
+TEST_F(VulkanSceneRendererTest, KeepsObjectsWhoseMaterialsMoveVertices)
+{
+    ValidationErrors errors(*m_Context);
+    SViewport viewport(*this);
+
+    // The mesh is outside the view, but its material moves it to the left half.
+    MaterialGraph graph;
+    const auto emissive = graph.AddNode<Nodes::Constant>(
+        glm::vec4(0.0f, 1.0f, 0.0f, 0.0f),
+        EMaterialValueType::Float3
+    );
+    graph.SetChannel(EMaterialChannel::Emissive, emissive);
+    const auto offset = graph.AddNode<Nodes::Constant>(
+        glm::vec4(-100.0f, 0.0f, 0.0f, 0.0f),
+        EMaterialValueType::Float3
+    );
+    graph.SetChannel(EMaterialChannel::WorldPositionOffset, offset);
+
+    const auto material = CreateRef<Material>("Moving", EMaterialUsage::Surface);
+    material->SetGraph(std::move(graph));
+    material->SetShadingModel(EMaterialShadingModel::Unlit);
+    material->SetDoubleSided(true);
+
+    const auto mesh = CreateMesh(m_Pool, {{ { 100, 0 }, { 108, 16 }, 0.5f, material }});
+    const auto object = m_Scene.AddObject({ .Mesh = mesh });
+    const auto view = CreateSceneView(PixelCamera());
+    RenderFrame({{ &viewport, view }});
+    EXPECT_TRUE(IsGreen(ReadHalves(viewport)[0]));
+
+    // Explicit bounds replace that protection.
+    m_Scene.RemoveObject(object);
+    m_Scene.AddObject({
+        .Mesh = mesh,
+        .LocalBounds = SMeshBounds{ { 100.0f, 0.0f, -1.0f }, { 108.0f, 16.0f, 0.0f } }
+    });
+    RenderFrame({{ &viewport, view }});
+    EXPECT_FALSE(IsGreen(ReadHalves(viewport)[0]));
+    EXPECT_EQ(viewport.Materials.GetLastRenderResult().DrawCount, 0);
     EXPECT_EQ(errors.Get(), std::vector<std::string>{});
 }
 

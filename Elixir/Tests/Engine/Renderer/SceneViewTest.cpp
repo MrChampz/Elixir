@@ -43,3 +43,16 @@ TEST(SceneViewTest, HasAnOpaqueBlackBackgroundByDefault)
     EXPECT_EQ(SSceneView{}.BackgroundColor, black);
     EXPECT_EQ(CreateSceneView(camera).BackgroundColor, black);
 }
+
+TEST(SceneViewTest, SeesWhatIsInFrontOfTheCamera)
+{
+    PerspectiveCamera camera(60.0f, 2.0f, 0.1f, 100.0f);
+    camera.SetPosition({ 50.0f, 0.0f, 0.0f });
+
+    const auto view = CreateSceneView(camera);
+
+    const SWorldBounds front{ .Center = { 50.0, 0.0, -10.0 }, .Extent = glm::dvec3(1.0) };
+    const SWorldBounds behind{ .Center = { 50.0, 0.0, 10.0 }, .Extent = glm::dvec3(1.0) };
+    EXPECT_TRUE(view.ViewFrustum.Intersects(front));
+    EXPECT_FALSE(view.ViewFrustum.Intersects(behind));
+}

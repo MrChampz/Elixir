@@ -46,6 +46,23 @@ namespace
     }
 
     /**
+     * @brief Creates an object with a box of two units, so the scene does not read its mesh.
+     * @param transform Transforms mesh-local space to world space.
+     * @param mesh Mesh of the object.
+     */
+    SSceneObject CreateObject(
+        const glm::dmat4& transform = glm::dmat4(1.0),
+        Ref<const StaticMesh> mesh = CreateFakeMesh()
+    )
+    {
+        return {
+            .Mesh = std::move(mesh),
+            .Transform = transform,
+            .LocalBounds = SMeshBounds{ glm::vec3(-1.0f), glm::vec3(1.0f) }
+        };
+    }
+
+    /**
      * @brief Creates a transform that only moves an object.
      * @param x World-space position on the X axis.
      */
@@ -65,7 +82,7 @@ namespace
 TEST_F(SceneTest, AppliesChangesWhenTheRenderingThreadRunsThem)
 {
     const auto mesh = CreateFakeMesh();
-    const auto object = m_Scene.AddObject({ mesh, MoveTo(1.0) });
+    const auto object = m_Scene.AddObject(CreateObject(MoveTo(1.0), mesh));
 
     ASSERT_TRUE(m_Scene.Contains(object));
     EXPECT_TRUE(m_Scene.GetData().Objects.empty());
@@ -84,12 +101,12 @@ TEST_F(SceneTest, AppliesChangesWhenTheRenderingThreadRunsThem)
 
 TEST_F(SceneTest, RejectsTheHandleOfARemovedObject)
 {
-    const auto first = m_Scene.AddObject({ CreateFakeMesh() });
+    const auto first = m_Scene.AddObject(CreateObject());
     m_Scene.RemoveObject(first);
     EXPECT_FALSE(m_Scene.Contains(first));
 
     const auto mesh = CreateFakeMesh();
-    const auto second = m_Scene.AddObject({ mesh, MoveTo(1.0) });
+    const auto second = m_Scene.AddObject(CreateObject(MoveTo(1.0), mesh));
     ASSERT_EQ(second.Index, first.Index);
     EXPECT_NE(second.Generation, first.Generation);
 
@@ -105,9 +122,9 @@ TEST_F(SceneTest, RejectsTheHandleOfARemovedObject)
 TEST_F(SceneTest, QueuesOneChangeForEachBatch)
 {
     const std::array objects{
-        SSceneObject{ CreateFakeMesh(), MoveTo(1.0) },
+        CreateObject(MoveTo(1.0)),
         SSceneObject{},
-        SSceneObject{ CreateFakeMesh(), MoveTo(3.0) }
+        CreateObject(MoveTo(3.0))
     };
     const auto handles = m_Scene.AddObjects(objects);
     EXPECT_EQ(m_Context.GetTaskCount(), 1);
@@ -155,7 +172,7 @@ TEST_F(SceneTest, KeepsAMeshUntilItsRemovalRuns)
     {
         const auto created = CreateFakeMesh();
         mesh = created;
-        object = m_Scene.AddObject({ created });
+        object = m_Scene.AddObject(CreateObject(MoveTo(0.0), created));
     }
     m_Context.RunTasks();
 
@@ -169,10 +186,29 @@ TEST_F(SceneTest, KeepsAMeshUntilItsRemovalRuns)
 TEST_F(SceneTest, KeepsThePrecisionOfDistantObjects)
 {
     constexpr auto distant = 10'000'000.001;
-    const auto object = m_Scene.AddObject({ CreateFakeMesh(), MoveTo(distant) });
+    const auto object = m_Scene.AddObject(CreateObject(MoveTo(distant)));
     m_Context.RunTasks();
 
     EXPECT_EQ(m_Scene.GetData().Objects[object.Index].Transform[3].x, distant);
+}
+
+TEST_F(SceneTest, KeepsTheWorldBoundsOfEachObject)
+{
+    const std::array objects{ CreateObject(MoveTo(1.0)), CreateObject(MoveTo(3.0)) };
+    const auto handles = m_Scene.AddObjects(objects);
+    m_Context.RunTasks();
+
+    const auto& bounds = m_Scene.GetData().Bounds;
+    ASSERT_EQ(bounds.size(), 2);
+    EXPECT_EQ(bounds[handles[0].Index].Center, glm::dvec3(1.0, 0.0, 0.0));
+    EXPECT_EQ(bounds[handles[0].Index].Extent, glm::dvec3(1.0));
+    EXPECT_EQ(bounds[handles[1].Index].Center, glm::dvec3(3.0, 0.0, 0.0));
+
+    m_Scene.SetTransform(handles[0], glm::scale(MoveTo(5.0), glm::dvec3(2.0)));
+    m_Context.RunTasks();
+    EXPECT_EQ(bounds[handles[0].Index].Center, glm::dvec3(5.0, 0.0, 0.0));
+    EXPECT_EQ(bounds[handles[0].Index].Extent, glm::dvec3(2.0));
+    EXPECT_EQ(bounds[handles[1].Index].Center, glm::dvec3(3.0, 0.0, 0.0));
 }
 
 TEST(SceneLifetimeTest, CanBeDestroyedBeforeItsChangesRun)
@@ -180,7 +216,7 @@ TEST(SceneLifetimeTest, CanBeDestroyedBeforeItsChangesRun)
     QueuedGraphicsContext context;
     {
         Scene scene(context);
-        const auto object = scene.AddObject({ CreateFakeMesh() });
+        const auto object = scene.AddObject(CreateObject());
         scene.SetTransform(object, MoveTo(1.0));
         scene.RemoveObject(object);
     }

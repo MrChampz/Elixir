@@ -52,6 +52,7 @@
 #include <Engine/Graphics/Shader/ShaderLoader.h>
 #include <Engine/Graphics/RenderableSnapshot.h>
 
+#include <Engine/Renderer/Frustum.h>
 #include <Engine/Renderer/Scene.h>
 #include <Engine/Renderer/SceneView.h>
 #include <Engine/Renderer/SceneRenderer.h>

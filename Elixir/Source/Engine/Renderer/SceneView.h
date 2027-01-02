@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Engine/Mesh/MeshLighting.h>
+#include <Engine/Renderer/Frustum.h>
 
 namespace Elixir { class Camera; }
 
@@ -24,6 +25,12 @@ namespace Elixir::Renderer
 
         /** Position of the viewer in world space. */
         glm::vec3 Position{ 0.0f };
+
+        /**
+         * Volume that the view can see. Create it again when ViewProjectionMatrix changes,
+         * because they must match.
+         */
+        Frustum ViewFrustum{ glm::mat4(1.0f) };
 
         /** Linear RGBA color shown where the scene draws nothing. */
         glm::vec4 BackgroundColor{ 0.0f, 0.0f, 0.0f, 1.0f };

@@ -2,10 +2,45 @@
 #include "Scene.h"
 
 #include <Engine/Graphics/GraphicsContext.h>
+#include <Engine/Materials/Material.h>
 #include <Engine/Mesh/StaticMesh.h>
 
 namespace Elixir::Renderer
 {
+    namespace
+    {
+        /**
+         * @brief Finds the mesh-local box used to skip an object.
+         * @param object Object with a mesh.
+         */
+        SMeshBounds FindLocalBounds(const SSceneObject& object)
+        {
+            if (object.LocalBounds) return *object.LocalBounds;
+
+            for (const auto& material : object.Mesh->GetMaterials())
+            {
+                if (material->GetGraph().HasChannel(EMaterialChannel::WorldPositionOffset))
+                {
+                    constexpr auto limit = std::numeric_limits<float>::max();
+                    return { glm::vec3(-limit), glm::vec3(limit) };
+                }
+            }
+
+            return object.Mesh->GetLocalBounds();
+        }
+
+        /**
+         * @brief Updates the world-space box of an object after it is added or moved.
+         * @param data Scene contents that own the object.
+         * @param index Index of the object.
+         */
+        void UpdateBounds(SSceneData& data, const uint32_t index)
+        {
+            const auto& object = data.Objects[index];
+            data.Bounds[index] = TransformBounds(*object.LocalBounds, object.Transform);
+        }
+    }
+
     Scene::Scene(const GraphicsContext& context)
       : m_Data(CreateRef<SSceneData>()),
         m_Context(context) {}
@@ -33,7 +68,9 @@ namespace Elixir::Renderer
             }
 
             handles[i] = AcquireSlot();
-            added.emplace_back(handles[i].Index, objects[i]);
+
+            auto& object = added.emplace_back(handles[i].Index, objects[i]).second;
+            object.LocalBounds = FindLocalBounds(object);
         }
 
         if (added.empty())
@@ -44,9 +81,13 @@ namespace Elixir::Renderer
             for (const auto& [index, object] : added)
             {
                 if (index >= data->Objects.size())
+                {
                     data->Objects.resize(index + 1);
+                    data->Bounds.resize(index + 1);
+                }
 
                 data->Objects[index] = object;
+                UpdateBounds(*data, index);
             }
         });
 
@@ -80,7 +121,10 @@ namespace Elixir::Renderer
         m_Context.EnqueueRenderTask([data = m_Data, changes = std::move(changes)]
         {
             for (const auto& change : changes)
+            {
                 data->Objects[change.Object.Index].Transform = change.Transform;
+                UpdateBounds(*data, change.Object.Index);
+            }
         });
     }
 
