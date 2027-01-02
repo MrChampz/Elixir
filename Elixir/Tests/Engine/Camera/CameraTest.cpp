@@ -47,3 +47,18 @@ TEST(CameraTest, SeparatesDistantPoints)
     const auto farthest = GetDepth(camera, { 0.0f, 0.0f, -4'001.0f });
     EXPECT_GT(nearest, farthest);
 }
+
+TEST(CameraTest, MapsTheCornersOfAnOffCenterOrthographicView)
+{
+    const OrthographicCamera camera(100.0f, 116.0f, 0.0f, 16.0f);
+    const auto& matrix = camera.GetViewProjectionMatrix();
+
+    // Y points down in Vulkan clip space.
+    const auto bottomLeft = matrix * glm::vec4(100.0f, 0.0f, 0.0f, 1.0f);
+    EXPECT_NEAR(bottomLeft.x, -1.0f, 1e-5f);
+    EXPECT_NEAR(bottomLeft.y, 1.0f, 1e-5f);
+
+    const auto topRight = matrix * glm::vec4(116.0f, 16.0f, 0.0f, 1.0f);
+    EXPECT_NEAR(topRight.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(topRight.y, -1.0f, 1e-5f);
+}
