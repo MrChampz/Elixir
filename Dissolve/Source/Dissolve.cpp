@@ -18,6 +18,7 @@
 #include <Engine/Materials/Nodes/Multiply.h>
 #include <Engine/Materials/Nodes/TextureSample.h>
 #include <Engine/Materials/Nodes/Panner.h>
+#include <Engine/Renderer/ScenePasses.h>
 #include <Engine/Renderer/SceneView.h>
 
 using namespace Elixir::Materials::Nodes;
@@ -290,8 +291,6 @@ Dissolve::Dissolve()
         .SetSize({1100, 30});
     m_GUIManager->SetRoot(panel);
 
-    m_GraphicsContext->SetClearColor({0.015f, 0.025f, 0.06f, 1.0f});
-
     // Start the demo clock after loading assets so the first animation remains visible.
     m_Timer = Timer{};
 }
@@ -347,6 +346,8 @@ void Dissolve::Prepare(const Timestep frameTime)
 {
     EE_PROFILE_ZONE_SCOPED()
     Application::Prepare(frameTime);
+
+    m_CameraController->Update(frameTime);
 
     const auto transition = InputManager::IsKeyPressed(EE_KEY_T);
     if (transition && !m_TransitionKeyPressed)
@@ -468,19 +469,20 @@ void Dissolve::Prepare(const Timestep frameTime)
 
 void Dissolve::Render(
     const Timestep frameTime,
-    Elixir::Renderer::RenderGraphBuilder& graphBuilder
+    Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+    const Elixir::Renderer::SRGImageHandle output
 )
 {
     EE_PROFILE_ZONE_SCOPED()
-    Application::Render(frameTime, graphBuilder);
 
-    m_CameraController->Update(frameTime);
+    auto view = Elixir::Renderer::CreateSceneView(m_CameraController->GetCamera());
+    view.BackgroundColor = { 0.015f, 0.025f, 0.06f, 1.0f };
+
     auto& aether = GetAetherManager();
     aether.BeginFrame(frameTime);
 
     UpdateAnimation(frameTime.GetSeconds());
 
-    const auto view = Elixir::Renderer::CreateSceneView(m_CameraController->GetCamera());
     m_SkeletalMeshRenderer->BeginFrame(view, s_LightingSetup);
 
     if (m_AttachmentRenderer)
@@ -494,6 +496,14 @@ void Dissolve::Render(
         m_AttachmentRenderer->EndFrame();
 
     // Keep particle effects out of the locomotion comparison.
+
+    Elixir::Renderer::AddScenePasses(
+        graphBuilder,
+        view,
+        *m_MaterialSystem,
+        *m_PostProcessor,
+        output
+    );
 }
 
 void Dissolve::OnEvent(Event& event)

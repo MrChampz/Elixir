@@ -250,30 +250,10 @@ namespace Elixir
         const auto output = graphBuilder.RegisterExternalImage("Output", target);
         graphBuilder.MarkOutput(output);
 
-        const auto sceneColor = graphBuilder.CreateImage(
-            "Scene Color",
-            { .Extent = target->GetExtent(), .Format = SCENE_COLOR_FORMAT }
-        );
-        const auto sceneDepth = graphBuilder.CreateImage(
-            "Scene Depth",
-            { .Extent = target->GetExtent(), .Format = SCENE_DEPTH_FORMAT }
-        );
-
         m_MaterialSystem->BeginFrame();
 
-        Render(frameTime, graphBuilder);
+        Render(frameTime, graphBuilder, output);
 
-        m_MaterialSystem->AddPasses(
-            graphBuilder,
-            {
-                .Image = sceneColor,
-                .LoadAction = ELoadAction::Clear,
-                .ClearColor = m_GraphicsContext->GetClearColor()
-            },
-            sceneDepth
-        );
-
-        m_PostProcessor->AddPasses(graphBuilder, sceneColor, output);
         m_GUIManager->AddPasses(graphBuilder, output, guiFrame);
 
         // The builder already logged the reason when it cannot produce a graph.

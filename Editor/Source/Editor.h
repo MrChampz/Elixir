@@ -26,13 +26,20 @@ public:
     /** @brief Updates the active editor panel. */
     void OnGUI(Timestep frameTime) override;
     /**
-     * @brief Render document previews into their own targets on the rendering thread.
+     * @brief Fit the camera of the default scene to the window.
      * @param frameTime Elapsed application frame time.
-     * @param graphBuilder Builder of the frame graph that receives the preview passes.
+     */
+    void Prepare(Timestep frameTime) override;
+    /**
+     * @brief Render the default scene and the previews, each with its own view.
+     * @param frameTime Elapsed application frame time.
+     * @param graphBuilder Builder of the frame graph that receives the passes.
+     * @param output Image shown in the window.
      */
     void Render(
         Timestep frameTime,
-        Elixir::Renderer::RenderGraphBuilder& graphBuilder
+        Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+        Elixir::Renderer::SRGImageHandle output
     ) override;
 
     /** @brief Routes application events and VFX camera input. */
@@ -80,12 +87,12 @@ private:
      * @brief Adds the passes that draw the submitted scenes of a preview and display them.
      * @param graphBuilder Builder of the frame graph that receives the passes.
      * @param preview Preview whose material frame has begun.
-     * @param active Whether the preview is visible. Otherwise, only end its material frame.
+     * @param view View that the preview is rendered from.
      */
     void AddPreviewPasses(
         Elixir::Renderer::RenderGraphBuilder& graphBuilder,
         const SPreview& preview,
-        bool active
+        const Elixir::Renderer::SSceneView& view
     ) const;
     struct SMeshDocument : SPreview
     {
@@ -102,6 +109,35 @@ private:
         Scope<StaticMeshRenderer> Renderer;
         StrandsPanel* Panel = nullptr;
     };
+    /**
+     * @brief Advances the strand scene and renders it when its tab is active.
+     * @param frameTime Elapsed application frame time.
+     * @param graphBuilder Builder of the frame graph that receives the passes.
+     */
+    void RenderStrandScene(
+        Timestep frameTime,
+        Elixir::Renderer::RenderGraphBuilder& graphBuilder
+    );
+    /**
+     * @brief Advances a VFX document and renders it when its tab is active.
+     * @param document Document to render.
+     * @param frameTime Elapsed application frame time.
+     * @param graphBuilder Builder of the frame graph that receives the passes.
+     */
+    void RenderVFXDocument(
+        const SDocument& document,
+        Timestep frameTime,
+        Elixir::Renderer::RenderGraphBuilder& graphBuilder
+    );
+    /**
+     * @brief Renders a mesh document.
+     * @param document Active document to render.
+     * @param graphBuilder Builder of the frame graph that receives the passes.
+     */
+    void RenderMeshDocument(
+        const SMeshDocument& document,
+        Elixir::Renderer::RenderGraphBuilder& graphBuilder
+    );
     SStrandScene m_StrandScene;
     std::vector<SMeshDocument> m_MeshDocuments;
     std::vector<SDocument> m_Documents;

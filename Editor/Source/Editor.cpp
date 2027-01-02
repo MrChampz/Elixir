@@ -10,9 +10,27 @@
 #include "Assets/MeshAssets.h"
 #include <Engine/Mesh/MeshLoaderRegistry.h>
 #include <Engine/Renderer/RenderGraph/RenderGraphBuilder.h>
+#include <Engine/Renderer/ScenePasses.h>
 #include <Engine/Renderer/SceneView.h>
 #include "Environment.h"
 #include <iostream>
+
+namespace
+{
+    /** Linear RGBA background shared by the editor scenes. */
+    constexpr glm::vec4 BackgroundColor{ 0.015f, 0.025f, 0.06f, 1.0f };
+
+    /**
+     * @brief Creates a view with the background color shared by the editor scenes.
+     * @param camera Camera that supplies the matrices and the position.
+     */
+    Elixir::Renderer::SSceneView CreateEditorView(const Camera& camera)
+    {
+        auto view = Elixir::Renderer::CreateSceneView(camera);
+        view.BackgroundColor = BackgroundColor;
+        return view;
+    }
+}
 
 Editor::Editor(std::filesystem::path asset, bool openStrands)
 {
@@ -45,7 +63,6 @@ Editor::Editor(std::filesystem::path asset, bool openStrands)
     m_EditorUI->SetContentBrowser(CreateScope<ContentBrowserPanel>(std::filesystem::path(ELIXIR_EDITOR_PROJECT_ROOT),
         [this](const std::filesystem::path& path) { m_OpenRequests.push_back(path); }));
 
-    m_GraphicsContext->SetClearColor({ 0.015f, 0.025f, 0.06f, 1.0f });
     LoadDefaultScene();
     LoadStrandScene();
     m_EditorUI->AddTab("Animation Graph", false);
@@ -235,32 +252,20 @@ bool Editor::ResizePreview(SPreview& document, const Extent3D& extent)
 void Editor::AddPreviewPasses(
     Elixir::Renderer::RenderGraphBuilder& graphBuilder,
     const SPreview& preview,
-    const bool active
+    const Elixir::Renderer::SSceneView& view
 ) const
 {
-    const auto& extent = preview.DisplayTarget->GetExtent();
-    const auto sceneColor = graphBuilder.CreateImage(
-        "Preview Scene Color",
-        { .Extent = extent, .Format = SCENE_COLOR_FORMAT }
-    );
-    const auto sceneDepth = graphBuilder.CreateImage(
-        "Preview Scene Depth",
-        { .Extent = extent, .Format = SCENE_DEPTH_FORMAT }
-    );
-
-    // Without a display pass, the graph culls these passes and creates no images.
-    preview.Materials->AddPasses(
-        graphBuilder,
-        { sceneColor, ELoadAction::Clear, m_GraphicsContext->GetClearColor() },
-        sceneDepth
-    );
-    if (!active) return;
-
     const auto output = graphBuilder.RegisterExternalImage(
         "Preview Display",
         preview.DisplayTarget
     );
-    preview.PostProcess->AddPasses(graphBuilder, sceneColor, output);
+    Elixir::Renderer::AddScenePasses(
+        graphBuilder,
+        view,
+        *preview.Materials,
+        *preview.PostProcess,
+        output
+    );
 }
 
 void Editor::OnGUI(const Timestep frameTime)
@@ -312,62 +317,103 @@ void Editor::OnGUI(const Timestep frameTime)
     }
 }
 
+void Editor::Prepare(const Timestep frameTime)
+{
+    Application::Prepare(frameTime);
+
+    if (!m_SceneCamera || !IsSceneActive()) return;
+
+    const auto& extent = m_Window->GetFramebufferExtent();
+    if (!extent.Height) return;
+
+    const auto aspectRatio = static_cast<float>(extent.Width) / extent.Height;
+    m_SceneCamera->GetPerspectiveCamera().SetAspectRatio(aspectRatio);
+}
+
 void Editor::Render(
     const Timestep frameTime,
-    Elixir::Renderer::RenderGraphBuilder& graphBuilder
+    Elixir::Renderer::RenderGraphBuilder& graphBuilder,
+    const Elixir::Renderer::SRGImageHandle output
 )
 {
     EE_PROFILE_ZONE_SCOPED()
-    const bool sceneActive = IsSceneActive();
-    if (sceneActive && m_SceneLightingReady && m_SceneRenderer && m_SceneCamera)
+
+    if (m_StrandScene.Panel) RenderStrandScene(frameTime, graphBuilder);
+
+    for (const auto& document : m_Documents)
+        RenderVFXDocument(document, frameTime, graphBuilder);
+
+    for (const auto& document : m_MeshDocuments)
+        if (document.Panel->IsActive()) RenderMeshDocument(document, graphBuilder);
+
+    Elixir::Renderer::SSceneView view{ .BackgroundColor = BackgroundColor };
+    if (m_SceneCamera) view = CreateEditorView(m_SceneCamera->GetCamera());
+
+    if (IsSceneActive() && m_SceneLightingReady && m_SceneRenderer)
     {
-        const auto extent = m_GraphicsContext->GetRenderTarget()->GetExtent();
-        if (extent.Height) m_SceneCamera->GetPerspectiveCamera().SetAspectRatio(static_cast<float>(extent.Width) / extent.Height);
-        const auto view = Elixir::Renderer::CreateSceneView(m_SceneCamera->GetCamera());
         m_SceneRenderer->BeginFrame(view, m_SceneLighting);
         m_SceneRenderer->Render(m_SceneMesh);
         m_SceneRenderer->EndFrame();
     }
-    if (m_StrandScene.Panel)
+
+    Elixir::Renderer::AddScenePasses(
+        graphBuilder,
+        view,
+        *m_MaterialSystem,
+        *m_PostProcessor,
+        output
+    );
+}
+
+void Editor::RenderStrandScene(
+    const Timestep frameTime,
+    Elixir::Renderer::RenderGraphBuilder& graphBuilder
+)
+{
+    const bool active = m_StrandScene.Panel->IsActive();
+    const auto seconds = active ? std::clamp(frameTime.GetSeconds(), 0.0f, 0.05f) : 0.0f;
+    m_StrandScene.Manager->BeginFrame(Timestep(seconds));
+    if (!active) return;
+
+    const auto view = CreateEditorView(m_StrandScene.Panel->GetCamera());
+    m_StrandScene.Materials->BeginFrame();
+    if (m_SceneLightingReady && m_StrandScene.Renderer &&
+        m_StrandScene.Panel->ShouldShowReferenceObjects())
     {
-        const bool active = m_StrandScene.Panel->IsActive();
-        m_StrandScene.Materials->BeginFrame();
-        m_StrandScene.Manager->BeginFrame(Timestep(active ? std::clamp(frameTime.GetSeconds(), 0.0f, 0.05f) : 0.0f));
-        if (active)
-        {
-            const auto view = Elixir::Renderer::CreateSceneView(
-                m_StrandScene.Panel->GetCamera()
-            );
-            if (m_SceneLightingReady && m_StrandScene.Renderer &&
-                m_StrandScene.Panel->ShouldShowReferenceObjects())
-            {
-                m_StrandScene.Renderer->BeginFrame(view, m_SceneLighting);
-                m_StrandScene.Renderer->Render(m_StrandScene.Mesh);
-                m_StrandScene.Renderer->EndFrame();
-            }
-            m_StrandScene.Manager->AddPasses(graphBuilder, view);
-        }
-        AddPreviewPasses(graphBuilder, m_StrandScene, active);
+        m_StrandScene.Renderer->BeginFrame(view, m_SceneLighting);
+        m_StrandScene.Renderer->Render(m_StrandScene.Mesh);
+        m_StrandScene.Renderer->EndFrame();
     }
-    for (const auto& document : m_Documents)
+    m_StrandScene.Manager->AddPasses(graphBuilder, view);
+    AddPreviewPasses(graphBuilder, m_StrandScene, view);
+}
+
+void Editor::RenderVFXDocument(
+    const SDocument& document,
+    const Timestep frameTime,
+    Elixir::Renderer::RenderGraphBuilder& graphBuilder
+)
+{
+    const auto view = CreateEditorView(document.Panel->GetCamera());
+    document.Materials->BeginFrame();
+    document.Panel->Render(frameTime, view, graphBuilder);
+    if (document.Panel->IsActive()) AddPreviewPasses(graphBuilder, document, view);
+}
+
+void Editor::RenderMeshDocument(
+    const SMeshDocument& document,
+    Elixir::Renderer::RenderGraphBuilder& graphBuilder
+)
+{
+    const auto view = CreateEditorView(document.Panel->GetCamera());
+    document.Materials->BeginFrame();
+    if (m_SceneLightingReady)
     {
-        document.Materials->BeginFrame();
-        document.Panel->Render(frameTime, graphBuilder);
-        AddPreviewPasses(graphBuilder, document, document.Panel->IsActive());
+        document.Renderer->BeginFrame(view, m_SceneLighting);
+        document.Renderer->Render(document.Mesh);
+        document.Renderer->EndFrame();
     }
-    for (const auto& document : m_MeshDocuments)
-    {
-        if (!document.Panel->IsActive()) continue;
-        document.Materials->BeginFrame();
-        if (m_SceneLightingReady)
-        {
-            const auto view = Elixir::Renderer::CreateSceneView(document.Panel->GetCamera());
-            document.Renderer->BeginFrame(view, m_SceneLighting);
-            document.Renderer->Render(document.Mesh);
-            document.Renderer->EndFrame();
-        }
-        AddPreviewPasses(graphBuilder, document, true);
-    }
+    AddPreviewPasses(graphBuilder, document, view);
 }
 
 void Editor::OnEvent(Event& event)

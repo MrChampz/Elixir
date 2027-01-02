@@ -162,15 +162,6 @@ namespace Elixir
          */
         virtual void WaitForSubmittedFrames() const = 0;
 
-        /**
-         * @brief Sets the color that the application clears the scene with.
-         * @param color Linear RGBA color.
-         */
-        void SetClearColor(const glm::vec4& color) { m_ClearColor = color; }
-
-        /** @brief Returns the linear RGBA color that the application clears the scene with. */
-        const glm::vec4& GetClearColor() const { return m_ClearColor; }
-
         virtual void Resize(Extent2D extent) = 0;
 
         /**
@@ -261,7 +252,6 @@ namespace Elixir
         EGraphicsAPI m_API;
         const Window* m_Window;
         Ref<Image> m_RenderTarget;
-        glm::vec4 m_ClearColor{ 0.0f, 0.0f, 0.0f, 1.0f };
         Scope<ShaderBackend> m_ShaderBackend = nullptr;
 
         bool m_VSyncEnabled = false;

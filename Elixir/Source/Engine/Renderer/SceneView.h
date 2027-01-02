@@ -22,10 +22,16 @@ namespace Elixir::Renderer
 
         /** Position of the viewer in world space. */
         glm::vec3 Position{ 0.0f };
+
+        /** Linear RGBA color shown where the scene draws nothing. */
+        glm::vec4 BackgroundColor{ 0.0f, 0.0f, 0.0f, 1.0f };
     };
 
     /**
      * @brief Creates a view with the current state of a camera.
+     *
+     * The view keeps the default background color, which the caller can replace.
+     *
      * @param camera Camera that supplies the matrices and the position.
      * @return A view that does not depend on the camera after this call.
      */

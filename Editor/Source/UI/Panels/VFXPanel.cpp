@@ -1081,6 +1081,7 @@ Extent3D VFXPanel::GetPreviewExtent() const
 
 void VFXPanel::Render(
     const Timestep frameTime,
+    const Elixir::Renderer::SSceneView& view,
     Elixir::Renderer::RenderGraphBuilder& graphBuilder
 )
 {
@@ -1100,7 +1101,6 @@ void VFXPanel::Render(
     m_Manager.BeginFrame(Timestep(seconds));
     if (m_Active && m_Instance && m_PreviewRect.Size.x > 0 && m_PreviewRect.Size.y > 0)
     {
-        const auto view = Elixir::Renderer::CreateSceneView(m_Camera.GetCamera());
         if (const auto replayTime = std::exchange(m_ReplayTime, std::nullopt))
             m_Manager.Replay(graphBuilder, view, *replayTime);
         else m_Manager.AddPasses(graphBuilder, view);

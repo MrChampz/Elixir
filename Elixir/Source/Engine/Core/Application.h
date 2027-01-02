@@ -9,6 +9,7 @@
 #include <Engine/Event/WindowEvent.h>
 #include <Engine/Graphics/GraphicsContext.h>
 #include <Engine/GUI/Manager.h>
+#include <Engine/Renderer/RenderGraph/RenderGraphDefinitions.h>
 
 namespace Elixir
 {
@@ -48,18 +49,23 @@ namespace Elixir
         virtual void Prepare(Timestep frameTime) {}
 
         /**
-         * @brief Submit world rendering on the rendering thread.
+         * @brief Render everything that the application displays in this frame.
          *
-         * The application adds its material, post-process, and GUI passes after this call.
-         * The graph executes after every pass was added, so commands recorded directly by
-         * this method run before all of its passes.
+         * The application prepares the frame before this call, which runs on the rendering
+         * thread. Create one view for each scene and call AddScenePasses for it. The passes
+         * must write every pixel of the output. The application then adds the GUI and
+         * executes the graph.
          *
-         * @param frameTime Elapsed application frame time captured for this callback.
+         * @param frameTime Elapsed application frame time.
          * @param graphBuilder Builder of the frame graph. Resources used by its passes must
          * stay valid until the graph executes, after this method returns.
-         * @pre Consume retained animation results instead of reading mutable playback state.
+         * @param output Image shown in the window.
          */
-        virtual void Render(Timestep frameTime, RenderGraphBuilder& graphBuilder) {}
+        virtual void Render(
+            Timestep frameTime,
+            RenderGraphBuilder& graphBuilder,
+            SRGImageHandle output
+        ) = 0;
 
         virtual void OnEvent(Event& event);
 
@@ -77,12 +83,6 @@ namespace Elixir
         static Application& Get() { return *s_Application; }
 
     protected:
-        /** Format of the HDR image that world renderers draw to. */
-        static constexpr auto SCENE_COLOR_FORMAT = EImageFormat::R16G16B16A16_SFLOAT;
-
-        /** Format of the depth image that world renderers test against. */
-        static constexpr auto SCENE_DEPTH_FORMAT = EImageFormat::D32_SFLOAT;
-
         bool OnWindowClose(WindowCloseEvent& event);
         bool OnWindowResize(WindowResizeEvent& event);
         bool OnFramebufferResize(const FramebufferResizeEvent& event);
