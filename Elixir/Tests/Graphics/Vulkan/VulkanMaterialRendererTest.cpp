@@ -669,7 +669,7 @@ TEST(VulkanMaterialRendererTest, DisplaysSeveralViewsInOneGraph)
     constexpr auto layout = EImageLayout::General;
     constexpr auto format = EImageFormat::R8G8B8A8_SRGB;
     const auto red = CreateColorTarget(context, 102, layout, format);
-    const auto blue = CreateColorTarget(context, 102, layout, format);
+    const auto blue = CreateColorTarget(context, 0, layout, format);
 
     context->RenderFrame([&]
     {
