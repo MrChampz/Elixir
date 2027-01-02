@@ -69,7 +69,7 @@ namespace Elixir
 
     void PerspectiveCamera::RecalculateProjectionMatrix()
     {
-        m_ProjectionMatrix = glm::perspective(
+        m_ProjectionMatrix = glm::perspectiveRH_ZO(
             glm::radians(m_FOV),
             m_AspectRatio,
             m_NearPlane,

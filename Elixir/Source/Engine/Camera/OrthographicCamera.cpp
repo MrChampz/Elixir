@@ -58,12 +58,14 @@ namespace Elixir
 
     void OrthographicCamera::RecalculateProjectionMatrix()
     {
-        m_ProjectionMatrix = glm::ortho(
+        // Swap the bottom and the top, because Y points down in Vulkan clip space.
+        m_ProjectionMatrix = glm::orthoRH_ZO(
             m_Left * m_ZoomLevel,
             m_Right * m_ZoomLevel,
+            m_Top * m_ZoomLevel,
             m_Bottom * m_ZoomLevel,
-            m_Top * m_ZoomLevel
+            -1.0f,
+            1.0f
         );
-        m_ProjectionMatrix[1][1] *= -1.0f;
     }
 }
